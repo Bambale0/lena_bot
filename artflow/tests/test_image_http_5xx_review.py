@@ -209,3 +209,58 @@ async def test_signed_nexus_recovery_can_find_refunded_image_without_reopening(m
     assert await main._recover_nexus_submission(AsyncMock(), request_id, "nexus:provider-task") is gen
     lookup.assert_awaited_once_with(lookup.await_args.args[0], marker)
     update.assert_not_awaited()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gateway_status", [502, 503, 504])
+async def test_refunded_neironych_review_defers_gateway_outage_and_revisits(monkeypatch, gateway_status):
+    from core import neironych_image_reconcile_scheduler as scheduler
+
+    first = "32929649-2aa4-4736-90e1-d5dc568dcb39"
+    second = "5dff1a3f-846c-477c-9c2f-74fb06456685"
+    first_task = neironych_image_adapter.encode_task_id(first)
+    second_task = neironych_image_adapter.encode_task_id(second)
+    session = SimpleNamespace(
+        execute=AsyncMock(side_effect=[
+            SimpleNamespace(all=lambda: [(89, first_task), (90, second_task)]),
+            SimpleNamespace(all=lambda: [(90, second_task)]),
+            SimpleNamespace(all=lambda: []),
+            SimpleNamespace(all=lambda: [(89, first_task)]),
+        ]),
+        rollback=AsyncMock(),
+    )
+
+    class Context:
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    monkeypatch.setattr(scheduler, "AsyncSessionLocal", Context)
+    monkeypatch.setattr(scheduler, "_review_last_id", 0)
+    fetch = AsyncMock(side_effect=[
+        neironych_image_adapter.NeironychImageError(
+            "gateway unavailable", status_code=gateway_status, request_id=first,
+        ),
+        {"status": "completed"},
+        {"status": "failed"},
+    ])
+    record = AsyncMock(return_value=True)
+    monkeypatch.setattr(scheduler.neironych_image_adapter, "fetch_nano_banana21_status", fetch)
+    monkeypatch.setattr(scheduler.repo, "record_late_image_provider_outcome", record)
+
+    assert await scheduler.reconcile_refunded_neironych_images_once() == 1
+    fetch.assert_awaited_once_with(first)
+    record.assert_not_awaited()
+    assert scheduler._review_last_id == 89
+
+    assert await scheduler.reconcile_refunded_neironych_images_once() == 1
+    assert fetch.await_args.args == (second,)
+    assert record.await_args.args == (session, 90)
+    assert record.await_args.kwargs["succeeded"] is True
+
+    assert await scheduler.reconcile_refunded_neironych_images_once() == 1
+    assert fetch.await_args.args == (first,)
+    assert record.await_args.args == (session, 89)
+    assert record.await_args.kwargs["succeeded"] is False
+    assert record.await_count == 2
