@@ -54,6 +54,21 @@ if [ -n "$EXPECTED_SHA" ] && [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
   fail "expected commit must be a full 40-character SHA"
 fi
 
+# Keep a conservative 10 GiB floor before changing the checkout or building.
+# Check both filesystems; Docker may store layers outside the project volume.
+# This is a minimum guard, not a forecast of the space a build will need.
+require_disk_space() {
+  local label="$1" target="$2" available
+  available="$(df -PB1 -- "$target" | awk 'NR == 2 {print $4}')" || available=""
+  [[ "$available" =~ ^[0-9]{1,18}$ ]] && (( 10#$available >= 10737418240 )) ||
+    fail "Insufficient or unknown disk space ($label): available=${available:-unknown} bytes, minimum=10737418240; no files deleted"
+}
+
+require_disk_space project "$REPO_DIR"
+DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}')" || fail "Cannot determine Docker root directory"
+[ -n "$DOCKER_ROOT" ] && [ -d "$DOCKER_ROOT" ] || fail "Docker root directory is unavailable"
+require_disk_space docker "$DOCKER_ROOT"
+
 log "fetching origin/${DEPLOY_BRANCH}"
 git fetch --prune origin "$DEPLOY_BRANCH"
 ORIGIN_SHA="$(git rev-parse "origin/${DEPLOY_BRANCH}")"
