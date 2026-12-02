@@ -412,4 +412,85 @@ async def test_circuit_open_503_is_definite_but_generic_503_remains_unknown(monk
         )
         with pytest.raises(expected) as caught:
             await transport._generate_image(payload, request_id=RID, subdir="nano-banana-pro")
+        assert type(caught.value) is expected
         assert caught.value.request_id == RID
+
+
+@pytest.mark.parametrize("entry", ["web", "miniapp", "web_feed", "miniapp_feed", "bot"])
+async def test_circuit_open_refunds_on_mounted_launch_surfaces(monkeypatch, entry):
+    """A definitive pre-submit circuit refusal must not buy a second provider job."""
+    from test_nano_banana_pro_reference_transport import local_launch
+
+    from bot.handlers import image_gen
+    from db.models import ImageGenerationAction
+
+    launch = local_launch.__wrapped__(monkeypatch)
+    gen = launch.generation
+    gen.model, gen.task_id, gen.input_params = nano_pro.MODEL, None, None
+    route = AsyncMock(return_value=provider_routing.ProviderRoute(nano_pro.MODEL, "neironych", "database"))
+    monkeypatch.setattr(miniapp_routes, "get_nano_pro_route", route)
+    monkeypatch.setattr(image_gen, "get_nano_pro_route", route)
+
+    async def task(db, gid, marker, **kwargs):
+        gen.task_id = marker
+        return True
+
+    async def freeze(db, gid, marker, saved):
+        assert marker == gen.task_id
+        gen.input_params = json.dumps({nano_pro.SNAPSHOT_KEY: saved})
+        return True
+
+    async def refuse(payload, **kwargs):
+        assert transport.decode_task_id(gen.task_id) == kwargs["request_id"]
+        raise transport.NeironychImageAdmissionUnavailable(
+            "provider_circuit_open", status_code=503, request_id=kwargs["request_id"],
+        )
+
+    async def refund(db, gid, error, **kwargs):
+        assert gid == gen.id
+        assert kwargs["expected_task_id"] == gen.task_id
+        assert gen.status == GenerationStatus.processing
+        gen.status = GenerationStatus.failed
+        gen.error_msg = error
+        gen.finished_at = datetime.now(timezone.utc)
+        return True, 4.0
+
+    settlement = AsyncMock(side_effect=refund)
+    nexus = AsyncMock(side_effect=AssertionError("circuit refusal must not submit to Nexus"))
+    monkeypatch.setattr(repo, "update_generation_task", task)
+    monkeypatch.setattr(repo, "persist_neironych_nano_pro_submission", freeze)
+    monkeypatch.setattr(repo, "fail_generation_and_refund", settlement)
+    monkeypatch.setattr(transport, "_generate_image", refuse)
+    monkeypatch.setattr(nexus_image_adapter, "create_nexus_image_task", nexus)
+
+    if entry.endswith("_feed"):
+        result = await miniapp_routes.remix_feed_post(
+            77, miniapp_routes.FeedRemixRequest(
+                model=nano_pro.MODEL, image_url="https://example.test/ref.png",
+                mode="image", quality="4K", aspect_ratio="16:9",
+            ), session=launch.session, user=launch.user, surface=entry.removesuffix("_feed"),
+        )
+        assert result.status == "failed"
+    elif entry == "bot":
+        current = await repo.create_image_session(
+            launch.session, launch.user.id, nano_pro.MODEL, "text", "16:9", "4K", 1, "Cup",
+        )
+        started = await image_gen._launch_session_generation(
+            source_message=AsyncMock(), state=AsyncMock(), session=launch.session,
+            db_user=launch.user, image_session=current, prompt="Cup",
+            action_type=ImageGenerationAction.initial, reference_url=None,
+            parent_generation_id=None, launching_text="Starting", queued_text="Queued",
+        )
+        assert started is False
+    else:
+        result = await miniapp_routes.create_image_generation(
+            miniapp_routes.ImageGenRequest(
+                model=nano_pro.MODEL, prompt="Cup", quality="4K", aspect_ratio="16:9",
+            ), session=launch.session, user=launch.user, surface=entry,
+        )
+        assert result.status == "failed"
+
+    assert gen.status == GenerationStatus.failed
+    settlement.assert_awaited_once()
+    repo.charge_image_generation.assert_awaited_once()
+    nexus.assert_not_awaited()
