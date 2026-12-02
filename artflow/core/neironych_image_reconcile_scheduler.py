@@ -165,8 +165,21 @@ async def reconcile_refunded_neironych_images_once(stop: asyncio.Event | None = 
                         "Neironych late image outcome recorded gen=%s state=%s",
                         gen_id, provider_state,
                     )
-            except Exception:
+            except Exception as exc:
                 await session.rollback()
+                if (
+                    isinstance(exc, neironych_image_adapter.NeironychImageError)
+                    and exc.status_code in {502, 503, 504}
+                ):
+                    # A gateway outage can affect the entire batch. Keep the
+                    # supplier review pending and let the existing cursor and
+                    # scheduled interval revisit it without a paid submission.
+                    logger.warning(
+                        "Refunded image supplier review deferred gen=%s status=%s",
+                        gen_id, exc.status_code,
+                    )
+                    checked += 1
+                    break
                 logger.exception("Refunded image supplier review failed gen=%s", gen_id)
             checked += 1
         return checked
