@@ -2866,3 +2866,10 @@ Baseline 2b957b4569c5273bb876ad4ad2298bba4ca108bf. User authorizes unified Neiro
 - Existing production deploy starts git/build without a capacity gate. Add fixed 10 GiB minimum matching Tanya preflight, before checkout mutation, on both project and Docker filesystems; invalid capacity fails closed. No cleanup or actual deploy executed; not a fix for SSH TCP_TIMEOUT (#391) or media growth.
 - RED: three expected failures (git reached despite insufficient or unknown capacity). GREEN: 13 targeted disk/SSH tests passed; shell syntax and diff check passed. Initial Ruff import order issue corrected in published test; exact remote SHA lint and tests still required. No user-facing site/Mini App/Telegram change.
 - Skills: project systematic-debugging, test-driven-development; shared release-hardening. Roll back via revert; preserve mandatory CI and verify production SHA/health.
+
+## 2026-12-02 — Deterministic first read of Telegram SDK initData
+
+- Baseline main `34d2609a58a1b3cc28ae1c05513fe4f2d228638e`. Push workflow 46884338299 failed unit `expired sessionStorage cannot short-circuit Telegram SDK initialization` before build/Chromium installation, causing secondary UX2 browser launch failures. Zero-timeout loop skipped its first read if Date.now advanced between start and condition.
+- Guarantee initial SDK read, return immediately when timeout exhausted; preserve freshness checks, live/cached priority, HMAC server authority and existing positive-timeout polling. No payment/provider changes, no CI gates removed.
+- RED deterministic advancing-clock regression failed with empty result; GREEN five initData unit tests passed using isolated clean clone, Node 26.5.1; git diff --check passed. CI Node 22/browser gates and production SHA verification still required. SSH blocker #391 remains separate.
+- Skills: `.clinerules/skills/systematic-debugging/SKILL.md`, `.clinerules/skills/test-driven-development/SKILL.md`, shared `.agents/skills/release-hardening/SKILL.md`. Site/Mini App SDK bootstrap only; text Telegram bot unchanged. Revert isolated patch if required.

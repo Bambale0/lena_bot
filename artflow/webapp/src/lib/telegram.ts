@@ -91,11 +91,12 @@ export function readTelegramInitData(): string {
 
 export async function waitForTelegramInitData(timeoutMs = 8_000): Promise<string> {
   const startedAt = Date.now();
-  while (Date.now() - startedAt <= timeoutMs) {
+  do {
     const value = readTelegramInitData();
     if (value) return value;
+    if (Date.now() - startedAt >= timeoutMs) return "";
     await new Promise((resolve) => window.setTimeout(resolve, 100));
-  }
+  } while (Date.now() - startedAt <= timeoutMs);
   return "";
 }
 
