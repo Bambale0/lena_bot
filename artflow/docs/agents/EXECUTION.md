@@ -2859,3 +2859,10 @@ Baseline 2b957b4569c5273bb876ad4ad2298bba4ca108bf. User authorizes unified Neiro
 - Skills applied: project systematic-debugging and test-driven-development; shared release-hardening guidance.
 
 - Verification: three parameterized tests failed before patch for expected assertion (two calls instead of one); full targeted test file passed after patch; git diff --check passed. CI, merge and production remain unverified.
+
+## 2026-12-02 — Fail-closed deployment disk floor (#380)
+
+- Baseline main `b3ed16dbc05e60f24f30171751a53881434589cf`; apix root 95% used, 26,594,902,016 available bytes; checkout and Docker root share the filesystem now but may diverge later.
+- Existing production deploy starts git/build without a capacity gate. Add fixed 10 GiB minimum matching Tanya preflight, before checkout mutation, on both project and Docker filesystems; invalid capacity fails closed. No cleanup or actual deploy executed; not a fix for SSH TCP_TIMEOUT (#391) or media growth.
+- RED: three expected failures (git reached despite insufficient or unknown capacity). GREEN: 13 targeted disk/SSH tests passed; shell syntax and diff check passed. Initial Ruff import order issue corrected in published test; exact remote SHA lint and tests still required. No user-facing site/Mini App/Telegram change.
+- Skills: project systematic-debugging, test-driven-development; shared release-hardening. Roll back via revert; preserve mandatory CI and verify production SHA/health.
