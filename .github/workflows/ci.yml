@@ -66,6 +66,8 @@ jobs:
         run: |
           set -Eeuo pipefail
           bash -n scripts/deploy-production.sh
+          command -v ssh-keygen >/dev/null
+          python -m unittest discover -s tests -p test_deploy_ssh_preflight.py -v
           ruff check tests/test_production_env_contract.py
           python -m unittest discover -s tests -p test_production_env_contract.py -v
           grep -Fq 'docker compose run --rm -T app alembic upgrade head </dev/null' scripts/deploy-production.sh
@@ -171,10 +173,13 @@ jobs:
       cancel-in-progress: false
     env:
       DEPLOY_HOST: ${{ secrets.LENA_HOST || secrets.DEPLOY_HOST }}
+      DEPLOY_HOST_SOURCE: ${{ secrets.LENA_HOST != '' && 'LENA_HOST' || 'DEPLOY_HOST' }}
+      DEPLOY_HOST_CONFLICT: ${{ secrets.LENA_HOST != '' && secrets.DEPLOY_HOST != '' && secrets.LENA_HOST != secrets.DEPLOY_HOST }}
       DEPLOY_SSH_PRIVATE_KEY: ${{ secrets.LENA_SSH_KEY || secrets.DEPLOY_SSH_PRIVATE_KEY || secrets.DEPLOY_SSH_KEY }}
       DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
       DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
       DEPLOY_PORT: ${{ vars.DEPLOY_PORT || secrets.LENA_PORT || '22' }}
+      DEPLOY_PORT_SOURCE: ${{ vars.DEPLOY_PORT != '' && 'DEPLOY_PORT' || (secrets.LENA_PORT != '' && 'LENA_PORT' || 'default') }}
       DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/root/mkdir/lena_bot' }}
       DEPLOY_APP_SUBDIR: ${{ vars.DEPLOY_APP_SUBDIR || 'artflow' }}
       DEPLOY_BRANCH: ${{ vars.DEPLOY_BRANCH || 'main' }}
@@ -236,6 +241,7 @@ jobs:
           set -Eeuo pipefail
           : "${DEPLOY_HOST:?Missing production secret LENA_HOST or DEPLOY_HOST}"
           : "${DEPLOY_SSH_PRIVATE_KEY:?Missing deployment SSH private key}"
+          : "${DEPLOY_KNOWN_HOSTS:?Missing independently verified DEPLOY_KNOWN_HOSTS}"
           : "${DEPLOY_USER:?Missing production variable DEPLOY_USER}"
           : "${DEPLOY_PORT:?Missing production variable DEPLOY_PORT}"
           : "${DEPLOY_PATH:?Missing production variable DEPLOY_PATH}"
@@ -254,12 +260,21 @@ jobs:
           install -d -m 700 "$HOME/.ssh"
           printf '%s\n' "$DEPLOY_SSH_PRIVATE_KEY" > "$HOME/.ssh/id_ed25519"
           chmod 600 "$HOME/.ssh/id_ed25519"
-          if [ -n "${DEPLOY_KNOWN_HOSTS:-}" ]; then
-            printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          else
-            ssh-keyscan -p "$DEPLOY_PORT" -H "$DEPLOY_HOST" > "$HOME/.ssh/known_hosts"
-          fi
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/known_hosts"
+
+      - name: Verify pinned SSH target and runner connectivity
+        shell: bash
+        timeout-minutes: 1
+        run: |
+          set -Eeuo pipefail
+          timeout 20s python3 artflow/scripts/deploy_ssh_preflight.py "$HOME/.ssh/known_hosts" || {
+            status=$?
+            if [ "$status" -eq 124 ]; then
+              echo "::error::PREFLIGHT_TIMEOUT: SSH preflight exceeded its time budget."
+            fi
+            exit "$status"
+          }
 
       - name: Deploy APIX via SSH
         shell: bash

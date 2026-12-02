@@ -12,7 +12,28 @@ Create or update the `production` environment and set these secrets:
 | `DEPLOY_KNOWN_HOSTS` | Verified SSH host key line |
 | `DEPLOY_SSH_PRIVATE_KEY` | Private Ed25519 deploy key |
 
-Set these variables both on the repository or environment:
+The workflow accepts legacy `LENA_HOST` before `DEPLOY_HOST`. If both are
+set, they must agree; remove or correct a stale alias in the effective
+`production` environment (environment settings can override repository
+settings). `vars.DEPLOY_PORT` takes precedence over `secrets.LENA_PORT`,
+then the default is 22.
+
+`DEPLOY_KNOWN_HOSTS` must contain an independently verified entry for the
+effective SSH host and port. Use `[host]:port` for non-default ports. The
+workflow does not automatically trust a scanned key. Verify any changed
+fingerprint through an independent authorized server-management channel.
+
+The preflight reports only the setting names, whether the pinned entry
+matches, and a bounded connectivity classification; it never prints the
+host, private key, or known_hosts content. `HOST_SECRET_CONFLICT`,
+`KNOWN_HOST_MISMATCH`, `DNS_FAILED`, `TCP_TIMEOUT`, `TCP_REFUSED` and
+`TCP_UNREACHABLE` distinguish configuration from network failures.
+`TCP_REACHABLE` is not authentication: the actual SSH transfer and
+execution still require the pinned live host key and deploy identity.
+On persistent TCP timeouts investigate the runner-to-host network with
+the hosting provider; do not disable firewall or host-key verification.
+
+Set these variables on the repository or environment:
 
 | Name | Value |
 | --- | --- |
@@ -49,8 +70,9 @@ Required runtime tools:
 
 ## Deploy flow
 
-The `deploy` job in `.github/workflows/ci.yml` streams `artflow/scripts/deploy-production.sh`
-over SSH. The script:
+The `deploy` job in `.github/workflows/ci.yml` requires all exact-SHA gates,
+validates the SSH target and connectivity, then uploads and executes
+`artflow/scripts/deploy-production.sh` over authenticated SSH. The script:
 
 1. Acquires a deployment lock.
 2. Fetches and fast-forwards `origin/main`.
