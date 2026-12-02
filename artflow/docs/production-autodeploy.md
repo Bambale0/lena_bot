@@ -67,6 +67,14 @@ Required runtime tools:
 - Docker Engine with the Compose plugin
 - `curl`
 - `flock`
+- GNU `df` and `awk`
+
+Before fetching or building, the deploy script requires at least 10 GiB available
+on both the checkout filesystem and Docker root filesystem. Unknown capacity
+or an unavailable Docker root also stops the deploy. This floor matches the
+NEUROMIX minimum guard; it does not predict build size or replace capacity alerts.
+The script does not delete media, backups, containers, volumes or images to
+satisfy this guard.
 
 ## Deploy flow
 
