@@ -62,3 +62,11 @@ test("fresh early Telegram URL can recover delayed WebApp SDK", () => {
   assert.equal(readTelegramInitData(), source);
   assert.equal(stored.get(KEY), source);
 });
+
+test("zero-timeout still samples live SDK when the clock advances before the first read", async (t) => {
+  const current = payload(now() - 5, 42);
+  browser({ live: current });
+  let tick = Date.now();
+  t.mock.method(Date, "now", () => tick++);
+  assert.equal(await waitForTelegramInitData(0), current);
+});
