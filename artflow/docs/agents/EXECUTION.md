@@ -2847,3 +2847,15 @@ Baseline 2b957b4569c5273bb876ad4ad2298bba4ca108bf. User authorizes unified Neiro
 
 - 2026-11-15 verification: Four regression tests red before change, green after. 263 focused backend tests passed; six changed Python files Ruff green; TypeScript and Vite production build succeeded; iPhone SE Playwright regression for preserving first ref and quote-after-second passed.
 - Ready for PR (not yet deployed). Provider billing and source video ownership untouched.
+
+
+## 2026-12-02 — Bound refunded image supplier-review gateway outage batches (#359)
+
+- Baseline main f69d59b039c80f2c7d9d2ad9bf30bd9873cb8cd1; isolated branch fix/apix-supplier-review-gateway-20261202.
+- Production audit: repeated reconciliation GET HTTP 502 during ooo restart; correlation is not proof of cause. Existing scheduler continues querying every row after gateway failure, amplifying transient outages.
+- Limit scope to supplier-review GET batch behavior. Keep the customer refund final, pending supplier review intact and cursor-based revisit; no new paid POST, DB migration, credentials, user-facing pricing, provider reroute or Lava/VPN/Arhibot change.
+- Acceptance: one gateway failure ends the current review batch; the next scheduled cycle advances fairly and revisits the deferred review. Non-gateway error handling unchanged. Log status and generation ID without payload/secrets.
+- Site/Mini App/Telegram: shared backend scheduler only; no channel-specific behavior changes. Run targeted regression then normal mandatory CI and deployment checks. Roll back via revert of this isolated commit if needed.
+- Skills applied: project systematic-debugging and test-driven-development; shared release-hardening guidance.
+
+- Verification: three parameterized tests failed before patch for expected assertion (two calls instead of one); full targeted test file passed after patch; git diff --check passed. CI, merge and production remain unverified.
