@@ -118,7 +118,7 @@
     const video = kind === "video";
     const music = kind === "music";
     const supportsVideo = Boolean(model.supportsVideoInput || hasMode(model, "video") || hasMode(model, "motion"));
-    const maxAudio = Number(model.maxAudioIds || 0);
+    const maxAudio = model.key === "bytedance/seedance-2-5" ? 0 : Number(model.maxAudioIds || 0);
     const maxCharacters = Number(model.maxCharacterIds || 0);
 
     setVisible("[data-video-trim-row]", video && Boolean(model.supportsVideoInput));
@@ -209,7 +209,9 @@
 
         body.video_start = numberOrNull("video_start") ?? 0;
         body.video_end = numberOrNull("video_end");
-        body.audio_ids = ids("audio_ids", Number(model?.maxAudioIds || 0));
+        if (model?.key !== "bytedance/seedance-2-5") {
+          body.audio_ids = ids("audio_ids", Number(model?.maxAudioIds || 0));
+        }
         body.character_ids = ids("character_ids", Number(model?.maxCharacterIds || 0));
         body.seed = model?.hasSeed ? numberOrNull("seed") : null;
         body.grok_mode = value("grok_mode") || body.grok_mode || "normal";

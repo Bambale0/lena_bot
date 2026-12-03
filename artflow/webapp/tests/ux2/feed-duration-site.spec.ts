@@ -14,7 +14,7 @@ async function fixture(page: Page, launchStatus = 202, locked = false) {
     if (url.pathname.endsWith("/me")) return json({ id: 7, credits: 100, full_name: "Reader" });
     if (url.pathname.endsWith("/uploads/reference")) return json({ url: "https://example.test/uploaded-reader.jpg" });
     if (url.pathname.endsWith("/seedance25/upload-reference")) return json({ url: "https://example.test/guided-reader.jpg" });
-    if (url.pathname.endsWith("/models/video")) return json([{ key: model, name: "Seedance 2.5", type: "video", durations: [5, 10, 15], resolutions: ["480p", "720p"], aspect_ratios: ["9:16", "16:9"], credits: 2, active: true }]);
+    if (url.pathname.endsWith("/models/video")) return json([{ key: model, name: "Seedance 2.5", type: "video", durations: [5, 10, 15], resolutions: ["480p", "720p"], aspect_ratios: ["9:16", "16:9"], max_audio_ids: 10, credits: 2, active: true }]);
     if (url.pathname.endsWith("/feed/42")) return json({ id: 42, type: "video", model, original_duration: 10, original_resolution: "720p", original_aspect_ratio: "16:9", source_has_video_reference: locked, result_url: "https://example.test/public.mp4" });
     if (url.pathname.endsWith("/remix/quote")) {
       const body = r.request().postDataJSON(); quotes.push(body);
@@ -111,6 +111,7 @@ test("standalone Seedance 2.5 keeps guided materials and working advanced contro
   await expect(optional).not.toHaveAttribute("open", "");
   await expect(page.locator("[data-seedance25-studio]")).toBeVisible();
   await expect(page.locator("[data-reference-section]")).toBeHidden();
+  await expect(page.locator("[data-audio-ids-label]")).toHaveAttribute("hidden", "");
   await expect(page.locator("[data-s25-material]")).toHaveCount(3);
   await page.getByLabel("Добавить аудио", { exact: true }).setInputFiles([
     { name: "remove.wav", mimeType: "audio/wav", buffer: Buffer.from("fixture") },
