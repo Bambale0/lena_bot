@@ -27,6 +27,7 @@ const composerMaterialReview = (() => {
   const originalFetch = window.fetch.bind(window);
 
   let preparation = null;
+  const restoredIdentityControl = new WeakMap();
   const repeatId = new URLSearchParams(location.search).get("seedance25_repeat");
   const restoredAudio = panel => Array.from(panel?.querySelectorAll("[data-s25-restored-audio]") || [])
     .map(item => item.dataset.s25RestoredAudio);
@@ -195,7 +196,8 @@ const composerMaterialReview = (() => {
         const field = panel.querySelector(selector);
         if (field) field.checked = checked;
       }
-      if (saved.get("identity_transfer") === "true") panel.dataset.s25IdentityTransfer = "true";
+      const identityControl = (recipe.control_ids || []).find(item => item === `${TOKEN_PREFIX}identity_transfer=true`);
+      if (identityControl) restoredIdentityControl.set(panel, identityControl);
       const list = panel.querySelector("[data-s25-restored-audios]");
       recipe.audio_ids.forEach((id, index) => {
         const row = audioRow(list, `Аудио ${index + 1} из истории`, `Убрать аудио ${index + 1}`, () => {
@@ -392,7 +394,8 @@ const composerMaterialReview = (() => {
       token("web_search", Boolean(panel?.querySelector("[data-s25-web-search]")?.checked)),
       ...allVideos.slice(1).map((ref) => token("video_ref", ref)),
     ];
-    if (panel?.dataset.s25IdentityTransfer === "true") controls.push(token("identity_transfer", true));
+    const identityControl = restoredIdentityControl.get(panel);
+    if (identityControl) controls.push(identityControl);
     const autoDuration = Boolean(panel?.querySelector("[data-s25-auto-duration]")?.checked);
     const exact = Number(panel?.querySelector("[data-s25-duration]")?.value || 0);
     if (autoDuration) controls.push(token("duration", -1));
