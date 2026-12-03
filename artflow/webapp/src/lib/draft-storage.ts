@@ -140,9 +140,8 @@ function decodeDraft(raw: unknown, kind: DraftKind, modern = false, uploads = fa
     count: d.count as number, taskCount: d.taskCount as number, mode: d.mode as string,
     duration: d.duration as number, resolution: d.resolution as string,
     referenceUrls: [...d.referenceUrls] as string[], videoUrl: d.videoUrl as string,
-    seedanceVideoRefs: Array.isArray(d.seedanceVideoRefs)
-      ? d.seedanceVideoRefs.filter((url): url is string => typeof url === "string").slice(0, 9)
-      : undefined,
+    ...(kind === "video" && d.model === "bytedance/seedance-2-5" && Array.isArray(d.seedanceVideoRefs)
+      ? { seedanceVideoRefs: d.seedanceVideoRefs.filter(safeMedia).slice(0, 9) } : {}),
     ...(selection !== undefined ? { referenceMaterials: selection } : {}),
     videoStart: d.videoStart as number, videoEnd: d.videoEnd as number | null,
     audioIds: [...d.audioIds as string[]], characterIds: [...d.characterIds as string[]],
