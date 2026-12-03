@@ -95,7 +95,7 @@ async def test_kie_fallback_reuploads_private_audio_and_keeps_reference_mode(tmp
 async def test_telegram_draft_removes_one_audio_and_retains_other_materials(monkeypatch):
     data = {"audio_ids": ["one", "two"], "reference_video_url": ["video"], "ref_file_ids": ["photo"]}
     state = SimpleNamespace(get_data=AsyncMock(return_value=data), update_data=AsyncMock())
-    call = SimpleNamespace(data="s25ref:audio_remove:0", message=SimpleNamespace())
+    call = SimpleNamespace(data=f"s25ref:audio_remove:{s25_refs._audio_remove_key('one')}", message=SimpleNamespace())
     monkeypatch.setattr(s25_refs, "safe_edit_message", AsyncMock())
     monkeypatch.setattr(s25_refs, "safe_answer_callback", AsyncMock())
     await s25_refs.remove_seedance25_audio(call, state)

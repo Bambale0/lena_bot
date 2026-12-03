@@ -368,6 +368,19 @@ async def test_api_exact_replay_rejects_unrelated_control_tokens(api_launch):
     api_launch.charge.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+async def test_exact_public_replay_fails_explicitly_when_creator_used_private_audio(api_launch):
+    api_launch.source.gen_type = GenerationType.video
+    api_launch.source.model = MODEL
+    api_launch.source.result_url = RESULT_MP4
+    api_launch.source.input_params = {**origin(), "audio_ids": ["seedance-audio:" + "a" * 48 + ".mp3"]}
+    body = api_launch.routes.FeedRemixRequest(model=MODEL, image_url=USER)
+    with pytest.raises(HTTPException, match="аудиодорожки автора") as raised:
+        await api_launch.routes.quote_feed_remix(77, body, api_launch.session, api_launch.user)
+    assert raised.value.status_code == 422
+    api_launch.charge.assert_not_awaited()
+
+
 def test_source_provenance_is_unknown_if_no_input_snapshot():
     assert feed_remix_prompt.original_feed_video_references(
         SimpleNamespace(gen_type=GenerationType.video, result_url=RESULT_MP4, input_params=None)

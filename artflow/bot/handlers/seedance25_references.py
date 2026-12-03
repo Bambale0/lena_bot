@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from hashlib import blake2s
+
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
@@ -13,6 +15,7 @@ from api.seedance25_adapter import (
     MAX_REFERENCE_IMAGES,
     MAX_REFERENCE_VIDEOS,
     MODEL_KEY,
+    _control_payload,
     route_for_inputs,
     validate_reference_video_metadata,
 )
@@ -167,15 +170,19 @@ def _counts(data: dict) -> tuple[int, int, int]:
     )
 
 
-def _kb(*, require_image_reference: bool = False, audio_count: int = 0) -> object:
+def _audio_remove_key(ref: str) -> str:
+    return blake2s(ref.encode(), digest_size=8).hexdigest()
+
+
+def _kb(*, require_image_reference: bool = False, audio_refs: list[str] | None = None) -> object:
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text="✅ Референсы готовы", callback_data="s25ref:done"))
     if not require_image_reference:
         builder.row(InlineKeyboardButton(text="➡️ Без референсов", callback_data="s25ref:none"))
-    if audio_count:
+    if audio_refs:
         builder.row(*(
-            InlineKeyboardButton(text=f"× Аудио {index + 1}", callback_data=f"s25ref:audio_remove:{index}")
-            for index in range(audio_count)
+            InlineKeyboardButton(text=f"× Аудио {index + 1}", callback_data=f"s25ref:audio_remove:{_audio_remove_key(ref)}")
+            for index, ref in enumerate(audio_refs)
         ), width=3)
     builder.row(InlineKeyboardButton(text="🗑 Очистить", callback_data="s25ref:clear"))
     builder.row(InlineKeyboardButton(text="← Назад", callback_data="vid_nav:models"))
@@ -186,7 +193,7 @@ def _kb(*, require_image_reference: bool = False, audio_count: int = 0) -> objec
 def _kb_for_data(data: dict) -> object:
     return _kb(
         require_image_reference=bool(data.get("feed_force_reference")),
-        audio_count=_counts(data)[2],
+        audio_refs=_control_payload(_as_list(data.get("audio_ids")))[0],
     )
 
 
@@ -387,13 +394,14 @@ async def clear_seedance25_refs(call: CallbackQuery, state: FSMContext) -> None:
     await safe_answer_callback(call, "Очищено")
 
 
-@router.callback_query(VideoGenFSM.seedance25_reference_upload, F.data.regexp(r"^s25ref:audio_remove:\d+$"))
+@router.callback_query(VideoGenFSM.seedance25_reference_upload, F.data.regexp(r"^s25ref:audio_remove:[0-9a-f]{16}$"))
 async def remove_seedance25_audio(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
-    audios = list(data.get("audio_ids") or [])
-    index = int(call.data.rsplit(":", 1)[-1])
-    if index < len(audios):
-        audios.pop(index)
+    original = _as_list(data.get("audio_ids"))
+    key = call.data.rsplit(":", 1)[-1]
+    removed = next((ref for ref in _control_payload(original)[0] if _audio_remove_key(ref) == key), None)
+    if removed is not None:
+        audios = [ref for ref in original if ref != removed]
         await state.update_data(audio_ids=audios)
         updated = {**data, "audio_ids": audios}
         await safe_edit_message(call.message, _text(updated), reply_markup=_kb_for_data(updated))

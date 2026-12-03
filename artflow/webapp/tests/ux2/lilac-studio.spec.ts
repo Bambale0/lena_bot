@@ -379,7 +379,8 @@ test("legacy Mini App restores owned Seedance audio and sends it when confirmed"
     return route.fulfill({ json: { id: 93, status: "pending" } });
   });
   await page.goto("/?legacy=1");
-  await page.getByRole("button", { name: /История/ }).last().click();
+  await page.getByRole("button", { name: /Профиль/ }).click();
+  await page.getByRole("button", { name: /Мои генерации/ }).click();
   await page.getByRole("button", { name: /Повторить/ }).click();
   await expect(page.getByRole("button", { name: "Убрать аудио 1" })).toBeVisible();
   await expect.poll(() => audioIds.length).toBe(0);
