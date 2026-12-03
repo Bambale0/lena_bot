@@ -325,6 +325,8 @@ export interface GenerationDraft {
   /** When present this is canonical; referenceUrls stays empty until projection. */
   referenceMaterials?: ReferenceMaterial[];
   videoUrl: string;
+  seedanceVideoRefs?: string[];
+  seedanceControlIds?: string[];
   videoStart: number;
   videoEnd: number | null;
   audioIds: string[];

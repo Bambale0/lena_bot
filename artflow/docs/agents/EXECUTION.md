@@ -1,5 +1,17 @@
 # Execution ledger — Studio capability completion (2026-10-24)
 
+## Active 2026-12-03 — Seedance 2.5 audio references
+
+- Baseline `8b4c9932a1e03dd4a5a9c6a9a8904ae0376e24f8`; its production deploy and public health endpoint succeeded. Branch `feat/seedance25-audio-references`.
+- Current state: Telegram, Mini App and the site already expose audio inputs and store ordered `audio_ids`. Uploads trust metadata and use public storage. KIE preparation can omit an audio track and continue to a paid POST.
+- Contract audit: Neironych `0f3dc9d` permits audio-only or mixed references with `reference_audios`; KIE documents `reference_audio_urls` in reference mode. The shared limits are MP3/WAV, 15 MB, 2–30 seconds per file, 30 seconds total and ten tracks. Native edit excludes audio; the existing mixed-material product flow uses reference mode.
+- Acceptance: validate uploaded bytes and ownership; allow removal from drafts on each surface; keep private references in owned generation history and repeats; reupload bytes to the selected provider and stop before its paid POST when delivery fails. Preserve legacy HTTPS references and provider checks for remote media.
+- Reuse the app's persistent data mount, existing generation JSON and provider upload clients. No schema or pricing change. Record provider route and attachment count without source IDs, filenames or URLs.
+- Steps: (1) contract and production baseline verified; (2) add failing upload/delivery regressions; (3) implement shared storage and provider delivery; (4) verify all surfaces, repeat and CI on the PR.
+- TDD evidence: forged MP3 upload originally returned success and partial KIE media delivery originally reached task creation. Both fail safely after the change. Local backend verification passed 240 tests, including a real WAV probe, owner isolation, aggregate limits and both provider payloads. A real 3-second MP3 also passed storage and reload. Six focused browser scenarios passed, including the supported legacy Mini App history repeat.
+- Exact public feed replay returns an explicit validation error when the creator supplied audio. Creator audio stays in the account's own history. No paid production smoke was run as part of local verification.
+- PR review caught two history gaps. The owned recipe now restores the saved controls across all surfaces. Existing local AAC, M4A and OGG references are probed and converted to MP3 for providers. Both regressions were reproduced before the fixes and are covered by automated checks.
+
 ## Active 2026-11-15 — Telegram repeat quality for Nano Banana 2.1
 
 - Baseline main `8dd1eb4bcebfa4923bcb292a517311ed3ba20084`, branch `fix/apix-nano21-repeat-quality-20261115`.

@@ -65,6 +65,7 @@ from api.seedance25_adapter import (
 from api.seedance25_adapter import (
     is_explicit_video_edit_prompt,
 )
+from api.seedance25_audio import PRIVATE_AUDIO_REPEAT_ERROR, validate_audio_references
 from api.video_prompt_limits import (
     append_telegram_seedance_prompt_chunk,
     seedance_prompt_max_chars,
@@ -796,6 +797,11 @@ async def _prepare_feed_video_inputs(
         if original_videos is not None:
             if model_key != getattr(source, "model", None):
                 raise FeedRemixUnavailable("Для точного повтора выбери модель автора.")
+            if model_key == SEEDANCE25_MODEL_KEY:
+                creator_inputs = original_feed_video_inputs(source) or {}
+                creator_audio, _, _ = seedance25_control_payload(_url_list(creator_inputs.get("audio_ids")))
+                if creator_audio:
+                    raise FeedRemixUnavailable(PRIVATE_AUDIO_REPEAT_ERROR)
             restored = {}
             if model_key in WAN30_MODELS:
                 if model_key != getattr(source, "model", None):
@@ -2834,6 +2840,8 @@ async def _launch_video_generation_from_state(
     edit_billing_duration = None
     if model_key == SEEDANCE25_MODEL_KEY:
         try:
+            audios, _, _ = seedance25_control_payload(_url_list(data.get("audio_ids")))
+            await validate_audio_references(audios, owner_id=getattr(db_user, "tg_id", None))
             edit_billing_duration = await _seedance_edit_duration_from_state(
                 prompt, data,
                 force_edit=bool(
@@ -3117,6 +3125,7 @@ async def _launch_video_generation_from_state(
             grok_mode=grok_mode,
             audio_ids=data.get("audio_ids"),
             character_ids=data.get("character_ids"),
+            **({"seedance_audio_owner_id": getattr(db_user, "tg_id", None)} if model_key == SEEDANCE25_MODEL_KEY else {}),
             video_start=data.get("video_clip_start"),
             video_end=data.get("video_clip_end"),
             seed=data.get("seed"),
@@ -3863,6 +3872,8 @@ async def cb_regen_video(
     edit_billing_duration = None
     if model_key == SEEDANCE25_MODEL_KEY:
         try:
+            audios, _, _ = seedance25_control_payload(_url_list(repeat_data.get("audio_ids")))
+            await validate_audio_references(audios, owner_id=getattr(db_user, "tg_id", None))
             edit_billing_duration = await _seedance_edit_duration_from_state(repeat_prompt, repeat_data)
         except ValueError as exc:
             await call.answer(str(exc), show_alert=True)
@@ -3977,6 +3988,7 @@ async def cb_regen_video(
             grok_mode=str(grok_mode or "normal"),
             audio_ids=audio_ids,
             character_ids=character_ids,
+            **({"seedance_audio_owner_id": getattr(db_user, "tg_id", None)} if model_key == SEEDANCE25_MODEL_KEY else {}),
             video_start=repeat_params.get("video_start"),
             video_end=repeat_params.get("video_end"),
             seed=seed,

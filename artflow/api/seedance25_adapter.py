@@ -16,6 +16,11 @@ import logging
 from types import SimpleNamespace
 from typing import Any
 
+from api.seedance25_audio import (
+    MAX_AUDIO_REFERENCES,
+    upload_audio_to_kie,
+    validate_audio_references,
+)
 from api.seedance25_identity import validate_identity_transfer_refs
 from api.seedance_provider_routing import journal_kie_fallback, submit_seedance
 
@@ -33,7 +38,7 @@ CONTROL_PREFIX = "__apix_seedance25:"
 
 MAX_REFERENCE_IMAGES = 30
 MAX_REFERENCE_VIDEOS = 10
-MAX_REFERENCE_AUDIOS = 10
+MAX_REFERENCE_AUDIOS = MAX_AUDIO_REFERENCES
 
 MIN_REFERENCE_VIDEO_SECONDS = 2.0
 MAX_REFERENCE_VIDEO_SECONDS = 30.0
@@ -57,6 +62,7 @@ VIDEO_CAPS: dict[str, Any] = {
     "max_reference_images": MAX_REFERENCE_IMAGES,
     "max_reference_videos": MAX_REFERENCE_VIDEOS,
     "max_reference_audios": MAX_REFERENCE_AUDIOS,
+    "max_audio_ids": MAX_REFERENCE_AUDIOS,
     "supports_video_input": True,
     "supports_audio_references": True,
     "supports_audio_generation": True,
@@ -230,7 +236,7 @@ def _control_payload(raw_values: list[str]) -> tuple[list[str], list[str], dict[
         elif key == "web_search":
             options["web_search"] = _bool(data, False)
         # `scenario` is intentionally ignored: route_for_inputs is authoritative.
-    return _dedupe(audio_refs)[:MAX_REFERENCE_AUDIOS], _dedupe(video_refs)[:MAX_REFERENCE_VIDEOS], options
+    return _dedupe(audio_refs), _dedupe(video_refs)[:MAX_REFERENCE_VIDEOS], options
 
 
 def _seedance25_params(params: dict[str, Any]) -> dict[str, Any]:
@@ -250,7 +256,8 @@ def _seedance25_params(params: dict[str, Any]) -> dict[str, Any]:
 
     image_refs = image_refs[:MAX_REFERENCE_IMAGES]
     video_refs = video_refs[:MAX_REFERENCE_VIDEOS]
-    audio_refs = audio_refs[:MAX_REFERENCE_AUDIOS]
+    if len(audio_refs) > MAX_REFERENCE_AUDIOS:
+        raise ValueError(f"Seedance 2.5 supports at most {MAX_REFERENCE_AUDIOS} audio references")
     route = route_for_inputs(images=image_refs, videos=video_refs, audios=audio_refs)
 
     aspect_ratio = _choice(params.get("aspect_ratio"), ASPECT_RATIOS, "adaptive")
@@ -276,6 +283,7 @@ def _seedance25_params(params: dict[str, Any]) -> dict[str, Any]:
             out["reference_video_urls"] = video_refs
         if audio_refs:
             out["reference_audio_urls"] = audio_refs
+            out["omni_reference_task_type"] = "reference"
     return out
 
 
@@ -328,7 +336,7 @@ def _install_seedance25_generate_wrapper(video_service: Any) -> None:
             *_list(kwargs.get("reference_video_url")),
             *extra_video_refs,
         ])[:MAX_REFERENCE_VIDEOS]
-        audio_refs = _dedupe(audio_refs)[:MAX_REFERENCE_AUDIOS]
+        local_audio = await validate_audio_references(audio_refs, owner_id=kwargs.get("seedance_audio_owner_id"))
 
         route = route_for_inputs(
             images=image_refs,
@@ -348,6 +356,11 @@ def _install_seedance25_generate_wrapper(video_service: Any) -> None:
                 image_urls=image_refs,
                 video_urls=raw_video_refs,
                 audio_urls=audio_refs,
+                **({"audio_uploads": local_audio} if local_audio else {}),
+                **(
+                    {"generate_audio": control_options.get("generate_audio", kwargs.get("generate_audio", True))}
+                    if audio_refs or "generate_audio" in control_options else {}
+                ),
                 duration=duration,
                 aspect_ratio=aspect_ratio,
                 resolution=resolution,
@@ -379,14 +392,7 @@ def _install_seedance25_generate_wrapper(video_service: Any) -> None:
                 prepared_video = await video_service._prepare_reference_video_url(raw_video_ref)
                 if prepared_video and prepared_video not in prepared_videos:
                     prepared_videos.append(prepared_video)
-            prepared_audio_refs: list[str] = []
-            for audio_ref in audio_refs:
-                uploaded = await video_service._upload_local_media(
-                    audio_ref,
-                    upload_path="audio/apix-video-refs",
-                )
-                if uploaded and uploaded not in prepared_audio_refs:
-                    prepared_audio_refs.append(uploaded)
+            prepared_audio_refs = await upload_audio_to_kie(video_service, audio_refs, local_audio)
 
             input_payload = _seedance25_params(
                 {

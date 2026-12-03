@@ -838,7 +838,8 @@ function App() {
         image_url: (grokPhotoReferences || draft.referenceUrls)[0] || null,
         reference_urls: grokPhotoReferences ? grokPhotoReferences.slice(1) : draft.referenceUrls,
         video_url: draft.videoUrl || null, video_start: draft.videoStart, video_end: draft.videoEnd,
-        audio_ids: draft.audioIds, character_ids: draft.characterIds, seed: draft.seed,
+        audio_ids: draft.audioIds,
+        character_ids: draft.characterIds, seed: draft.seed,
         grok_mode: draft.grokMode || "normal",
         wan_audio: draft.wanAudio !== false,
         wan_nsfw_checker: draft.wanNsfwChecker !== false,
@@ -850,6 +851,12 @@ function App() {
         wan_last_frame_url: draft.wanLastFrameUrl || null,
         ...kling4Body(draft),
       };
+      if (draft.model === "bytedance/seedance-2-5") {
+        videoBody.audio_ids = [
+          ...draft.audioIds, ...(draft.seedanceControlIds || []),
+          ...(draft.seedanceVideoRefs || []).map(url => `__apix_seedance25:video_ref=${url}`),
+        ];
+      }
       // Model-specific upload panels hold files outside GenerationDraft. Quote
       // every video launch so their enhancers can attach those files first.
       const needsVideoQuote = kind !== "image";
@@ -1402,7 +1409,14 @@ function App() {
       return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="image" user={data.user} models={data.imageModels} draft={imageDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "image" || photoUploading(imageDraft)} photoUploads={ux2 && imageDraft.promptId === null ? photoQueue.controls("image") : undefined} videoUploading={videoUploadingKind === "image"} onChange={(patch) => setImageDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("image", files)} onUploadVideoFile={(file) => void uploadVideoFile("image", file)} onSubmit={() => void submitGeneration("image")} onResetPreset={() => resetPreset("image")} />;
     }
     if (activeTab === "video") {
-      return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="video" user={data.user} models={data.videoModels} draft={videoDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "video" || photoUploading(videoDraft)} photoUploads={ux2 && videoDraft.promptId === null ? photoQueue.controls("video") : undefined} videoUploading={videoUploadingKind === "video"} onChange={(patch) => setVideoDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("video", files)} onUploadVideoFile={(file) => void uploadVideoFile("video", file)} onUploadKling4={file => api!.uploadKling4Asset(file, data.user.id)} onQuoteWan={quoteWan} onSubmit={() => void submitGeneration("video")} onResetPreset={() => resetPreset("video")} />;
+      return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="video" user={data.user} models={data.videoModels} draft={videoDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "video" || photoUploading(videoDraft)} photoUploads={ux2 && videoDraft.promptId === null ? photoQueue.controls("video") : undefined} videoUploading={videoUploadingKind === "video"} onChange={(patch) => setVideoDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("video", files)} onUploadVideoFile={(file) => void uploadVideoFile("video", file)} onUploadKling4={file => api!.uploadKling4Asset(file, data.user.id)}
+        onUploadSeedanceAudio={async file => {
+          if (latestActor.current !== data.user.id) throw new Error("Аккаунт изменился. Выберите аудио заново.");
+          const audioId = await api!.uploadSeedanceAudio(file);
+          if (latestActor.current !== data.user.id) throw new Error("Аккаунт изменился. Выберите аудио заново.");
+          return audioId;
+        }}
+        onQuoteWan={quoteWan} onSubmit={() => void submitGeneration("video")} onResetPreset={() => resetPreset("video")} />;
     }
     if (activeTab === "motion") {
       return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="motion" user={data.user} models={data.videoModels} draft={motionDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "motion" || photoUploading(motionDraft)} photoUploads={ux2 && motionDraft.promptId === null ? photoQueue.controls("motion") : undefined} videoUploading={videoUploadingKind === "motion"} onChange={(patch) => setMotionDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("motion", files)} onUploadVideoFile={(file) => void uploadVideoFile("motion", file)} onSubmit={() => void submitGeneration("motion")} onResetPreset={() => resetPreset("motion")} />;
@@ -1457,9 +1471,38 @@ function App() {
         if (!model) { toast.info("Сейчас нет доступной модели видео по фото."); return; }
         setVideoDraft(current => appendReferenceUrls({ ...switchDraftModel(current, model), mode: "image" }, [url]));
         setTaskOpen(false); setActiveTab("video"); toast.info("Фото добавлено. Опишите движение и проверьте материалы перед запуском.");
-      } : undefined} onReuse={lilac ? task => {
+      } : undefined} onReuse={lilac || selectedTask?.model === "bytedance/seedance-2-5" ? async task => {
         if (photoQueue.hasPending()) { toast.info("Дождитесь завершения загрузки фото."); return; }
         if (!task.prompt || task.prompt_hidden || task.prompt_actions_allowed === false) return;
+        if (task.model === "bytedance/seedance-2-5" && api) {
+          if (videoUploadingKind || referenceUploadingKind || submitting) return;
+          const actor = data.user.id;
+          try {
+            const recipe = await api.seedanceRecipe(task.id);
+            if (latestActor.current !== actor) return;
+            const model = data.videoModels.find(item => item.key === task.model);
+            if (!model) throw new Error("Seedance 2.5 сейчас недоступна.");
+            const [videoUrl = "", ...videoRefs] = recipe.video_urls;
+            const originalDuration = recipe.duration || 5;
+            const durations = model.duration_options || model.durations || [];
+            const duration = durations.length && !durations.includes(originalDuration) ? durations[0] : originalDuration;
+            const controls = [...(recipe.control_ids || [])];
+            if (duration !== originalDuration && !controls.some(value => value.startsWith("__apix_seedance25:duration="))) {
+              controls.push(`__apix_seedance25:duration=${originalDuration}`);
+            }
+            setVideoDraft(appendReferenceUrls({
+              ...emptyDraft("video"), model: task.model, prompt: recipe.prompt, videoUrl,
+              duration, aspectRatio: recipe.aspect_ratio || "16:9",
+              resolution: recipe.resolution || "720p", audioIds: recipe.audio_ids,
+              seedanceVideoRefs: videoRefs, seedanceControlIds: controls,
+            }, recipe.image_urls));
+            window.dispatchEvent(new Event("apix:seedance25-restore-controls"));
+            setTaskOpen(false); setActiveTab("video");
+          } catch (error) {
+            if (latestActor.current === actor) toast.error(error instanceof Error ? error.message : "Не удалось восстановить материалы.");
+          }
+          return;
+        }
         const kind = task.gen_type === "video" ? "video" : "image";
         patchDraft(kind, current => ({ ...current, prompt: task.prompt!, promptId: null, sourceTitle: "" }));
         setTaskOpen(false); setActiveTab(kind === "image" ? "photo" : "video"); toast.info("Задание скопировано. Проверьте модель и исходные материалы перед запуском.");

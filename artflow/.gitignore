@@ -24,6 +24,7 @@ redisdata/
 static/upload/*
 data/db_backup_state.json
 data/db_backups/
+data/seedance25-audio/
 logs/
 .logs/*
 !.logs/.gitkeep

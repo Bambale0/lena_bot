@@ -5178,6 +5178,14 @@ async function handleGenerationAction(action, generationId) {
       window.location.href = `${repeatUrl.pathname}${repeatUrl.search}`;
       return;
     }
+    if (item.model === "bytedance/seedance-2-5" && action !== "animate" && !item.sourceFeedGenId) {
+      const repeatUrl = new URL("studio.html", window.location.href);
+      repeatUrl.searchParams.set("type", "video");
+      repeatUrl.searchParams.set("model", item.model);
+      repeatUrl.searchParams.set("seedance25_repeat", String(generationId));
+      window.location.href = `${repeatUrl.pathname}${repeatUrl.search}`;
+      return;
+    }
     const url = new URL('studio.html', window.location.href);
     const genType = String(item.gen_type || item.type || "image").toLowerCase();
     url.searchParams.set('type', action === "animate" ? "video" : (genType === 'video' ? 'video' : 'image'));

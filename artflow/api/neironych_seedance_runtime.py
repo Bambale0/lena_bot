@@ -14,6 +14,7 @@ from api import media_gateway, public_files
 from api.media_gateway import MediaProbe
 from api.neironych_seedance import NeironychSeedanceClient
 from api.public_files import save_public_file
+from api.seedance25_audio import provider_audio_file, require_delivered_audio
 from core.config import settings
 from core.neironych_seedance_contract import (
     SEEDANCE_FIXED_ASPECT_RATIOS,
@@ -126,6 +127,7 @@ def build_product_payload(
     image_urls: str | list[str] | None = None,
     video_urls: str | list[str] | None = None,
     audio_urls: str | list[str] | None = None,
+    generate_audio: bool | None = None,
     duration: int = 5,
     aspect_ratio: str | None = None,
     resolution: str | None = None,
@@ -177,6 +179,7 @@ def build_product_payload(
         image_urls=images,
         video_urls=videos,
         audio_urls=audios,
+        extra={"generate_audio": generate_audio} if generate_audio is not None else None,
     )
     if not selected_ratio:
         payload.pop("aspect_ratio", None)
@@ -198,6 +201,8 @@ async def generate_product_video(
     image_urls: str | list[str] | None = None,
     video_urls: str | list[str] | None = None,
     audio_urls: str | list[str] | None = None,
+    audio_uploads: dict[str, Path] | None = None,
+    generate_audio: bool | None = None,
     duration: int = 5,
     aspect_ratio: str | None = None,
     resolution: str | None = None,
@@ -215,26 +220,43 @@ async def generate_product_video(
             # Do not add a remote fetch/SSRF path to the provider adapter.
             raise SeedanceContractError("Seedance mixed edit requires an uploaded source video.")
         source_probe = await media_gateway.probe_local_media(local_path, media_gateway.MediaKind.VIDEO)
-    provider_model, payload = build_product_payload(
-        product_model=product_model,
-        prompt=prompt,
-        image_urls=image_urls,
-        video_urls=video_urls,
-        audio_urls=audio_urls,
-        duration=duration,
-        aspect_ratio=aspect_ratio,
-        resolution=resolution,
-        edit=edit,
-        source_probe=source_probe,
-    )
-    logger.info(
-        "neironych_seedance_route model=%s product_edit=%s provider_mode=%s images=%d videos=%d audios=%d duration=%s aspect_ratio=%s",
-        provider_model, edit, payload.get("omni_reference_task_type", "text"),
-        len(payload.get("reference_images", [])), len(payload.get("reference_videos", [])),
-        len(payload.get("reference_audios", [])), payload.get("duration"), payload.get("aspect_ratio"),
-    )
     client = _client()
     try:
+        audios = _list(audio_urls)
+        if audio_uploads:
+            for index, ref in enumerate(audios):
+                path = audio_uploads.get(ref)
+                if path is None:
+                    continue
+                try:
+                    content, _, mime = await provider_audio_file(path)
+                    url = await client.upload_media(
+                        model=PRODUCT_MODELS[product_model], media_type="audio",
+                        content=content, content_type=mime,
+                    )
+                except Exception as exc:
+                    logger.warning("seedance25_audio_delivery_failed provider=neironych reason=%s", type(exc).__name__)
+                    raise ValueError("Не удалось передать аудио Нейронычу. Попробуйте ещё раз.") from None
+                audios[index] = require_delivered_audio(url, provider="neironych")
+        provider_model, payload = build_product_payload(
+            product_model=product_model,
+            prompt=prompt,
+            image_urls=image_urls,
+            video_urls=video_urls,
+            audio_urls=audios,
+            generate_audio=generate_audio,
+            duration=duration,
+            aspect_ratio=aspect_ratio,
+            resolution=resolution,
+            edit=edit,
+            source_probe=source_probe,
+        )
+        logger.info(
+            "neironych_seedance_route model=%s product_edit=%s provider_mode=%s images=%d videos=%d audios=%d duration=%s aspect_ratio=%s",
+            provider_model, edit, payload.get("omni_reference_task_type", "text"),
+            len(payload.get("reference_images", [])), len(payload.get("reference_videos", [])),
+            len(payload.get("reference_audios", [])), payload.get("duration"), payload.get("aspect_ratio"),
+        )
         return await client.create_video(
             model=provider_model,
             payload=payload,

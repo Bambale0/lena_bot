@@ -29,6 +29,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Ensure FFmpeg is available for Seedance audio fixtures
+        run: (command -v ffprobe && command -v ffmpeg) || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+
       - name: Compile provider contract modules
         run: |
           python -m compileall -q \

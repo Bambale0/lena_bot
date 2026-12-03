@@ -18,6 +18,18 @@ test("ordinary draft round trips with its media and parameters", () => {
   assert.equal(saveUserDrafts(s, 7, { image: draft() }), true);
   assert.deepEqual(readUserDrafts(s, 7).image, draft());
 });
+test("Seedance draft restores private audio and extra source videos only for its owner", () => {
+  const s = storage();
+  const video = {
+    ...draft(), kind: "video" as const, model: "bytedance/seedance-2-5", mode: "multimodal",
+    audioIds: [`seedance-audio:${"a".repeat(48)}.wav`],
+    seedanceVideoRefs: ["https://media.example.test/source.mp4"],
+    seedanceControlIds: ["__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true"],
+  };
+  assert.equal(saveUserDrafts(s, 7, { video }), true);
+  assert.deepEqual(readUserDrafts(s, 7).video, video);
+  assert.deepEqual(readUserDrafts(s, 8), {});
+});
 test("draft restoration is scoped to its authenticated owner", () => {
   const s = storage(); saveUserDrafts(s, 7, { image: draft() });
   assert.deepEqual(readUserDrafts(s, 8), {});
