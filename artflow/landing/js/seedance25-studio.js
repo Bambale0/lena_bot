@@ -181,6 +181,21 @@ const composerMaterialReview = (() => {
       set("[data-s25-duration]", recipe.duration);
       set('[name="aspect_ratio"]', recipe.aspect_ratio);
       set('[name="resolution"]', recipe.resolution);
+      const saved = new Map((recipe.control_ids || [])
+        .filter(item => item.startsWith(TOKEN_PREFIX)).map(item => item.slice(TOKEN_PREFIX.length).split("=", 2)));
+      set("[data-s25-output]", saved.get("output_format") === "mov" ? "mov" : "mp4");
+      const scopedDuration = saved.get("duration");
+      if (scopedDuration && scopedDuration !== "-1") set("[data-s25-duration]", scopedDuration);
+      for (const [selector, checked] of [
+        ["[data-s25-auto-duration]", scopedDuration === "-1"],
+        ["[data-s25-generate-audio]", saved.get("generate_audio") !== "false"],
+        ["[data-s25-return-frame]", saved.get("return_last_frame") === "true"],
+        ["[data-s25-web-search]", saved.get("web_search") === "true"],
+      ]) {
+        const field = panel.querySelector(selector);
+        if (field) field.checked = checked;
+      }
+      if (saved.get("identity_transfer") === "true") panel.dataset.s25IdentityTransfer = "true";
       const list = panel.querySelector("[data-s25-restored-audios]");
       recipe.audio_ids.forEach((id, index) => {
         const row = audioRow(list, `Аудио ${index + 1} из истории`, `Убрать аудио ${index + 1}`, () => {
@@ -377,6 +392,7 @@ const composerMaterialReview = (() => {
       token("web_search", Boolean(panel?.querySelector("[data-s25-web-search]")?.checked)),
       ...allVideos.slice(1).map((ref) => token("video_ref", ref)),
     ];
+    if (panel?.dataset.s25IdentityTransfer === "true") controls.push(token("identity_transfer", true));
     const autoDuration = Boolean(panel?.querySelector("[data-s25-auto-duration]")?.checked);
     const exact = Number(panel?.querySelector("[data-s25-duration]")?.value || 0);
     if (autoDuration) controls.push(token("duration", -1));

@@ -1,6 +1,7 @@
 import io
 import json
 import shutil
+import subprocess
 import wave
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -129,10 +130,39 @@ async def test_owned_recipe_keeps_audio_order_without_exposing_other_accounts(mo
     second = "seedance-audio:" + "b" * 48 + ".wav"
     row = SimpleNamespace(
         user_id=4, model=uploads.MODEL_KEY, prompt="Follow the beat",
-        input_params=json.dumps({"audio_ids": [first, second, "__apix_seedance25:generate_audio=true"]}),
+        input_params=json.dumps({"audio_ids": [
+            first, second, "__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true",
+        ]}),
     )
     monkeypatch.setattr(uploads.repo, "get_generation_by_id", AsyncMock(return_value=row))
     assert (await uploads.seedance25_owned_recipe(1, None, SimpleNamespace(id=5))).status_code == 404
     assert (await uploads.seedance25_owned_recipe(1, None, None)).status_code == 401
     response = await uploads.seedance25_owned_recipe(1, None, SimpleNamespace(id=4))
     assert response["data"]["audio_ids"] == [first, second]
+    assert response["data"]["control_ids"] == [
+        "__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true",
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="production audio tools required")
+@pytest.mark.parametrize(("extension", "container"), [
+    (".ogg", "ogg"), (".aac", "adts"), (".m4a", "ipod"), (".m4a", "adts"),
+])
+async def test_historical_api_upload_is_replayed_through_a_compatible_audio_format(
+    tmp_path, monkeypatch, extension, container,
+):
+    source = tmp_path / f"voice{extension}"
+    monkeypatch.setattr(seedance25_audio, "PRIVATE_AUDIO_ROOT", tmp_path / "private")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=3", "-f", container, str(source)],
+        check=True, timeout=20,
+    )
+    link = f"https://apix.example/uploads/seedance25/audio/voice{extension}"
+    monkeypatch.setattr(seedance25_audio, "local_upload_path_from_url", lambda value: source)
+    local = await seedance25_audio.validate_audio_references([link], owner_id=101)
+    content, suffix, mime = await seedance25_audio.provider_audio_file(local[link])
+    assert suffix == ".mp3" and mime == "audio/mpeg"
+    assert content != source.read_bytes()
+    audio_id, length = await seedance25_audio.store_audio(content, "normalized.mp3", owner_id=101)
+    assert audio_id.startswith("seedance-audio:") and 2.9 <= length <= 3.1

@@ -24,6 +24,7 @@ test("Seedance draft restores private audio and extra source videos only for its
     ...draft(), kind: "video" as const, model: "bytedance/seedance-2-5", mode: "multimodal",
     audioIds: [`seedance-audio:${"a".repeat(48)}.wav`],
     seedanceVideoRefs: ["https://media.example.test/source.mp4"],
+    seedanceControlIds: ["__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true"],
   };
   assert.equal(saveUserDrafts(s, 7, { video }), true);
   assert.deepEqual(readUserDrafts(s, 7).video, video);

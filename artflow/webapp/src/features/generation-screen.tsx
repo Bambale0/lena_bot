@@ -488,6 +488,7 @@ function GenerationScreen({
                 onUpload={onUploadSeedanceAudio} onBusyChange={setSeedanceAudioUploading}
                 onChange={audioIds => onChange({ audioIds })} />
             )}
+            {draft.model === SEEDANCE_25_MODEL && <span hidden data-seedance25-owner={user.id} data-seedance25-controls={draft.seedanceControlIds?.join("\n") || ""} />}
             {showReferenceUploader ? (
               <div className="apix-uploader-card grid min-w-0 gap-2 rounded-xl border border-border/75 bg-card/40 p-2" data-generation-reference-uploader data-has-reference-materials={allReferences.length > 0 || draft.referenceUrls.length > 0}>
                 <div className="apix-uploader-head flex min-w-0 flex-wrap items-center justify-between gap-2">

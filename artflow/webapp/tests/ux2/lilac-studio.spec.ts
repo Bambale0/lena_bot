@@ -371,6 +371,7 @@ test("legacy Mini App restores owned Seedance audio and sends it when confirmed"
   }] }));
   await page.route("**/api/web/seedance25/recipe/92", route => route.fulfill({ json: { ok: true, data: {
     prompt: "Follow the rhythm", image_urls: [], video_urls: [], audio_ids: [audioId],
+    control_ids: ["__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true"],
     duration: 5, aspect_ratio: "16:9", resolution: "720p",
   } } }));
   let audioIds: string[] = [];
@@ -385,7 +386,44 @@ test("legacy Mini App restores owned Seedance audio and sends it when confirmed"
   await expect(page.getByRole("button", { name: "Убрать аудио 1" })).toBeVisible();
   await expect.poll(() => audioIds.length).toBe(0);
   await page.getByRole("button", { name: /Сгенерировать|Создать видео/ }).last().click();
-  await expect.poll(() => audioIds).toEqual([audioId]);
+  await expect.poll(() => audioIds).toEqual([
+    audioId, "__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true",
+  ]);
+});
+
+test("Mini App Seedance repeat keeps saved output sound and identity controls in the quote", async ({ page }) => {
+  const model = "bytedance/seedance-2-5";
+  const audioId = `seedance-audio:${"d".repeat(48)}.wav`;
+  const controls = ["__apix_seedance25:generate_audio=false", "__apix_seedance25:identity_transfer=true"];
+  await prepare(page, true, [{
+    key: model, display_name: "Seedance 2.5", modes: ["text", "multimodal"], auto_route_by_inputs: true,
+    credits: 4, max_refs: 30, max_audio_ids: 10, aspect_ratios: ["16:9"],
+    durations: [5, 10], resolutions: ["720p"], supports_video_input: true,
+  }]);
+  await page.route("**/api/v1/history**", route => route.fulfill({ json: [{
+    id: 92, gen_type: "video", model, prompt: "Follow the rhythm", status: "done", credits_spent: 20,
+  }] }));
+  await page.route("**/api/web/seedance25/recipe/92", route => route.fulfill({ json: { ok: true, data: {
+    prompt: "Follow the rhythm", image_urls: [], video_urls: [], audio_ids: [audioId],
+    control_ids: controls, duration: 7, aspect_ratio: "16:9", resolution: "720p",
+  } } }));
+  let audioIds: string[] = [];
+  await page.route("**/api/v1/generate/video/quote", route => {
+    audioIds = route.request().postDataJSON().audio_ids;
+    return route.fulfill({ json: { cost_credits: 20, balance_credits: 120, can_run: true } });
+  });
+  await page.goto("/?ux=3");
+  await page.getByRole("tab", { name: "Профиль", exact: true }).click();
+  await page.getByRole("button", { name: /Follow the rhythm/ }).click();
+  await page.getByRole("button", { name: "Использовать задание в редакторе" }).click();
+  await expect(page.getByRole("button", { name: "Убрать аудио 1" })).toBeVisible();
+  const settings = page.locator("#apix-seedance25-panel details");
+  await settings.locator("summary").click();
+  await expect(page.getByLabel("Создавать звук", { exact: true })).not.toBeChecked();
+  await page.locator(".apix-submit-button").click();
+  await expect.poll(() => audioIds).toEqual(expect.arrayContaining([
+    audioId, ...controls, "__apix_seedance25:duration=7",
+  ]));
 });
 
 test("luxury home stays usable in compact portrait and phone landscape", async ({ page }) => {

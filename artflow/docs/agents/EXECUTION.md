@@ -10,6 +10,7 @@
 - Steps: (1) contract and production baseline verified; (2) add failing upload/delivery regressions; (3) implement shared storage and provider delivery; (4) verify all surfaces, repeat and CI on the PR.
 - TDD evidence: forged MP3 upload originally returned success and partial KIE media delivery originally reached task creation. Both fail safely after the change. Local backend verification passed 240 tests, including a real WAV probe, owner isolation, aggregate limits and both provider payloads. A real 3-second MP3 also passed storage and reload. Six focused browser scenarios passed, including the supported legacy Mini App history repeat.
 - Exact public feed replay returns an explicit validation error when the creator supplied audio. Creator audio stays in the account's own history. No paid production smoke was run as part of local verification.
+- PR review caught two history gaps. The owned recipe now restores the saved controls across all surfaces. Existing local AAC, M4A and OGG references are probed and converted to MP3 for providers. Both regressions were reproduced before the fixes and are covered by automated checks.
 
 ## Active 2026-11-15 — Telegram repeat quality for Nano Banana 2.1
 

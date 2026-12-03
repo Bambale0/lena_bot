@@ -21,14 +21,20 @@ MAX_AUDIO_REFERENCES = 10
 MAX_AUDIO_SECONDS = 30
 MIN_AUDIO_SECONDS = 2
 AUDIO_MIME_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav"}
+_LEGACY_AUDIO_EXTENSIONS = {".aac", ".m4a", ".ogg"}
+_LEGACY_DEMUXERS = "aac,mov,ogg"
 AUDIO_HELP = "Аудио: MP3 или WAV, до 15 МБ, 2–30 сек на файл и до 30 сек суммарно."
 PRIVATE_AUDIO_REPEAT_ERROR = "Точный повтор из ленты недоступен: аудиодорожки автора хранятся в его истории."
 PRIVATE_AUDIO_ROOT = Path("data/seedance25-audio")
 _AUDIO_ID = re.compile(r"seedance-audio:([0-9a-f]{48}\.(?:mp3|wav))")
 
 
-def _inspect_audio(path: Path) -> float:
-    if path.suffix not in AUDIO_MIME_TYPES:
+def _inspect_audio(path: Path, *, legacy: bool = False) -> float:
+    if path.suffix in AUDIO_MIME_TYPES:
+        format_args = ["-f", path.suffix[1:]]
+    elif legacy and path.suffix in _LEGACY_AUDIO_EXTENSIONS:
+        format_args = ["-format_whitelist", _LEGACY_DEMUXERS]
+    else:
         raise ValueError(AUDIO_HELP)
     if not path.is_file():
         raise ValueError("Аудиофайл недоступен. Загрузите его заново.")
@@ -38,7 +44,7 @@ def _inspect_audio(path: Path) -> float:
         result = subprocess.run(
             [
                 "ffprobe", "-v", "error", "-protocol_whitelist", "file",
-                "-f", path.suffix[1:], "-show_entries",
+                *format_args, "-show_entries",
                 "stream=codec_type,codec_name,duration:format=duration",
                 "-of", "json", str(path.resolve()),
             ],
@@ -99,11 +105,32 @@ async def validate_audio_references(refs: list[str], *, owner_id: int | None) ->
                 raise ValueError("Аудиофайл недоступен. Загрузите его заново.")
             path = local_upload_path_from_url(ref)
         if path is not None:
-            duration += await asyncio.to_thread(_inspect_audio, path)
+            duration += await asyncio.to_thread(_inspect_audio, path, legacy=match is None)
             local[ref] = path
     if duration > MAX_AUDIO_SECONDS:
         raise ValueError(AUDIO_HELP)
     return local
+
+
+async def provider_audio_file(path: Path) -> tuple[bytes, str, str]:
+    """Keep uploaded MP3/WAV bytes and normalize supported legacy files for both providers."""
+    if path.suffix in AUDIO_MIME_TYPES:
+        return await asyncio.to_thread(path.read_bytes), path.suffix, AUDIO_MIME_TYPES[path.suffix]
+    if path.suffix not in _LEGACY_AUDIO_EXTENSIONS:
+        raise ValueError(AUDIO_HELP)
+    result = await asyncio.to_thread(
+        subprocess.run,
+        [
+            "ffmpeg", "-v", "error", "-nostdin", "-protocol_whitelist", "file",
+            "-format_whitelist", _LEGACY_DEMUXERS, "-i", str(path.resolve()),
+            "-map", "0:a:0", "-map_metadata", "-1", "-vn",
+            "-c:a", "libmp3lame", "-b:a", "192k", "-fs", str(MAX_AUDIO_BYTES + 1), "-f", "mp3", "pipe:1",
+        ],
+        capture_output=True, timeout=30, check=True,
+    )
+    if not 0 < len(result.stdout) <= MAX_AUDIO_BYTES:
+        raise ValueError(AUDIO_HELP)
+    return result.stdout, ".mp3", AUDIO_MIME_TYPES[".mp3"]
 
 
 def require_delivered_audio(reference: str | None, *, provider: str) -> str:
@@ -120,10 +147,11 @@ async def upload_audio_to_kie(video_service, refs: list[str], local: dict[str, P
         path = local.get(ref)
         try:
             if path is not None:
+                content, suffix, mime = await provider_audio_file(path)
                 url = await video_service.kieai_client.upload_file_stream(
-                    await asyncio.to_thread(path.read_bytes),
-                    filename="reference" + path.suffix,
-                    content_type=AUDIO_MIME_TYPES[path.suffix],
+                    content,
+                    filename="reference" + suffix,
+                    content_type=mime,
                     upload_path="audio/apix-video-refs",
                 )
             else:

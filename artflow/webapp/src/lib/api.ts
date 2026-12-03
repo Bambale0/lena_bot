@@ -189,6 +189,7 @@ export class MiniAppApi {
 
   async seedanceRecipe(id: number): Promise<{
     prompt: string; image_urls: string[]; video_urls: string[]; audio_ids: string[];
+    control_ids?: string[];
     duration?: number; aspect_ratio?: string; resolution?: string;
   }> {
     return this.requestWeb(`/seedance25/recipe/${id}`);

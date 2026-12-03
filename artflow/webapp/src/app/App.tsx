@@ -851,9 +851,10 @@ function App() {
         wan_last_frame_url: draft.wanLastFrameUrl || null,
         ...kling4Body(draft),
       };
-      if (draft.model === "bytedance/seedance-2-5" && draft.seedanceVideoRefs?.length) {
+      if (draft.model === "bytedance/seedance-2-5") {
         videoBody.audio_ids = [
-          ...draft.audioIds, ...draft.seedanceVideoRefs.map(url => `__apix_seedance25:video_ref=${url}`),
+          ...draft.audioIds, ...(draft.seedanceControlIds || []),
+          ...(draft.seedanceVideoRefs || []).map(url => `__apix_seedance25:video_ref=${url}`),
         ];
       }
       // Model-specific upload panels hold files outside GenerationDraft. Quote
@@ -1479,13 +1480,23 @@ function App() {
           try {
             const recipe = await api.seedanceRecipe(task.id);
             if (latestActor.current !== actor) return;
+            const model = data.videoModels.find(item => item.key === task.model);
+            if (!model) throw new Error("Seedance 2.5 сейчас недоступна.");
             const [videoUrl = "", ...videoRefs] = recipe.video_urls;
+            const originalDuration = recipe.duration || 5;
+            const durations = model.duration_options || model.durations || [];
+            const duration = durations.length && !durations.includes(originalDuration) ? durations[0] : originalDuration;
+            const controls = [...(recipe.control_ids || [])];
+            if (duration !== originalDuration && !controls.some(value => value.startsWith("__apix_seedance25:duration="))) {
+              controls.push(`__apix_seedance25:duration=${originalDuration}`);
+            }
             setVideoDraft(appendReferenceUrls({
               ...emptyDraft("video"), model: task.model, prompt: recipe.prompt, videoUrl,
-              duration: recipe.duration || 5, aspectRatio: recipe.aspect_ratio || "16:9",
+              duration, aspectRatio: recipe.aspect_ratio || "16:9",
               resolution: recipe.resolution || "720p", audioIds: recipe.audio_ids,
-              seedanceVideoRefs: videoRefs,
+              seedanceVideoRefs: videoRefs, seedanceControlIds: controls,
             }, recipe.image_urls));
+            window.dispatchEvent(new Event("apix:seedance25-restore-controls"));
             setTaskOpen(false); setActiveTab("video");
           } catch (error) {
             if (latestActor.current === actor) toast.error(error instanceof Error ? error.message : "Не удалось восстановить материалы.");

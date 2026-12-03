@@ -142,6 +142,10 @@ function decodeDraft(raw: unknown, kind: DraftKind, modern = false, uploads = fa
     referenceUrls: [...d.referenceUrls] as string[], videoUrl: d.videoUrl as string,
     ...(kind === "video" && d.model === "bytedance/seedance-2-5" && Array.isArray(d.seedanceVideoRefs)
       ? { seedanceVideoRefs: d.seedanceVideoRefs.filter(safeMedia).slice(0, 9) } : {}),
+    ...(kind === "video" && d.model === "bytedance/seedance-2-5" && Array.isArray(d.seedanceControlIds)
+      ? { seedanceControlIds: d.seedanceControlIds.filter((value): value is string =>
+          typeof value === "string" && /^__apix_seedance25:(?:(?:generate_audio|identity_transfer|return_last_frame|web_search)=(?:true|false)|duration=-?\d{1,2}|output_format=(?:mp4|mov))$/.test(value),
+        ).slice(0, 6) } : {}),
     ...(selection !== undefined ? { referenceMaterials: selection } : {}),
     videoStart: d.videoStart as number, videoEnd: d.videoEnd as number | null,
     audioIds: [...d.audioIds as string[]], characterIds: [...d.characterIds as string[]],

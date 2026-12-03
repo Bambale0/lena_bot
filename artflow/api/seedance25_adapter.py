@@ -357,7 +357,10 @@ def _install_seedance25_generate_wrapper(video_service: Any) -> None:
                 video_urls=raw_video_refs,
                 audio_urls=audio_refs,
                 **({"audio_uploads": local_audio} if local_audio else {}),
-                **({"generate_audio": control_options.get("generate_audio", kwargs.get("generate_audio", True))} if audio_refs else {}),
+                **(
+                    {"generate_audio": control_options.get("generate_audio", kwargs.get("generate_audio", True))}
+                    if audio_refs or "generate_audio" in control_options else {}
+                ),
                 duration=duration,
                 aspect_ratio=aspect_ratio,
                 resolution=resolution,

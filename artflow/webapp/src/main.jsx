@@ -1475,6 +1475,7 @@ function Studio({
   const [modeOption, setModeOption] = useState("normal");
   const [refUrls, setRefUrls] = useState([]);
   const [seedanceAudioIds, setSeedanceAudioIds] = useState([]);
+  const [seedanceControlIds, setSeedanceControlIds] = useState([]);
   const [seedanceVideoRefs, setSeedanceVideoRefs] = useState([]);
   const [seedanceAudioBusy, setSeedanceAudioBusy] = useState(false);
   const [refError, setRefError] = useState("");
@@ -1490,6 +1491,7 @@ function Studio({
     setSelectedPrompt(null);
     setRefUrls(recipe.image_urls);
     setSeedanceAudioIds(recipe.audio_ids);
+    setSeedanceControlIds(recipe.control_ids || []);
     setSeedanceVideoRefs(recipe.video_urls);
     if (recipe.duration) setDuration(recipe.duration);
     if (recipe.aspect_ratio) setRatio(recipe.aspect_ratio);
@@ -1825,7 +1827,7 @@ function Studio({
       reference_url: effectiveRefUrl,
       reference_urls: effectiveRefUrls.slice(1),
       ...(seedanceSelected ? {
-        audio_ids: [...seedanceAudioIds, ...seedanceVideoRefs.slice(1).map(url => `__apix_seedance25:video_ref=${url}`)],
+        audio_ids: [...seedanceAudioIds, ...seedanceControlIds, ...seedanceVideoRefs.slice(1).map(url => `__apix_seedance25:video_ref=${url}`)],
         video_url: seedanceVideoRefs[0] || null,
       } : {}),
     };

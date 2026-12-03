@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.public_files import save_public_file
 from api.seedance25_adapter import (
+    CONTROL_PREFIX,
     MODEL_KEY,
+    OUTPUT_FORMATS,
     _control_payload,
     _list,
     validate_reference_video_metadata,
@@ -67,13 +69,16 @@ async def seedance25_owned_recipe(
     if generation_prompt_is_protected(generation):
         return error_response(403, "Этот промпт защищён. Откройте повтор из ленты.")
     inputs = repo.parse_input_params(generation.input_params)
-    audios, extra_videos, _ = _control_payload(_list(inputs.get("audio_ids")))
+    audios, extra_videos, controls = _control_payload(_list(inputs.get("audio_ids")))
+    if "output_format" in controls and controls["output_format"] not in OUTPUT_FORMATS:
+        controls["output_format"] = "mp4"
     videos = list(dict.fromkeys([*_list(inputs.get("reference_video_url")), *extra_videos]))
     return ok({
         "prompt": generation.prompt or "",
         "image_urls": _list(inputs.get("image_url")),
         "video_urls": videos,
         "audio_ids": audios,
+        "control_ids": [f"{CONTROL_PREFIX}{name}={str(value).lower()}" for name, value in controls.items()],
         "duration": inputs.get("duration"),
         "aspect_ratio": inputs.get("aspect_ratio"),
         "resolution": inputs.get("resolution"),

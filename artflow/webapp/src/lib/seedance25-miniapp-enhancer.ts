@@ -23,6 +23,7 @@ type Seedance25Options = {
 type SeedanceWindow = typeof window & {
   __apixSeedance25Options?: Seedance25Options;
   __apixSeedance25Patched?: boolean;
+  __apixSeedance25SavedControls?: string;
 };
 
 const DEFAULT_OPTIONS: Seedance25Options = {
@@ -45,6 +46,29 @@ function readOptions(): Seedance25Options {
 function writeOptions(patch: Partial<Seedance25Options>): void {
   const win = window as SeedanceWindow;
   win.__apixSeedance25Options = { ...readOptions(), ...patch };
+}
+
+function syncSavedControls(): boolean {
+  const win = window as SeedanceWindow;
+  const dataset = document.querySelector<HTMLElement>("[data-seedance25-controls]")?.dataset;
+  const value = dataset?.seedance25Controls || "";
+  const savedKey = `${dataset?.seedance25Owner || ""}:${value}`;
+  if (win.__apixSeedance25SavedControls === savedKey) return false;
+  win.__apixSeedance25SavedControls = savedKey;
+  const settings = new Map(value.split("\n")
+    .filter(item => item.startsWith(TOKEN_PREFIX))
+    .map(item => item.slice(TOKEN_PREFIX.length).split("=", 2) as [string, string]));
+  const duration = settings.get("duration") || "";
+  writeOptions({
+    ...DEFAULT_OPTIONS,
+    exactDuration: duration === "-1" ? "" : duration,
+    autoDuration: duration === "-1",
+    outputFormat: settings.get("output_format") === "mov" ? "mov" : "mp4",
+    generateAudio: settings.get("generate_audio") !== "false",
+    returnLastFrame: settings.get("return_last_frame") === "true",
+    webSearch: settings.get("web_search") === "true",
+  });
+  return true;
 }
 
 function splitLines(value: string, limit: number): string[] {
@@ -206,7 +230,9 @@ function mountPanel(): void {
     existing?.remove();
     return;
   }
-  if (existing) return;
+  const controlsChanged = syncSavedControls();
+  if (existing && !controlsChanged) return;
+  existing?.remove();
   const select = selectedModelSelect();
   const modelLabel = select?.closest("label");
   if (!modelLabel?.parentElement) return;
@@ -235,6 +261,7 @@ function patchCreateVideo(): void {
   const enrichVideoBody = async (api: MiniAppApi, body: Record<string, unknown>) => {
     body = { ...body };
     if (body.model === MODEL_KEY) {
+      mountPanel();
       const options = readOptions();
 
       const uploadedVideos = await Promise.all(options.videoFiles.map(file => uploadReference(api, file)));
@@ -263,6 +290,7 @@ function patchCreateVideo(): void {
         token("web_search", options.webSearch),
         ...videoRefs.slice(1).map((url) => token("video_ref", url)),
       ];
+      if (audioIds.includes(token("identity_transfer", true))) tokens.push(token("identity_transfer", true));
       if (options.autoDuration) tokens.push(token("duration", -1));
       else if (options.exactDuration) {
         tokens.push(token("duration", Math.max(4, Math.min(30, Number(options.exactDuration) || 5))));
@@ -290,6 +318,9 @@ function patchCreateVideo(): void {
 export function installSeedance25MiniappEnhancer(): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
   patchCreateVideo();
+  window.addEventListener("apix:seedance25-restore-controls", () => {
+    delete (window as SeedanceWindow).__apixSeedance25SavedControls;
+  });
   window.setInterval(mountPanel, 600);
   document.addEventListener("change", () => mountPanel(), true);
   window.setTimeout(mountPanel, 0);

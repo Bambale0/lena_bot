@@ -1,7 +1,6 @@
 """Production adapter from APIX Seedance product models to Neironych."""
 from __future__ import annotations
 
-import asyncio
 import logging
 import math
 import tempfile
@@ -15,7 +14,7 @@ from api import media_gateway, public_files
 from api.media_gateway import MediaProbe
 from api.neironych_seedance import NeironychSeedanceClient
 from api.public_files import save_public_file
-from api.seedance25_audio import AUDIO_MIME_TYPES, require_delivered_audio
+from api.seedance25_audio import provider_audio_file, require_delivered_audio
 from core.config import settings
 from core.neironych_seedance_contract import (
     SEEDANCE_FIXED_ASPECT_RATIOS,
@@ -230,10 +229,10 @@ async def generate_product_video(
                 if path is None:
                     continue
                 try:
+                    content, _, mime = await provider_audio_file(path)
                     url = await client.upload_media(
                         model=PRODUCT_MODELS[product_model], media_type="audio",
-                        content=await asyncio.to_thread(path.read_bytes),
-                        content_type=AUDIO_MIME_TYPES[path.suffix],
+                        content=content, content_type=mime,
                     )
                 except Exception as exc:
                     logger.warning("seedance25_audio_delivery_failed provider=neironych reason=%s", type(exc).__name__)

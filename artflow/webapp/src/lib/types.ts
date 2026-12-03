@@ -326,6 +326,7 @@ export interface GenerationDraft {
   referenceMaterials?: ReferenceMaterial[];
   videoUrl: string;
   seedanceVideoRefs?: string[];
+  seedanceControlIds?: string[];
   videoStart: number;
   videoEnd: number | null;
   audioIds: string[];

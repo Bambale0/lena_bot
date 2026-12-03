@@ -219,7 +219,7 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
             video_urls=prepared_videos,
             audio_urls=audio_refs,
             **({"audio_uploads": local_audio} if local_audio else {}),
-            **({"generate_audio": generate_audio} if audio_refs else {}),
+            **({"generate_audio": generate_audio} if audio_refs or "generate_audio" in control_options else {}),
             duration=duration,
             aspect_ratio=aspect_ratio,
             resolution=resolution,

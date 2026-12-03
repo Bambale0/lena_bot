@@ -146,6 +146,7 @@ test("standalone Seedance restores owned audio from history into quote and launc
   const requests: Record<string, unknown>[] = [];
   await page.route("**/api/web/seedance25/recipe/92", route => route.fulfill({ json: { ok: true, data: {
     prompt: "Follow the rhythm", image_urls: [], video_urls: [], audio_ids: [audioId],
+    control_ids: ["__apix_seedance25:generate_audio=false", "__apix_seedance25:output_format=mov", "__apix_seedance25:identity_transfer=true"],
     duration: 5, aspect_ratio: "16:9", resolution: "720p",
   } } }));
   await page.route("**/api/web/generate/video{,/quote}", route => {
@@ -158,7 +159,11 @@ test("standalone Seedance restores owned audio from history into quote and launc
   await expect(page.locator("textarea[name=prompt]")).toHaveValue("Follow the rhythm");
   await launch(page);
   await expect.poll(() => requests.length).toBe(2);
-  for (const body of requests) expect(body.audio_ids).toContain(audioId);
+  for (const body of requests) {
+    expect(body.audio_ids).toEqual(expect.arrayContaining([
+      audioId, "__apix_seedance25:generate_audio=false", "__apix_seedance25:output_format=mov", "__apix_seedance25:identity_transfer=true",
+    ]));
+  }
 });
 
 for (const capped of [false, true]) {
