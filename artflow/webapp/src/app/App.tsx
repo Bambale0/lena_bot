@@ -838,9 +838,7 @@ function App() {
         image_url: (grokPhotoReferences || draft.referenceUrls)[0] || null,
         reference_urls: grokPhotoReferences ? grokPhotoReferences.slice(1) : draft.referenceUrls,
         video_url: draft.videoUrl || null, video_start: draft.videoStart, video_end: draft.videoEnd,
-        audio_ids: draft.model === "bytedance/seedance-2-5"
-          ? [...draft.audioIds, ...(draft.seedanceVideoRefs || []).map(url => `__apix_seedance25:video_ref=${url}`)]
-          : draft.audioIds,
+        audio_ids: draft.audioIds,
         character_ids: draft.characterIds, seed: draft.seed,
         grok_mode: draft.grokMode || "normal",
         wan_audio: draft.wanAudio !== false,
@@ -853,6 +851,11 @@ function App() {
         wan_last_frame_url: draft.wanLastFrameUrl || null,
         ...kling4Body(draft),
       };
+      if (draft.model === "bytedance/seedance-2-5" && draft.seedanceVideoRefs?.length) {
+        videoBody.audio_ids = [
+          ...draft.audioIds, ...draft.seedanceVideoRefs.map(url => `__apix_seedance25:video_ref=${url}`),
+        ];
+      }
       // Model-specific upload panels hold files outside GenerationDraft. Quote
       // every video launch so their enhancers can attach those files first.
       const needsVideoQuote = kind !== "image";
