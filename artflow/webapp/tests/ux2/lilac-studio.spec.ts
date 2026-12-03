@@ -307,19 +307,36 @@ test("Grok exposes one plain text-or-photo choice and switches the underlying pr
   await expect(page.getByText("0,7 кр.", { exact: true }).first()).toBeVisible();
 });
 
-test("Seedance presents three guided material tiles and keeps technical options collapsed", async ({ page }, info) => {
+test("Seedance attaches and removes audio and keeps technical options collapsed", async ({ page }, info) => {
   const fallback = { key: "fixture-video", display_name: "Видео модель", modes: ["text", "image"], credits: 10, max_refs: 1, aspect_ratios: ["9:16"], durations: [5], resolutions: ["720p"] };
-  const seedance = { key: "bytedance/seedance-2-5", display_name: "Seedance 2.5", modes: ["text", "multimodal"], auto_route_by_inputs: true, credits: 4, max_refs: 30, aspect_ratios: ["adaptive", "9:16"], durations: [4, 5, 10, 15, 30], resolutions: ["480p", "720p", "1080p"], supports_video_input: true };
+  const seedance = { key: "bytedance/seedance-2-5", display_name: "Seedance 2.5", modes: ["text", "multimodal"], auto_route_by_inputs: true, credits: 4, max_refs: 30, max_audio_ids: 10, aspect_ratios: ["adaptive", "9:16"], durations: [4, 5, 10, 15, 30], resolutions: ["480p", "720p", "1080p"], supports_video_input: true };
   await prepare(page, true, [fallback, seedance]);
+  const audios = [`seedance-audio:${"a".repeat(48)}.wav`, `seedance-audio:${"b".repeat(48)}.mp3`];
+  let uploads = 0;
+  await page.route("**/api/web/seedance25/upload-reference", route => {
+    expect(route.request().headers()["x-telegram-init-data"]).toContain("auth_date");
+    return route.fulfill({ json: { ok: true, data: { url: audios[uploads++] } } });
+  });
+  let quoted: string[] = [];
+  await page.route("**/api/v1/generate/video/quote", route => {
+    quoted = route.request().postDataJSON().audio_ids;
+    return route.fulfill({ json: { cost_credits: 20, balance_credits: 120, can_run: true } });
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?ux=3");
   await page.getByRole("button", { name: "Оживить фото", exact: true }).click();
   await page.getByRole("combobox", { name: "Модель", exact: true }).selectOption(seedance.key);
 
   const materials = page.getByRole("group", { name: "Материалы Seedance 2.5" });
-  await expect(materials.locator("[data-seedance25-material]"), "photo, video and audio stay visible as task choices").toHaveCount(3, { timeout: 4000 });
-  expect(await materials.locator("[data-seedance25-material]").evaluateAll(nodes => nodes.map(node => node.tagName))).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
-  for (const name of ["Фото", "Видео", "Аудио"]) await expect(materials.getByText(name, { exact: true })).toBeVisible();
+  await expect(materials.locator("[data-seedance25-material]")).toHaveCount(2, { timeout: 4000 });
+  for (const name of ["Фото", "Видео"]) await expect(materials.getByText(name, { exact: true })).toBeVisible();
+  await page.getByLabel("Добавить аудио", { exact: true }).setInputFiles([
+    { name: "first.wav", mimeType: "audio/wav", buffer: Buffer.from("fixture") },
+    { name: "second.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("fixture") },
+  ]);
+  await expect(page.getByRole("button", { name: "Убрать аудио 2" })).toBeEnabled();
+  await page.getByRole("button", { name: "Убрать аудио 1" }).click();
+  await expect(page.getByRole("button", { name: "Убрать аудио 2" })).toHaveCount(0);
   const advanced = materials.locator("details");
   await expect(advanced.getByText("Дополнительные настройки", { exact: true })).toBeVisible();
   await expect(advanced).not.toHaveAttribute("open", "");
@@ -333,8 +350,41 @@ test("Seedance presents three guided material tiles and keeps technical options 
   await page.getByRole("navigation", { name: "Основная навигация" }).getByRole("tab", { name: "Главная", exact: true }).click();
   await page.getByRole("button", { name: "Оживить фото", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Модель", exact: true })).toHaveValue(seedance.key);
+  await expect(page.getByRole("button", { name: "Убрать аудио 1" })).toBeVisible();
+  await page.getByRole("textbox", { name: /^Промпт/ }).fill("Движение под ритм дорожки");
+  await page.locator(".apix-submit-button").click();
+  await expect.poll(() => quoted.filter(value => value.startsWith("seedance-audio:"))).toEqual([audios[1]]);
+  expect(uploads).toBe(2);
   await expect(page.getByText("Возможности модели изменились", { exact: false })).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("seedance-guided-composer-390.png"), fullPage: true });
+});
+
+test("legacy Mini App restores owned Seedance audio and sends it when confirmed", async ({ page }) => {
+  const model = "bytedance/seedance-2-5";
+  const audioId = `seedance-audio:${"c".repeat(48)}.wav`;
+  await prepare(page, true, [{
+    key: model, display_name: "Seedance 2.5", modes: ["text", "multimodal"],
+    credits: 4, max_refs: 30, aspect_ratios: ["16:9"], durations: [5], resolutions: ["720p"],
+  }]);
+  await page.route("**/api/v1/history**", route => route.fulfill({ json: [{
+    id: 92, gen_type: "video", model, prompt: "Follow the rhythm", status: "done", credits_spent: 20,
+  }] }));
+  await page.route("**/api/web/seedance25/recipe/92", route => route.fulfill({ json: { ok: true, data: {
+    prompt: "Follow the rhythm", image_urls: [], video_urls: [], audio_ids: [audioId],
+    duration: 5, aspect_ratio: "16:9", resolution: "720p",
+  } } }));
+  let audioIds: string[] = [];
+  await page.route("**/api/v1/generate/video", route => {
+    audioIds = route.request().postDataJSON().audio_ids;
+    return route.fulfill({ json: { id: 93, status: "pending" } });
+  });
+  await page.goto("/?legacy=1");
+  await page.getByRole("button", { name: /История/ }).last().click();
+  await page.getByRole("button", { name: /Повторить/ }).click();
+  await expect(page.getByRole("button", { name: "Убрать аудио 1" })).toBeVisible();
+  await expect.poll(() => audioIds.length).toBe(0);
+  await page.getByRole("button", { name: /Сгенерировать|Создать видео/ }).last().click();
+  await expect.poll(() => audioIds).toEqual([audioId]);
 });
 
 test("luxury home stays usable in compact portrait and phone landscape", async ({ page }) => {

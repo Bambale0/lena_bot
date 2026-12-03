@@ -3,7 +3,6 @@ import { MiniAppApi } from "@/lib/api";
 const MODEL_KEY = "bytedance/seedance-2-5";
 const PANEL_ID = "apix-seedance25-panel";
 const TOKEN_PREFIX = "__apix_seedance25:";
-const UPLOAD_PATH = "/api/web/seedance25/upload-reference";
 
 const MAX_IMAGES = 30;
 const MAX_VIDEOS = 10;
@@ -17,7 +16,6 @@ type Seedance25Options = {
   returnLastFrame: boolean;
   webSearch: boolean;
   videoFiles: File[];
-  audioFiles: File[];
   videoRefs: string[];
   audioRefs: string[];
 };
@@ -35,7 +33,6 @@ const DEFAULT_OPTIONS: Seedance25Options = {
   returnLastFrame: false,
   webSearch: false,
   videoFiles: [],
-  audioFiles: [],
   videoRefs: [],
   audioRefs: [],
 };
@@ -118,19 +115,15 @@ function renderPanel(): HTMLElement {
         Можно выбрать один тип или сочетать несколько. Без файлов видео создаётся только по тексту; первый кадр отдельно не используется.
       </p>
     </div>
-    <div class="seedance25-materials grid min-w-0 grid-cols-3 gap-2">
+    <div class="seedance25-materials grid min-w-0 grid-cols-2 gap-2">
       <button type="button" data-seedance25-material="photo" class="seedance25-material">
         <span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 6-5 4 4 3-3 5 5"/></svg></span><strong>Фото</strong><small>до ${MAX_IMAGES}</small>
       </button>
       <button type="button" data-seedance25-material="video" class="seedance25-material">
         <span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4M10 9l4 3-4 3Z"/></svg></span><strong>Видео</strong><small data-seedance25-count="video">до ${MAX_VIDEOS}</small>
       </button>
-      <button type="button" data-seedance25-material="audio" class="seedance25-material">
-        <span aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg></span><strong>Аудио</strong><small data-seedance25-count="audio">до ${MAX_AUDIOS}</small>
-      </button>
     </div>
     <input data-seedance25="videoFiles" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" multiple class="sr-only" />
-    <input data-seedance25="audioFiles" type="file" accept="audio/*,.mp3,.wav,.aac,.m4a,.ogg" multiple class="sr-only" />
     <details class="seedance25-advanced apix-help">
       <summary>Дополнительные настройки</summary>
       <div class="grid min-w-0 gap-2 pt-2">
@@ -166,7 +159,6 @@ function renderPanel(): HTMLElement {
   const returnLastFrame = panel.querySelector<HTMLInputElement>('[data-seedance25="returnLastFrame"]');
   const webSearch = panel.querySelector<HTMLInputElement>('[data-seedance25="webSearch"]');
   const videoFiles = panel.querySelector<HTMLInputElement>('[data-seedance25="videoFiles"]');
-  const audioFiles = panel.querySelector<HTMLInputElement>('[data-seedance25="audioFiles"]');
   const videoRefs = panel.querySelector<HTMLTextAreaElement>('[data-seedance25="videoRefs"]');
   const audioRefs = panel.querySelector<HTMLTextAreaElement>('[data-seedance25="audioRefs"]');
 
@@ -185,11 +177,9 @@ function renderPanel(): HTMLElement {
     genericReferenceCard(root)?.querySelector<HTMLInputElement>('input[type="file"]')?.click();
   });
   panel.querySelector<HTMLButtonElement>('[data-seedance25-material="video"]')?.addEventListener("click", () => videoFiles?.click());
-  panel.querySelector<HTMLButtonElement>('[data-seedance25-material="audio"]')?.addEventListener("click", () => audioFiles?.click());
 
   const sync = () => {
     const selectedVideos = Array.from(videoFiles?.files || []).slice(0, MAX_VIDEOS);
-    const selectedAudios = Array.from(audioFiles?.files || []).slice(0, MAX_AUDIOS);
     writeOptions({
       exactDuration: exactDuration?.value || "",
       autoDuration: Boolean(autoDuration?.checked),
@@ -198,14 +188,11 @@ function renderPanel(): HTMLElement {
       returnLastFrame: Boolean(returnLastFrame?.checked),
       webSearch: Boolean(webSearch?.checked),
       videoFiles: selectedVideos,
-      audioFiles: selectedAudios,
       videoRefs: splitLines(videoRefs?.value || "", MAX_VIDEOS),
-      audioRefs: splitLines(audioRefs?.value || "", MAX_AUDIOS),
+      audioRefs: splitLines(audioRefs?.value || "", Infinity),
     });
     const videoCount = panel.querySelector<HTMLElement>('[data-seedance25-count="video"]');
-    const audioCount = panel.querySelector<HTMLElement>('[data-seedance25-count="audio"]');
     if (videoCount) videoCount.textContent = selectedVideos.length ? `Выбрано: ${selectedVideos.length}` : `до ${MAX_VIDEOS}`;
-    if (audioCount) audioCount.textContent = selectedAudios.length ? `Выбрано: ${selectedAudios.length}` : `до ${MAX_AUDIOS}`;
   };
   panel.addEventListener("input", sync);
   panel.addEventListener("change", sync);
@@ -226,22 +213,11 @@ function mountPanel(): void {
   modelLabel.insertAdjacentElement("afterend", renderPanel());
 }
 
-function initData(): string {
-  return window.Telegram?.WebApp?.initData || "";
-}
-
-async function uploadReference(file: File): Promise<string> {
+async function uploadReference(api: MiniAppApi, file: File): Promise<string> {
   const form = new FormData();
   form.append("file", file);
-  const response = await fetch(UPLOAD_PATH, {
-    method: "POST",
-    body: form,
-    headers: { "X-Telegram-Init-Data": initData() },
-  });
-  const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-  if (!response.ok) throw new Error(String(payload.error || payload.detail || `HTTP ${response.status}`));
-  const data = payload.data && typeof payload.data === "object" ? payload.data as Record<string, unknown> : payload;
-  const url = String(data.url || "").trim();
+  const data = await api.requestWeb<{ url: string }>("/seedance25/upload-reference", { method: "POST", body: form });
+  const url = data.url?.trim();
   if (!url) throw new Error("Seedance 2.5 upload did not return a URL");
   return url;
 }
@@ -256,13 +232,12 @@ function patchCreateVideo(): void {
   const originalCreate = MiniAppApi.prototype.createVideo;
   const originalQuote = MiniAppApi.prototype.quoteVideo;
 
-  const enrichVideoBody = async (body: Record<string, unknown>) => {
+  const enrichVideoBody = async (api: MiniAppApi, body: Record<string, unknown>) => {
     body = { ...body };
     if (body.model === MODEL_KEY) {
       const options = readOptions();
 
-      const uploadedVideos = await Promise.all(options.videoFiles.map(uploadReference));
-      const uploadedAudios = await Promise.all(options.audioFiles.map(uploadReference));
+      const uploadedVideos = await Promise.all(options.videoFiles.map(file => uploadReference(api, file)));
 
       const existingImages = unique([
         String(body.image_url || "").trim(),
@@ -272,12 +247,15 @@ function patchCreateVideo(): void {
       body.image_url = images[0] || null;
       body.reference_urls = images.slice(1);
 
+      const audioIds = Array.isArray(body.audio_ids) ? body.audio_ids.map(String) : [];
+      const videoToken = `${TOKEN_PREFIX}video_ref=`;
+      const restoredVideos = audioIds.filter(item => item.startsWith(videoToken)).map(item => item.slice(videoToken.length));
       const existingVideo = String(body.video_url || "").trim();
-      const videoRefs = unique([existingVideo, ...options.videoRefs, ...uploadedVideos]).slice(0, MAX_VIDEOS);
+      const videoRefs = unique([existingVideo, ...restoredVideos, ...options.videoRefs, ...uploadedVideos]).slice(0, MAX_VIDEOS);
       body.video_url = videoRefs[0] || null;
 
-      const audioIds = Array.isArray(body.audio_ids) ? body.audio_ids.map(String) : [];
-      const audioRefs = unique([...audioIds, ...options.audioRefs, ...uploadedAudios]).slice(0, MAX_AUDIOS);
+      const audioRefs = unique([...audioIds.filter(item => !item.startsWith(TOKEN_PREFIX)), ...options.audioRefs]);
+      if (audioRefs.length > MAX_AUDIOS) throw new Error(`Seedance 2.5 принимает до ${MAX_AUDIOS} аудиодорожек.`);
       const tokens = [
         token("output_format", options.outputFormat),
         token("generate_audio", options.generateAudio),
@@ -301,10 +279,10 @@ function patchCreateVideo(): void {
     return body;
   };
   MiniAppApi.prototype.createVideo = async function patchedCreateVideo(body: Record<string, unknown>) {
-    return originalCreate.call(this, await enrichVideoBody(body));
+    return originalCreate.call(this, await enrichVideoBody(this, body));
   };
   MiniAppApi.prototype.quoteVideo = async function patchedQuoteVideo(body: Record<string, unknown>) {
-    return originalQuote.call(this, await enrichVideoBody(body));
+    return originalQuote.call(this, await enrichVideoBody(this, body));
   };
   win.__apixSeedance25Patched = true;
 }

@@ -1,4 +1,5 @@
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
+import { SeedanceAudioInput } from "@/components/seedance-audio-input";
 import { Kling4Materials } from "@/components/kling4-materials";
 import { useEffect, useState, type ReactNode } from "react";
 import { AlertCircle, Check, Film, ImageIcon, Layers2, LoaderCircle, Orbit, SlidersHorizontal, Upload, WandSparkles, X } from "lucide-react";
@@ -36,6 +37,7 @@ interface GenerationScreenProps {
   onSubmit: () => void;
   onResetPreset: () => void;
   onUploadKling4?: (file: File) => Promise<{ url: string; kind?: string }>;
+  onUploadSeedanceAudio?: (file: File) => Promise<string>;
   onQuoteWan?: (payload: Record<string, unknown>) => Promise<{
     credits: number;
     rate: number;
@@ -174,6 +176,7 @@ function GenerationScreen({
   onResetPreset,
   onQuoteWan,
   onUploadKling4,
+  onUploadSeedanceAudio,
 }: GenerationScreenProps) {
   const draft = selectGenerationInputs(storedDraft);
   const preserveMedia = ux2 && draft.promptId === null;
@@ -181,6 +184,7 @@ function GenerationScreen({
   const allReferences = referenceMaterials(storedDraft);
   const [switchNotice, setSwitchNotice] = useState("");
   const [kling4Uploading, setKling4Uploading] = useState(false);
+  const [seedanceAudioUploading, setSeedanceAudioUploading] = useState(false);
   const copy = titles[kind];
   const Icon = copy.icon;
   const availableModels =
@@ -276,7 +280,7 @@ function GenerationScreen({
   const missingPrompt = !draft.prompt.trim() && !draft.promptId && !selectedModel?.key.startsWith("higgsfield/genjutsu/");
   const maxPromptLength = promptMaxLength(kind, selectedModel?.key);
   const insufficientCredits = !referenceVideoPricePending && estimate > Number(user.credits || 0);
-  const mediaUploading = (!kling4Selected && (referenceUploading || videoUploading)) || kling4Uploading;
+  const mediaUploading = (!kling4Selected && (referenceUploading || videoUploading)) || kling4Uploading || seedanceAudioUploading;
   const invalidSeed = Boolean(
     selectedModel?.has_seed &&
     draft.seed != null &&
@@ -403,7 +407,7 @@ function GenerationScreen({
   return (
     <div className="apix-generation-layout creation-editor grid min-w-0 gap-3" data-creation-kind={kind}>
       <div className="creation-editor-scroll">
-      <fieldset disabled={kling4Uploading || (preserveMedia || selectionExists) && (submitting || (mediaUploading && !photoUploads))} className="apix-generation-main grid min-w-0 gap-2.5">
+      <fieldset disabled={kling4Uploading || seedanceAudioUploading || (preserveMedia || selectionExists) && (submitting || (mediaUploading && !photoUploads))} className="apix-generation-main grid min-w-0 gap-2.5">
         <div className="apix-generation-titlebar flex min-w-0 items-center justify-between gap-2 px-0.5">
           <div className="flex min-w-0 items-center gap-2">
             <span className="apix-generation-icon grid size-8 shrink-0 place-items-center rounded-lg bg-primary/12 text-primary"><Icon className="size-4" /></span>
@@ -479,6 +483,11 @@ function GenerationScreen({
             </fieldset>
 
             {kling4Selected && onUploadKling4 ? <Kling4Materials key={`${user.id}:${draft.model}`} onBusyChange={setKling4Uploading} model={draft.model} value={draft.kling4 || {}} onChange={kling4 => onChange({ kling4, prompt: renameKling4Mentions(draft.kling4 || {}, kling4, draft.prompt) })} onUpload={onUploadKling4} /> : null}
+            {draft.model === SEEDANCE_25_MODEL && onUploadSeedanceAudio && (
+              <SeedanceAudioInput audioIds={draft.audioIds} limit={maxAudioIds} disabled={submitting}
+                onUpload={onUploadSeedanceAudio} onBusyChange={setSeedanceAudioUploading}
+                onChange={audioIds => onChange({ audioIds })} />
+            )}
             {showReferenceUploader ? (
               <div className="apix-uploader-card grid min-w-0 gap-2 rounded-xl border border-border/75 bg-card/40 p-2" data-generation-reference-uploader data-has-reference-materials={allReferences.length > 0 || draft.referenceUrls.length > 0}>
                 <div className="apix-uploader-head flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -746,7 +755,7 @@ function GenerationScreen({
                   </details>
                 ) : null}
 
-                {maxAudioIds > 0 || (preserveMedia && draft.audioIds.length > 0) ? (
+                {draft.model !== SEEDANCE_25_MODEL && (maxAudioIds > 0 || (preserveMedia && draft.audioIds.length > 0)) ? (
                   <label className="grid min-w-0 gap-1 text-xs font-medium">
                     Audio ID · до {maxAudioIds}
                     <Textarea className="min-h-14 font-mono text-base sm:text-xs" value={draft.audioIds.join("\n")} placeholder="по одному ID в строке" onChange={(event) => onChange({ audioIds: preserveMedia ? splitUrls(event.target.value) : splitUrls(event.target.value).slice(0, maxAudioIds) })} />

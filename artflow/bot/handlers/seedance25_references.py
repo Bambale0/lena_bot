@@ -6,7 +6,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.public_files import mirror_telegram_file, save_public_file
+from api.public_files import mirror_telegram_file
 from api.seedance25_adapter import (
     DISPLAY_NAME,
     MAX_REFERENCE_AUDIOS,
@@ -16,6 +16,7 @@ from api.seedance25_adapter import (
     route_for_inputs,
     validate_reference_video_metadata,
 )
+from api.seedance25_audio import AUDIO_HELP, MAX_AUDIO_BYTES, store_audio
 from bot.states import VideoGenFSM
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
 from core.config import settings
@@ -166,11 +167,16 @@ def _counts(data: dict) -> tuple[int, int, int]:
     )
 
 
-def _kb(*, require_image_reference: bool = False) -> object:
+def _kb(*, require_image_reference: bool = False, audio_count: int = 0) -> object:
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text="✅ Референсы готовы", callback_data="s25ref:done"))
     if not require_image_reference:
         builder.row(InlineKeyboardButton(text="➡️ Без референсов", callback_data="s25ref:none"))
+    if audio_count:
+        builder.row(*(
+            InlineKeyboardButton(text=f"× Аудио {index + 1}", callback_data=f"s25ref:audio_remove:{index}")
+            for index in range(audio_count)
+        ), width=3)
     builder.row(InlineKeyboardButton(text="🗑 Очистить", callback_data="s25ref:clear"))
     builder.row(InlineKeyboardButton(text="← Назад", callback_data="vid_nav:models"))
     builder.row(InlineKeyboardButton(text="🏠 Главное меню", callback_data="menu:main"))
@@ -178,7 +184,10 @@ def _kb(*, require_image_reference: bool = False) -> object:
 
 
 def _kb_for_data(data: dict) -> object:
-    return _kb(require_image_reference=bool(data.get("feed_force_reference")))
+    return _kb(
+        require_image_reference=bool(data.get("feed_force_reference")),
+        audio_count=_counts(data)[2],
+    )
 
 
 def _text(data: dict) -> str:
@@ -196,7 +205,7 @@ def _text(data: dict) -> str:
         f"🖼 Фото: <b>{images}/{MAX_REFERENCE_IMAGES}</b>\n"
         f"🎬 Видео: <b>{videos}/{MAX_REFERENCE_VIDEOS}</b>\n"
         f"🎵 Аудио: <b>{audios}/{MAX_REFERENCE_AUDIOS}</b>\n\n"
-        "Можно смешивать фото, видео и аудио в одной генерации."
+        f"Можно смешивать фото, видео и аудио в одной генерации.\n{AUDIO_HELP}"
         + feed_requirement
     )
 
@@ -378,6 +387,19 @@ async def clear_seedance25_refs(call: CallbackQuery, state: FSMContext) -> None:
     await safe_answer_callback(call, "Очищено")
 
 
+@router.callback_query(VideoGenFSM.seedance25_reference_upload, F.data.regexp(r"^s25ref:audio_remove:\d+$"))
+async def remove_seedance25_audio(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    audios = list(data.get("audio_ids") or [])
+    index = int(call.data.rsplit(":", 1)[-1])
+    if index < len(audios):
+        audios.pop(index)
+        await state.update_data(audio_ids=audios)
+        updated = {**data, "audio_ids": audios}
+        await safe_edit_message(call.message, _text(updated), reply_markup=_kb_for_data(updated))
+    await safe_answer_callback(call)
+
+
 @router.message(VideoGenFSM.seedance25_reference_upload, F.photo)
 async def add_seedance25_photo(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
@@ -422,17 +444,22 @@ async def add_seedance25_video(message: Message, state: FSMContext, bot: Bot) ->
     await message.answer(_text(updated), reply_markup=_kb_for_data(updated))
 
 
-async def _save_audio(message: Message, bot: Bot) -> str | None:
-    media = message.audio or message.voice or message.document
-    if media is None:
-        return None
-    mime_type = str(getattr(media, "mime_type", "") or "").lower()
-    if message.document and not mime_type.startswith("audio/"):
-        return None
+async def _save_audio(message: Message, bot: Bot) -> str:
+    media = message.audio or message.document
+    if media is None or message.from_user is None:
+        raise ValueError(AUDIO_HELP)
+    if (media.file_size or 0) > MAX_AUDIO_BYTES:
+        raise ValueError(AUDIO_HELP)
     telegram_file = await bot.get_file(media.file_id)
+    if not telegram_file.file_path or (telegram_file.file_size or 0) > MAX_AUDIO_BYTES:
+        raise ValueError(AUDIO_HELP)
     downloaded = await bot.download_file(telegram_file.file_path)
-    raw = downloaded.read() if hasattr(downloaded, "read") else bytes(downloaded)
-    return save_public_file(raw, mime_type or "audio/ogg", subdir="seedance25/audio")
+    raw = downloaded.read(MAX_AUDIO_BYTES + 1) if hasattr(downloaded, "read") else bytes(downloaded or b"")
+    filename = media.file_name or (
+        "track.mp3" if media.mime_type in {"audio/mp3", "audio/mpeg"} else "track.wav"
+    )
+    audio_id, _ = await store_audio(raw, filename, owner_id=message.from_user.id)
+    return audio_id
 
 
 @router.message(VideoGenFSM.seedance25_reference_upload, F.audio | F.voice | F.document)
@@ -442,12 +469,12 @@ async def add_seedance25_audio(message: Message, state: FSMContext, bot: Bot) ->
     if len(refs) >= MAX_REFERENCE_AUDIOS:
         await message.answer(f"Лимит аудио — {MAX_REFERENCE_AUDIOS}.", reply_markup=_kb_for_data(data))
         return
-    url = await _save_audio(message, bot)
-    if not url:
-        await message.answer("Пришли аудиофайл или voice-сообщение.", reply_markup=_kb_for_data(data))
+    try:
+        audio_id = await _save_audio(message, bot)
+    except ValueError as exc:
+        await message.answer(str(exc), reply_markup=_kb_for_data(data))
         return
-    if url not in refs:
-        refs.append(url)
+    refs.append(audio_id)
     await state.update_data(audio_ids=refs)
     updated = await state.get_data()
     await message.answer(_text(updated), reply_markup=_kb_for_data(updated))

@@ -92,6 +92,12 @@ test("standalone Seedance 2.5 exact repeat keeps reader photo upload without gen
 
 test("standalone Seedance 2.5 keeps guided materials and working advanced controls", async ({ page }) => {
   await fixture(page);
+  const audioId = `seedance-audio:${"a".repeat(48)}.wav`;
+  await page.route("**/api/web/seedance25/upload-reference", route => {
+    const isAudio = route.request().postData()?.includes("keep.wav");
+    const url = isAudio ? audioId : "https://example.test/guided-reader.jpg";
+    return route.fulfill({ json: { ok: true, data: { url } } });
+  });
   const launches: Record<string, unknown>[] = [];
   await page.route("**/api/web/generate/video/quote", r => r.fulfill({ json: { ok: true, data: { cost_credits: 20, can_run: true } } }));
   await page.route("**/api/web/generate/video", r => {
@@ -106,6 +112,12 @@ test("standalone Seedance 2.5 keeps guided materials and working advanced contro
   await expect(page.locator("[data-seedance25-studio]")).toBeVisible();
   await expect(page.locator("[data-reference-section]")).toBeHidden();
   await expect(page.locator("[data-s25-material]")).toHaveCount(3);
+  await page.getByLabel("Добавить аудио", { exact: true }).setInputFiles([
+    { name: "remove.wav", mimeType: "audio/wav", buffer: Buffer.from("fixture") },
+    { name: "keep.wav", mimeType: "audio/wav", buffer: Buffer.from("fixture") },
+  ]);
+  await page.getByRole("button", { name: "Убрать remove.wav" }).click();
+  await expect(page.getByRole("button", { name: "Убрать remove.wav" })).toHaveCount(0);
   await page.locator("[data-s25-image-files]").setInputFiles({ name: "guided.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff, 0xd9]) });
   const advanced = page.locator("[data-seedance25-studio] > details");
   await expect(advanced).not.toHaveAttribute("open", "");
@@ -116,13 +128,36 @@ test("standalone Seedance 2.5 keeps guided materials and working advanced contro
   await page.locator("[data-generate-button]").click();
   const review = page.locator("[data-generation-review-modal]");
   await expect(review.getByText("По материалам", { exact: true })).toBeVisible();
-  await expect(review.getByText("Фото: 2", { exact: true })).toBeVisible();
+  await expect(review.getByText("Фото: 2 · Аудио: 1", { exact: true })).toBeVisible();
   await review.locator("[data-confirm-generation]").click();
   await expect.poll(() => launches.length).toBe(1);
   expect(launches[0].image_url).toBe("https://example.test/ordinary-reader.jpg");
   expect(launches[0].reference_urls).toContain("https://example.test/guided-reader.jpg");
   expect(launches[0].audio_ids).toContain("__apix_seedance25:output_format=mp4");
   expect(launches[0].audio_ids).toContain("__apix_seedance25:generate_audio=false");
+  expect(launches[0].audio_ids).toContain(audioId);
+  expect(launches[0].grok_mode).toBe("normal");
+});
+
+test("standalone Seedance restores owned audio from history into quote and launch", async ({ page }) => {
+  await fixture(page);
+  const audioId = `seedance-audio:${"b".repeat(48)}.wav`;
+  const requests: Record<string, unknown>[] = [];
+  await page.route("**/api/web/seedance25/recipe/92", route => route.fulfill({ json: { ok: true, data: {
+    prompt: "Follow the rhythm", image_urls: [], video_urls: [], audio_ids: [audioId],
+    duration: 5, aspect_ratio: "16:9", resolution: "720p",
+  } } }));
+  await page.route("**/api/web/generate/video{,/quote}", route => {
+    requests.push(route.request().postDataJSON());
+    const data = route.request().url().endsWith("/quote") ? { cost_credits: 10, can_run: true } : { id: 93, status: "pending" };
+    return route.fulfill({ json: { ok: true, data } });
+  });
+  await page.goto(`/studio.html?type=video&model=${encodeURIComponent(model)}&seedance25_repeat=92`);
+  await expect(page.getByText("Аудио 1 из истории")).toBeVisible();
+  await expect(page.locator("textarea[name=prompt]")).toHaveValue("Follow the rhythm");
+  await launch(page);
+  await expect.poll(() => requests.length).toBe(2);
+  for (const body of requests) expect(body.audio_ids).toContain(audioId);
 });
 
 for (const capped of [false, true]) {
@@ -146,7 +181,7 @@ for (const capped of [false, true]) {
       ["[data-s25-video-urls]", video, 10],
       ["[data-s25-audio-urls]", audio, 10],
     ] as const) {
-      await panel.locator(selector).fill(capped
+      await panel.locator(selector).fill(capped && selector !== "[data-s25-audio-urls]"
         ? [...Array(limit).fill(url), "https://example.test/outside-cap"].join("\n")
         : [url, url].join("\n"));
     }

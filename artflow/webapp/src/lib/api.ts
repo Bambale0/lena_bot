@@ -179,6 +179,21 @@ export class MiniAppApi {
     return ("data" in payload ? payload.data : payload) as T;
   }
 
+  async uploadSeedanceAudio(file: File): Promise<string> {
+    const form = new FormData();
+    form.append("file", file);
+    const result = await this.requestWeb<{ url: string }>("/seedance25/upload-reference", { method: "POST", body: form });
+    if (!result.url) throw new Error("Сервер не подтвердил загрузку аудио.");
+    return result.url;
+  }
+
+  async seedanceRecipe(id: number): Promise<{
+    prompt: string; image_urls: string[]; video_urls: string[]; audio_ids: string[];
+    duration?: number; aspect_ratio?: string; resolution?: string;
+  }> {
+    return this.requestWeb(`/seedance25/recipe/${id}`);
+  }
+
   async request<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
     const isForm = init.body instanceof FormData;
     const response = await fetch(`${API_BASE}${path}`, {

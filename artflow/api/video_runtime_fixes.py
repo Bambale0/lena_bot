@@ -12,6 +12,7 @@ from typing import Any
 from api import seedance25_adapter as seedance25
 from api.media_gateway import MediaKind, probe_local_media
 from api.public_files import ensure_video_reference_aspect_url, local_upload_path_from_url
+from api.seedance25_audio import upload_audio_to_kie, validate_audio_references
 from api.seedance25_identity import (
     build_identity_transfer_prompt,
     validate_identity_transfer_refs,
@@ -197,17 +198,18 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
     if content_edit is not None and len(prepared_videos) != 1:
         raise ValueError("Seedance content edit lost its source video before provider submission")
 
-    prepared_audio_refs = seedance25._dedupe(audio_refs)[: seedance25.MAX_REFERENCE_AUDIOS]
+    local_audio = await validate_audio_references(audio_refs, owner_id=kwargs.get("seedance_audio_owner_id"))
     route = seedance25.route_for_inputs(
         images=prepared_images,
         videos=prepared_videos,
-        audios=prepared_audio_refs,
+        audios=audio_refs,
     )
 
     from api import neironych_seedance_runtime
     from api.video_prompt_limits import validate_video_prompt
 
     validate_video_prompt(seedance25.MODEL_KEY, clean_prompt)
+    generate_audio = not identity_transfer and control_options.get("generate_audio", kwargs.get("generate_audio", True))
 
     async def submit_neironych() -> Any:
         task_id = await neironych_seedance_runtime.generate_product_video(
@@ -215,7 +217,9 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
             prompt=clean_prompt,
             image_urls=prepared_images,
             video_urls=prepared_videos,
-            audio_urls=prepared_audio_refs,
+            audio_urls=audio_refs,
+            **({"audio_uploads": local_audio} if local_audio else {}),
+            **({"generate_audio": generate_audio} if audio_refs else {}),
             duration=duration,
             aspect_ratio=aspect_ratio,
             resolution=resolution,
@@ -228,7 +232,7 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
             "identity_transfer" if identity_transfer else ("video_edit" if video_edit else route),
             len(prepared_images),
             len(prepared_videos),
-            len(prepared_audio_refs),
+            len(audio_refs),
             task_id,
         )
         return video_service.VideoResult(
@@ -252,14 +256,7 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
         if content_edit is not None and len(kie_videos) != 1:
             raise ValueError("Seedance content edit lost its source video during upload")
 
-        kie_audio_refs: list[str] = []
-        for audio_ref in audio_refs[: seedance25.MAX_REFERENCE_AUDIOS]:
-            uploaded = await video_service._upload_local_media(
-                audio_ref,
-                upload_path="audio/apix-video-refs",
-            )
-            if uploaded and uploaded not in kie_audio_refs:
-                kie_audio_refs.append(uploaded)
+        kie_audio_refs = await upload_audio_to_kie(video_service, audio_refs, local_audio)
 
         input_payload = seedance25._seedance25_params(
             {
@@ -270,9 +267,7 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
                 "aspect_ratio": aspect_ratio,
                 "resolution": resolution,
                 "return_last_frame": control_options.get("return_last_frame", kwargs.get("return_last_frame", False)),
-                "generate_audio": False if identity_transfer else control_options.get(
-                    "generate_audio", kwargs.get("generate_audio", True)
-                ),
+                "generate_audio": generate_audio,
                 "output_format": control_options.get("output_format", kwargs.get("output_format", "mp4")),
                 "web_search": control_options.get("web_search", kwargs.get("web_search")),
                 "nsfw_checker": kwargs.get("nsfw_checker"),
@@ -298,8 +293,9 @@ async def _seedance_generate(video_service: Any, prompt: str, args: tuple[Any, .
         if not kie_task_id:
             raise RuntimeError(f"KIE.AI video: empty taskId for {seedance25.MODEL_KEY}: {response!r}")
         logger.info(
-            "KIE Seedance 2.5 task route=%s task=%s",
+            "KIE Seedance 2.5 task route=%s audios=%d task=%s",
             "identity_transfer" if identity_transfer else ("video_edit" if video_edit else route),
+            len(kie_audio_refs),
             kie_task_id,
         )
         return video_service.VideoResult(

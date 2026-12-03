@@ -89,6 +89,7 @@ from api.public_files import (
     save_public_file,
 )
 from api.seedance25_adapter import MODEL_KEY as SEEDANCE25_MODEL_KEY
+from api.seedance25_audio import PRIVATE_AUDIO_REPEAT_ERROR, validate_audio_references
 from api.video_prompt_limits import validate_video_prompt, video_prompt_max_chars
 from api.video_prompt_service import (
     VIDEO_PROMPT_MODEL_KEY,
@@ -3402,7 +3403,9 @@ async def _video_prompt_and_source(
     return user_prompt, prompt_source
 
 
-async def _prepared_video_input(body: VideoGenRequest, prompt: str) -> dict[str, Any]:
+async def _prepared_video_input(
+    body: VideoGenRequest, prompt: str, *, audio_owner_id: int | None = None,
+) -> dict[str, Any]:
     normalized = _normalize_video_request(
         model_key=body.model, mode=body.mode, duration=body.duration,
         aspect_ratio=body.aspect_ratio, resolution=body.resolution,
@@ -3412,10 +3415,12 @@ async def _prepared_video_input(body: VideoGenRequest, prompt: str) -> dict[str,
         character_ids=body.character_ids, seed=body.seed, grok_mode=body.grok_mode,
     )
     if body.model == SEEDANCE25_MODEL_KEY:
-        identity_transfer = bool(seedance25_adapter._control_payload(
+        audios, _, controls = seedance25_adapter._control_payload(
             [str(item) for item in (normalized.get("audio_ids") or [])]
-        )[2].get("identity_transfer"))
+        )
+        identity_transfer = bool(controls.get("identity_transfer"))
         try:
+            await validate_audio_references(audios, owner_id=audio_owner_id)
             edit_duration = await seedance25_edit_billing_duration(
                 prompt, normalized["reference_video_url"], force_edit=identity_transfer,
             )
@@ -3534,7 +3539,7 @@ async def quote_video_generation(
         VideoModel(body.model)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=f"Unknown video model: {body.model!r}") from exc
-    normalized = await _prepared_video_input(body, prompt)
+    normalized = await _prepared_video_input(body, prompt, audio_owner_id=getattr(user, "tg_id", None))
     from api.wan30_contract import WAN30_MODELS
     if body.model in WAN30_MODELS:
         from core.model_pricing import pricing_variant_key
@@ -3667,7 +3672,7 @@ async def create_video_generation(
     except ValueError:
         raise HTTPException(status_code=422, detail=f"Unknown video model: {body.model!r}")
 
-    normalized = await _prepared_video_input(body, user_prompt)
+    normalized = await _prepared_video_input(body, user_prompt, audio_owner_id=getattr(user, "tg_id", None))
     from api.wan30_contract import WAN30_MODELS
 
     wan_quote = None
@@ -3757,6 +3762,7 @@ async def create_video_generation(
             reference_video_url=normalized["reference_video_url"],
             grok_mode=normalized["grok_mode"],
             audio_ids=normalized["audio_ids"],
+            **({"seedance_audio_owner_id": getattr(user, "tg_id", None)} if body.model == SEEDANCE25_MODEL_KEY else {}),
             character_ids=normalized["character_ids"],
             video_start=normalized["video_start"],
             video_end=normalized["video_end"],
@@ -4303,6 +4309,10 @@ def _prepare_feed_remix_inputs(
     # use the source generation's INPUT recipe, not the published MP4.
     if source_type == "video":
         original_videos = original_feed_video_references(source)
+        creator_inputs = original_feed_video_inputs(source) or {}
+        creator_audio, _, _ = seedance25_adapter._control_payload(
+            seedance25_adapter._list(creator_inputs.get("audio_ids")),
+        ) if body.model == SEEDANCE25_MODEL_KEY else ([], [], {})
         if body.model in WAN30_MODELS and original_videos is None:
             raise HTTPException(
                 status_code=422,
@@ -4311,6 +4321,8 @@ def _prepare_feed_remix_inputs(
         if original_videos is not None:
             if body.model not in VIDEO_CAPS or body.model != getattr(source, "model", None):
                 raise HTTPException(status_code=422, detail="Для точного повтора выбери модель автора")
+            if creator_audio:
+                raise HTTPException(status_code=422, detail=PRIVATE_AUDIO_REPEAT_ERROR)
             if body.audio_ids or body.character_ids or body.seed is not None:
                 raise HTTPException(status_code=422, detail="Точный повтор не принимает дополнительные аудио и управляющие референсы")
             # Older clients may submit the public MP4 as if it were a photo.
@@ -4343,7 +4355,6 @@ def _prepare_feed_remix_inputs(
                 f"__apix_seedance25:video_ref={url}" for url in original_videos[1:]
             ] if body.model == SEEDANCE25_MODEL_KEY else []
             multimodal = bool(caps.get("auto_route_by_inputs") and "multimodal" in caps.get("modes", []))
-            creator_inputs = original_feed_video_inputs(source) or {}
             replay_settings = {}
             source_duration = creator_inputs.get("duration")
             if isinstance(source_duration, int) and not isinstance(source_duration, bool) and 2 <= source_duration <= 30:
@@ -4529,7 +4540,7 @@ async def _feed_recipe_source(session: AsyncSession, source: Generation, model_k
 
 async def _normalize_feed_video_inputs(
     body: FeedRemixRequest, prompt: str, refs: list[str],
-    *, source: Generation | None = None,
+    *, source: Generation | None = None, audio_owner_id: int | None = None,
 ) -> dict[str, Any]:
     """Use the installed model normalizer and identical pre-charge edit billing."""
     restored = {}
@@ -4559,10 +4570,12 @@ async def _normalize_feed_video_inputs(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if body.model == SEEDANCE25_MODEL_KEY:
-        identity_transfer = bool(seedance25_adapter._control_payload(
+        audios, _, controls = seedance25_adapter._control_payload(
             [str(item) for item in (normalized.get("audio_ids") or [])]
-        )[2].get("identity_transfer"))
+        )
+        identity_transfer = bool(controls.get("identity_transfer"))
         try:
+            await validate_audio_references(audios, owner_id=audio_owner_id)
             duration = await seedance25_edit_billing_duration(
                 prompt, normalized["reference_video_url"], force_edit=identity_transfer,
             )
@@ -4678,7 +4691,9 @@ async def quote_feed_remix(
 
         if gen_type == "video":
             video_refs = repeat_refs
-            normalized = await _normalize_feed_video_inputs(body, repeat_prompt, video_refs, source=source)
+            normalized = await _normalize_feed_video_inputs(
+                body, repeat_prompt, video_refs, source=source, audio_owner_id=getattr(user, "tg_id", None),
+            )
             has_video_input = (
                 body.model == GEMINI_OMNI_VIDEO_MODEL
                 and bool(normalized["reference_video_url"])
@@ -5067,7 +5082,9 @@ async def remix_feed_post(
 
     if gen_type == "video":
         video_refs = repeat_refs
-        normalized_video = await _normalize_feed_video_inputs(body, repeat_prompt, video_refs, source=source)
+        normalized_video = await _normalize_feed_video_inputs(
+            body, repeat_prompt, video_refs, source=source, audio_owner_id=getattr(user, "tg_id", None),
+        )
         has_gemini_omni_video_input = (
             body.model == GEMINI_OMNI_VIDEO_MODEL
             and bool(normalized_video["reference_video_url"])
@@ -5283,6 +5300,7 @@ async def remix_feed_post(
                 reference_video_url=normalized_video["reference_video_url"],
                 grok_mode=normalized_video["grok_mode"],
                 audio_ids=normalized_video["audio_ids"],
+                **({"seedance_audio_owner_id": getattr(user, "tg_id", None)} if body.model == SEEDANCE25_MODEL_KEY else {}),
                 character_ids=normalized_video["character_ids"],
                 video_start=normalized_video["video_start"],
                 video_end=normalized_video["video_end"],

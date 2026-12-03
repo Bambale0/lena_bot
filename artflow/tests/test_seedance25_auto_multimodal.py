@@ -5,9 +5,101 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from api import neironych_seedance_runtime, video_runtime_fixes
 from api import seedance25_adapter as s25
 from api import seedance25_product_surface as s25_surface
 from bot.handlers import seedance25_references as s25_refs
+from core.config import settings
+
+
+@pytest.mark.asyncio
+async def test_kie_does_not_create_task_if_audio_delivery_loses_a_track(monkeypatch):
+    create_task = AsyncMock(return_value={"data": {"taskId": "paid-task"}})
+    service = SimpleNamespace(
+        _prepare_video_reference_urls=AsyncMock(return_value=[]),
+        _upload_local_media=AsyncMock(side_effect=["https://kie.example/first.mp3", None]),
+        kieai_client=SimpleNamespace(create_task=create_task),
+        VideoResult=SimpleNamespace,
+    )
+    monkeypatch.setattr(settings, "SEEDANCE_PRIMARY_PROVIDER", "kieai")
+    with pytest.raises(ValueError, match="аудио"):
+        await video_runtime_fixes._seedance_generate(
+            service, "A dancer follows the tracks", (), {
+                "audio_ids": ["https://example.test/first.mp3", "https://example.test/second.mp3"],
+            },
+        )
+    create_task.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_neironych_audio_only_upload_uses_provider_media_url(tmp_path, monkeypatch):
+    track = tmp_path / "source.wav"
+    track.write_bytes(b"wave fixture")
+    audio_id = "seedance-audio:" + "b" * 48 + ".wav"
+    media_url = "https://provider.example/audio.wav"
+    client = SimpleNamespace(
+        upload_media=AsyncMock(return_value=media_url),
+        create_video=AsyncMock(return_value="provider-task"),
+        aclose=AsyncMock(),
+    )
+    monkeypatch.setattr(neironych_seedance_runtime, "_client", lambda: client)
+    task = await neironych_seedance_runtime.generate_product_video(
+        product_model=s25.MODEL_KEY, prompt="Use @Audio 1",
+        audio_urls=[audio_id], audio_uploads={audio_id: track}, generate_audio=False,
+    )
+    assert task == "provider-task"
+    client.upload_media.assert_awaited_once_with(
+        model="seedance-2.5", media_type="audio", content=b"wave fixture", content_type="audio/wav",
+    )
+    payload = client.create_video.await_args.kwargs["payload"]
+    assert payload["reference_audios"] == [{"url": media_url}]
+    assert payload["omni_reference_task_type"] == "reference"
+    assert payload["generate_audio"] is False
+    assert not {"first_frame_url", "start_image", "end_image"} & payload.keys()
+
+
+@pytest.mark.asyncio
+async def test_kie_fallback_reuploads_private_audio_and_keeps_reference_mode(tmp_path, monkeypatch):
+    track = tmp_path / "source.wav"
+    track.write_bytes(b"wave fixture")
+    audio_id = "seedance-audio:" + "b" * 48 + ".wav"
+    remote = "https://kie.example/media.wav"
+    prepare = AsyncMock(return_value={audio_id: track})
+    monkeypatch.setattr(video_runtime_fixes, "validate_audio_references", prepare)
+    monkeypatch.setattr(settings, "SEEDANCE_PRIMARY_PROVIDER", "neironych")
+    primary = AsyncMock(side_effect=RuntimeError("confirmed rejection"))
+    monkeypatch.setattr(neironych_seedance_runtime, "generate_product_video", primary)
+    upload = AsyncMock(return_value=remote)
+    create = AsyncMock(return_value={"data": {"taskId": "kie-task"}})
+    service = SimpleNamespace(
+        _prepare_video_reference_urls=AsyncMock(return_value=[]),
+        kieai_client=SimpleNamespace(upload_file_stream=upload, create_task=create),
+        VideoResult=SimpleNamespace,
+    )
+    result = await video_runtime_fixes._seedance_generate(
+        service, "Use @Audio 1", (), {"audio_ids": [audio_id], "seedance_audio_owner_id": 123},
+    )
+    assert result.provider == "kieai"
+    prepare.assert_awaited_once_with([audio_id], owner_id=123)
+    assert primary.await_args.kwargs["audio_uploads"] == {audio_id: track}
+    upload.assert_awaited_once_with(
+        b"wave fixture", filename="reference.wav", content_type="audio/wav", upload_path="audio/apix-video-refs",
+    )
+    payload = create.await_args.args[0]["input"]
+    assert payload["reference_audio_urls"] == [remote]
+    assert payload["omni_reference_task_type"] == "reference"
+    assert not {"reference_audios", "first_frame_url", "last_frame_url"} & payload.keys()
+
+
+@pytest.mark.asyncio
+async def test_telegram_draft_removes_one_audio_and_retains_other_materials(monkeypatch):
+    data = {"audio_ids": ["one", "two"], "reference_video_url": ["video"], "ref_file_ids": ["photo"]}
+    state = SimpleNamespace(get_data=AsyncMock(return_value=data), update_data=AsyncMock())
+    call = SimpleNamespace(data="s25ref:audio_remove:0", message=SimpleNamespace())
+    monkeypatch.setattr(s25_refs, "safe_edit_message", AsyncMock())
+    monkeypatch.setattr(s25_refs, "safe_answer_callback", AsyncMock())
+    await s25_refs.remove_seedance25_audio(call, state)
+    state.update_data.assert_awaited_once_with(audio_ids=["two"])
 
 
 @pytest.mark.parametrize(

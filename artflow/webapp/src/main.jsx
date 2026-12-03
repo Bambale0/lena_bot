@@ -3,8 +3,11 @@ import { createRoot } from "react-dom/client";
 import "./style.css";
 import { openFeedRemixRunner } from "./features/feed-remix-runner";
 import { configureTelegramWebApp } from "./lib/telegram";
+import { MiniAppApi } from "./lib/api";
+import { SeedanceAudioInput } from "./components/seedance-audio-input";
 
 const API_BASE = "/api/v1";
+const SEEDANCE_25_MODEL = "bytedance/seedance-2-5";
 const REALTIME_MAX_FAILURES = 5;
 window.__APIX_MINIAPP_BUILD_ID__ = "20260731-compact-feed-v3";
 
@@ -1471,12 +1474,27 @@ function Studio({
   const [resolution, setResolution] = useState("720p");
   const [modeOption, setModeOption] = useState("normal");
   const [refUrls, setRefUrls] = useState([]);
+  const [seedanceAudioIds, setSeedanceAudioIds] = useState([]);
+  const [seedanceVideoRefs, setSeedanceVideoRefs] = useState([]);
+  const [seedanceAudioBusy, setSeedanceAudioBusy] = useState(false);
   const [refError, setRefError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [improvingPrompt, setImprovingPrompt] = useState(false);
   const [styleEditOpen, setStyleEditOpen] = useState(false);
   const [styleEditKind, setStyleEditKind] = useState("");
   const fileRef = useRef(null);
+  const seedanceSelected = kind === "video" && current?.key === SEEDANCE_25_MODEL && !isRemix;
+
+  function applySeedanceRecipe(recipe) {
+    setPrompt(recipe.prompt);
+    setSelectedPrompt(null);
+    setRefUrls(recipe.image_urls);
+    setSeedanceAudioIds(recipe.audio_ids);
+    setSeedanceVideoRefs(recipe.video_urls);
+    if (recipe.duration) setDuration(recipe.duration);
+    if (recipe.aspect_ratio) setRatio(recipe.aspect_ratio);
+    if (recipe.resolution) setResolution(recipe.resolution);
+  }
 
   useEffect(() => {
     if (isRemix && remixSource?.gen_type === "image" && kind === "image") {
@@ -1583,6 +1601,10 @@ function Studio({
     setResolution((current.resolutions || ["720p"])[0] || "720p");
     setModeOption((current.mode_options || [])[0] || "normal");
   }, [current?.key, scenario]);
+
+  useEffect(() => {
+    if (seedanceSelected && preset?.seedanceRecipe) applySeedanceRecipe(preset.seedanceRecipe);
+  }, [seedanceSelected, preset?.seedanceRecipe]);
 
   const remixSourceRefUrls = isRemix
     ? generationResultUrls(remixSource || {})
@@ -1721,8 +1743,8 @@ function Studio({
   }, [visibleModels, scenario, model]);
   const displayedModels = showAllModels || scenario === "all" ? visibleModels : recommendedModels;
 
-  const canUseReference = modes.includes("image");
-  const requiresReference = mode === "image" && canUseReference;
+  const canUseReference = modes.includes("image") || seedanceSelected;
+  const requiresReference = mode === "image" && canUseReference && !seedanceSelected;
   const showMode = modes.length > 1;
   const showRatio = (current?.aspect_ratios || []).length > 1 && ratioModes.includes(mode);
   const showQuality = kind === "image" && qualityOptions.length > 1;
@@ -1756,7 +1778,7 @@ function Studio({
   }
 
   function handleGenerate(promptOverride = null) {
-    if (!current) return;
+    if (!current || (seedanceSelected && seedanceAudioBusy)) return;
     const userProvidedRefUrls = normalizedRefUrls.filter((url) => !isRemixSourceRef(url));
 
     if (styleEditOpen && !styleEditKind) {
@@ -1779,7 +1801,7 @@ function Studio({
       return;
     }
 
-    const effectiveRefUrls = mode === "image"
+    const effectiveRefUrls = mode === "image" || seedanceSelected
       ? (isRemix
         ? [...remixSourceRefUrls, ...userProvidedRefUrls].slice(0, maxRefs)
         : userProvidedRefUrls.slice(0, maxRefs))
@@ -1802,6 +1824,10 @@ function Studio({
       image_url: effectiveRefUrl,
       reference_url: effectiveRefUrl,
       reference_urls: effectiveRefUrls.slice(1),
+      ...(seedanceSelected ? {
+        audio_ids: [...seedanceAudioIds, ...seedanceVideoRefs.slice(1).map(url => `__apix_seedance25:video_ref=${url}`)],
+        video_url: seedanceVideoRefs[0] || null,
+      } : {}),
     };
 
     if (isRemix) onRemixGenerate(remixSource.gen_id, payload);
@@ -1812,9 +1838,22 @@ function Studio({
     return generationResultUrls(item)[0] || item?.result_url || "";
   }
 
-  function handleResultRepeat() {
+  async function handleResultRepeat() {
     const promptForRepeat = String(prompt || generation?.prompt || "").trim();
     if (!promptForRepeat || isRemix || generationPromptHidden(generation)) return;
+    if (generation?.model === SEEDANCE_25_MODEL && generation.id) {
+      try {
+        const recipe = await new MiniAppApi(initData()).seedanceRecipe(generation.id);
+        setKind("video");
+        setScenario("all");
+        setModel(SEEDANCE_25_MODEL);
+        applySeedanceRecipe(recipe);
+        onNotice?.({ type: "success", message: "Материалы восстановлены. Проверьте их перед запуском." });
+      } catch (error) {
+        onNotice?.({ type: "error", message: error.message });
+      }
+      return;
+    }
     if (!prompt.trim()) setPrompt(promptForRepeat);
     handleGenerate(promptForRepeat);
   }
@@ -1965,7 +2004,7 @@ function Studio({
         </SettingsRow>
       )}
 
-      {mode === "image" && canUseReference && (
+      {(mode === "image" || seedanceSelected) && canUseReference && (
         <SettingsRow label="Референс">
           <div className="refBlock">
             {normalizedRefUrls.length > 0 && (
@@ -2014,6 +2053,11 @@ function Studio({
           </div>
         </SettingsRow>
       )}
+
+      {seedanceSelected && <SeedanceAudioInput
+        audioIds={seedanceAudioIds} limit={Number(current.max_audio_ids || 10)}
+        onChange={setSeedanceAudioIds} onBusyChange={setSeedanceAudioBusy}
+        onUpload={file => new MiniAppApi(initData()).uploadSeedanceAudio(file)} />}
 
       <div className="settingsGrid">
         {showRatio && (
@@ -2093,7 +2137,7 @@ function Studio({
 
       <button
         className="primary studioGenerate"
-        disabled={!current || (!isRemix && requiresPrompt && !prompt.trim()) || (styleEditOpen && !styleEditReady) || (requiresReference && !normalizedRefUrl) || !hasValidRefUrl}
+        disabled={!current || seedanceAudioBusy || (!isRemix && requiresPrompt && !prompt.trim()) || (styleEditOpen && !styleEditReady) || (requiresReference && !normalizedRefUrl) || !hasValidRefUrl}
         onClick={handleGenerate}
       >
         {kind === "video" ? "Создать видео" : "Сгенерировать"}
@@ -2502,12 +2546,18 @@ function History({ history, loading, onNotice, scope = "all", onPromptUse = null
                   )}
                   <div className="historyActionRow">
                     {!promptHidden && g.prompt && onPromptUse && (
-                      <button type="button" className="ghost" onClick={() => onPromptUse({
-                        title: "Повтор из истории",
-                        prompt: g.prompt || "",
-                        prompt_text: g.prompt || "",
-                        model: g.model || undefined,
-                      })}>🔁 Повторить</button>
+                      <button type="button" className="ghost" onClick={async () => {
+                        try {
+                          const seedanceRecipe = g.model === SEEDANCE_25_MODEL
+                            ? await new MiniAppApi(initData()).seedanceRecipe(g.id) : null;
+                          onPromptUse({
+                            title: "Повтор из истории", prompt: g.prompt, prompt_text: g.prompt,
+                            model: g.model || undefined, seedanceRecipe,
+                          });
+                        } catch (error) {
+                          onNotice?.({ type: "error", message: error.message });
+                        }
+                      }}>🔁 Повторить</button>
                     )}
                     <button type="button" className="ghost" onClick={() => g.result_url && openExternalUrl(g.result_url)} disabled={!g.result_url}>👁 Открыть</button>
                     {!promptHidden && g.prompt && (
@@ -4008,7 +4058,7 @@ function App() {
     try {
       const endpoint = kind === "video" ? "/generate/video" : "/generate/image";
       const body = kind === "video"
-        ? { model: payload.model, prompt: payload.prompt || (payload.model === "midjourney-video" ? "mj-video" : ""), prompt_id: payload.prompt_id || null, mode: payload.mode, duration: payload.duration, aspect_ratio: payload.aspect_ratio, resolution: payload.resolution, image_url: payload.image_url, reference_urls: payload.reference_urls || [], grok_mode: payload.grok_mode }
+        ? { model: payload.model, prompt: payload.prompt || (payload.model === "midjourney-video" ? "mj-video" : ""), prompt_id: payload.prompt_id || null, mode: payload.mode, duration: payload.duration, aspect_ratio: payload.aspect_ratio, resolution: payload.resolution, image_url: payload.image_url, reference_urls: payload.reference_urls || [], grok_mode: payload.grok_mode, audio_ids: payload.audio_ids, video_url: payload.video_url }
         : { model: payload.model, prompt: payload.prompt || (payload.model === "midjourney-blend" ? "mj-blend" : ""), prompt_id: payload.prompt_id || null, aspect_ratio: payload.aspect_ratio, quality: payload.quality, count: payload.count, reference_url: payload.reference_url, reference_urls: payload.reference_urls || [] };
       const g = await api(endpoint, {
         method: "POST",
@@ -4068,11 +4118,12 @@ function App() {
     }
     setRemixSource(null);
     setStudioPreset({
-      kind: "image",
+      kind: promptItem.seedanceRecipe ? "video" : "image",
       modelKey: promptItem.model || undefined,
       prompt: promptItem.prompt_text || promptItem.prompt || "",
       promptId: promptItem.id || null,
       title: promptItem.title || "Промпт",
+      seedanceRecipe: promptItem.seedanceRecipe,
     });
     setScreen("studio");
   }

@@ -21,6 +21,16 @@ Incident basis: video `aeb56f5f-ddfd-42fe-baba-115372cbb1e4` remained `processin
 - Both immediate status-request delivery and periodic retry are bounded by `NEIRONYCH_VIDEO_RECONCILE_TIMEOUT_SECONDS` before their receipt is retried. Notification lease must exceed this timeout plus 30 seconds. On persistent Telegram rejection, it enters `dead_letter` after the configured attempt limit.
 - Delivery is **at least once**, not mathematically exactly once: if Telegram accepts a message and the process crashes before committing its receipt, one repeat is possible after the lease. No duplicate paid generations or credit adjustments are triggered by notice retries.
 
+## Seedance 2.5 audio inputs
+
+The website, Mini App and Telegram bot accept up to ten MP3 or WAV audio references. Each upload is limited to 15 MB and 2–30 seconds. The combined audio limit is 30 seconds. Audio alone or alongside photo and video inputs uses reference mode. Source footage with audio references uses the existing mixed-material reference workflow. The input guides generation and is distinct from the output sound setting.
+
+APIX stores new uploads in the app-only `data/seedance25-audio` directory on the existing persistent data mount. Generation history holds ordered input IDs and the owner can reopen them in Studio or repeat through the bot. Removing a draft attachment leaves saved generations intact. Exact public feed recipes that depend on the author's audio return a dedicated error. Legacy HTTPS links remain supported and the provider validates remote media. A missing or invalid local copy requires reupload.
+
+Each generation or retry uploads local bytes to the selected provider before the paid request. Neironych receives `reference_audios` using its media upload ticket. KIE receives `reference_audio_urls` in reference mode. Missing media URLs stop submission. Audio delivery failures log provider and error type. Accepted tasks log provider, task ID, mode and attachment counts. No schema or pricing change is required.
+
+Contracts: [Neironych gateway](https://github.com/Bambale0/ooo/blob/0f3dc9d/docs/ARGOLINK_CONTRACT.md#video-reference-contracts), [ArgoLink Seedance 2.5](https://argolink.io/en/models/seedance-2.5), [KIE request schema](https://docs.kie.ai/market/bytedance/seedance-2-5.md).
+
 ## Configuration
 
 | Setting | Default | Meaning |
