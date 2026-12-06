@@ -47,6 +47,9 @@ async def test_telegram_webhook_acks_blocked_user_updates(monkeypatch) -> None:
 
     monkeypatch.setattr(main, "dp", ForbiddenDispatcher())
     monkeypatch.setattr(main, "bot", object())
+    monkeypatch.setattr(main, "redis_client", None)
+    main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
 
     update = {
         "update_id": 1,
@@ -85,6 +88,7 @@ async def test_telegram_webhook_rejects_spoofed_telegram_ip_without_secret(monke
     monkeypatch.setattr(main, "redis_client", None)
     monkeypatch.setattr(main.settings, "WEBHOOK_SECRET", "expected-secret")
     main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
 
     update = {
         "update_id": 987655,
@@ -104,7 +108,6 @@ async def test_telegram_webhook_rejects_spoofed_telegram_ip_without_secret(monke
             json=update,
         )
 
-    await asyncio.sleep(0)
     assert response.status_code == 403
     assert dispatcher.calls == 0
 
@@ -139,6 +142,7 @@ async def test_telegram_webhook_ignores_duplicate_update(monkeypatch) -> None:
     monkeypatch.setattr(main, "bot", object())
     monkeypatch.setattr(main, "redis_client", None)
     main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
 
     update = {
         "update_id": 987654,
@@ -163,7 +167,98 @@ async def test_telegram_webhook_ignores_duplicate_update(monkeypatch) -> None:
             json=update,
         )
 
-    await asyncio.sleep(0)
     assert first.status_code == 200
     assert second.status_code == 200
     assert dispatcher.calls == 1
+
+
+
+@pytest.mark.asyncio
+async def test_telegram_webhook_redelivers_after_processing_failure(monkeypatch) -> None:
+    class FlakyDispatcher:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def feed_update(self, bot, update) -> None:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("simulated transient failure")
+
+    dispatcher = FlakyDispatcher()
+    monkeypatch.setattr(main, "dp", dispatcher)
+    monkeypatch.setattr(main, "bot", object())
+    monkeypatch.setattr(main, "redis_client", None)
+    main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
+
+    update = {
+        "update_id": 987657,
+        "message": {
+            "message_id": 10,
+            "date": 1779638390,
+            "chat": {"id": 123, "type": "private", "first_name": "Test"},
+            "from": {"id": 123, "is_bot": False, "first_name": "Test"},
+            "text": "/start",
+        },
+    }
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first = await client.post(
+            main.settings.WEBHOOK_PATH,
+            headers={"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET},
+            json=update,
+        )
+        second = await client.post(
+            main.settings.WEBHOOK_PATH,
+            headers={"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET},
+            json=update,
+        )
+        duplicate = await client.post(
+            main.settings.WEBHOOK_PATH,
+            headers={"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET},
+            json=update,
+        )
+
+    assert first.status_code == 503
+    assert second.status_code == 200
+    assert duplicate.status_code == 200
+    assert dispatcher.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_telegram_webhook_does_not_ack_while_same_update_is_processing(monkeypatch) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class BlockingDispatcher:
+        async def feed_update(self, bot, update) -> None:
+            started.set()
+            await release.wait()
+
+    monkeypatch.setattr(main, "dp", BlockingDispatcher())
+    monkeypatch.setattr(main, "bot", object())
+    monkeypatch.setattr(main, "redis_client", None)
+    main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
+
+    update = {
+        "update_id": 987658,
+        "message": {
+            "message_id": 10,
+            "date": 1779638390,
+            "chat": {"id": 123, "type": "private", "first_name": "Test"},
+            "from": {"id": 123, "is_bot": False, "first_name": "Test"},
+            "text": "/start",
+        },
+    }
+    headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        first_task = asyncio.create_task(client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        duplicate = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update)
+        release.set()
+        first = await first_task
+
+    assert duplicate.status_code == 503
+    assert first.status_code == 200
