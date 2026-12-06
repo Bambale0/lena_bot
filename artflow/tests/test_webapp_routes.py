@@ -2488,6 +2488,51 @@ async def test_music_generation_uses_model_cost_from_db(client, monkeypatch) -> 
 
 
 @pytest.mark.asyncio
+async def test_music_generation_rejects_insufficient_balance_before_provider_submit(client, monkeypatch) -> None:
+    async def zero_balance_user():
+        return SimpleNamespace(
+            id=1, tg_id=111, username="tester", full_name="Test User",
+            photo_url=None, credits=0, referral_code="REF", referral_balance=0.0,
+            is_banned=False,
+        )
+
+    app.dependency_overrides[get_miniapp_user] = zero_balance_user
+    spend_credits = AsyncMock(return_value=False)
+    create_music_task = AsyncMock(return_value="must-not-submit")
+    monkeypatch.setattr(
+        "api.miniapp_routes.repo.get_model_cost",
+        AsyncMock(return_value=SimpleNamespace(model_key="suno/v5.5", credits=37.0, is_active=True)),
+    )
+    monkeypatch.setattr("api.miniapp_routes.repo.spend_credits", spend_credits)
+    monkeypatch.setattr("api.music_service.create_music_task", create_music_task)
+
+    response = await client.post("/api/v1/generate/music", json={"prompt": "lofi"})
+
+    assert response.status_code == 402, response.text
+    assert "need 37" in response.text
+    spend_credits.assert_not_awaited()
+    create_music_task.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_music_generation_rejects_501_simple_prompt_before_spend(client, monkeypatch) -> None:
+    spend_credits = AsyncMock(return_value=True)
+    create_music_task = AsyncMock(return_value="must-not-submit")
+    monkeypatch.setattr(
+        "api.miniapp_routes.repo.get_model_cost",
+        AsyncMock(return_value=SimpleNamespace(model_key="suno/v5.5", credits=37.0, is_active=True)),
+    )
+    monkeypatch.setattr("api.miniapp_routes.repo.spend_credits", spend_credits)
+    monkeypatch.setattr("api.music_service.create_music_task", create_music_task)
+
+    response = await client.post("/api/v1/generate/music", json={"prompt": "x" * 501})
+
+    assert response.status_code == 422, response.text
+    spend_credits.assert_not_awaited()
+    create_music_task.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_music_generation_validates_custom_voice_before_spend(client, monkeypatch) -> None:
     spend_credits = AsyncMock(return_value=True)
     monkeypatch.setattr(

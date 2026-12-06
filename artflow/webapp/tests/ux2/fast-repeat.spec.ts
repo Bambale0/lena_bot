@@ -381,7 +381,7 @@ test("home offers real ready examples and a nonblocking known-zero invitation", 
   expect(state.runs).toHaveLength(0); expect(state.payments).toBe(0);
 });
 
-for (const [kind, message, recovery] of [["image", "Insufficient credits: need 5, have 0", true], ["image", "Failed to spend credits", false], ["music", "Insufficient credits: need 20, have 0", true]] as const) {
+for (const [kind, message, recovery] of [["image", "Insufficient credits: need 5, have 0", true], ["image", "Failed to spend credits", false]] as const) {
   test(`${kind} recognized shortage recovery=${recovery} preserves input and never retries`, async ({ page }) => {
     const state = await prepare(page, 0);
     await page.route(`**/api/v1/generate/${kind}`, route => { state.runs.push(route.request().postDataJSON()); return route.fulfill({ status: 402, json: { detail: message } }); });
@@ -401,6 +401,24 @@ for (const [kind, message, recovery] of [["image", "Insufficient credits: need 5
     expect(state.runs).toHaveLength(1); expect(state.payments).toBe(0);
   });
 }
+
+test("music preflight shows the simple prompt limit and exact credit shortfall before submit", async ({ page }) => {
+  const state = await prepare(page, 0);
+  await page.goto("/?ux=3");
+  await page.getByRole("button", { name: "Создать музыку", exact: true }).click();
+  const prompt = page.getByPlaceholder("Текст песни или идея трека");
+  await prompt.fill("x".repeat(500));
+  await expect(page.getByText("Символы: 500/500", { exact: false })).toBeVisible();
+  await expect(page.getByText(/Стоимость:.*20/).first()).toBeVisible();
+  await expect(page.getByText(/Баланс:.*0/)).toBeVisible();
+  await expect(page.getByText(/Не хватает:/)).toBeVisible();
+  const submit = page.getByRole("button", { name: "Создать музыку", exact: true });
+  await expect(submit).toBeDisabled();
+  await prompt.fill("x".repeat(501));
+  await expect.poll(async () => (await prompt.inputValue()).length).toBe(500);
+  expect(state.runs).toHaveLength(0);
+  expect(state.payments).toBe(0);
+});
 
 test("failed resume quote cannot reuse the previous payable offer", async ({ page }) => {
   const state = await prepare(page);
