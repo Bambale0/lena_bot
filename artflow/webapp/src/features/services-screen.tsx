@@ -509,7 +509,7 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
             <Input value={style} onChange={(event) => setStyle(event.target.value)} placeholder={copy.style} />
           </div>
           {customMode && !customDetailsComplete && <p role="status">В расширенном режиме укажите название и стиль трека. Для выбранного голоса можно использовать сохранённый стиль.</p>}
-          <label className="flex items-center gap-2 rounded-xl border border-border bg-background/45 px-3 py-2 text-xs>
+          <label className="flex items-center gap-2 rounded-xl border border-border bg-background/45 px-3 py-2 text-xs">
             <input type="checkbox" checked={instrumental} onChange={(event) => setInstrumental(event.target.checked)} />
             {copy.instrumental}
           </label>
