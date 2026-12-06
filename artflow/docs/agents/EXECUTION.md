@@ -1,5 +1,17 @@
 # Execution ledger — Studio capability completion (2026-10-24)
 
+## Active 2026-12-06 — Telegram webhook acknowledgement and retry semantics
+
+- Baseline `7b59eed5db9f1f5bc5fc4a4bb51eb6726f9ee781`; production branch `main`; issue #395.
+- User-visible result: a Telegram webhook is acknowledged only after the dispatcher finishes successfully or reaches a known terminal Telegram error. The previous fire-and-forget task could be acknowledged before a network failure and permanently lose the update.
+- Current-state audit: `telegram_webhook` claimed an update ID in Redis/in-memory and immediately returned HTTP 200 after `asyncio.create_task`; `_process_telegram_update` swallowed every exception. This made a failed background task indistinguishable from a completed update.
+- Design: keep Telegram's pending webhook delivery as the durable source until acknowledgement; synchronously await dispatch; use a Redis compare-and-set processing lease and completed marker with configurable TTLs; reject concurrent duplicates with HTTP 503; release the matching lease on retryable failure and return HTTP 503 so Telegram redelivers. Existing legacy Redis marker `1` is treated as completed during rollout. Terminal blocked-chat / invalid-request errors are acknowledged; transient and unexpected errors are not.
+- No database migration or paid provider call is required. No changes to payment or generation business logic; handlers remain responsible for their own idempotency across ambiguous external side effects. If a handler can fail after a paid side effect, it must reconcile that operation before replay.
+- Test plan: webhook auth unchanged; terminal Telegram errors acknowledge; duplicate completed update dispatches once; retry after a transient handler exception succeeds; concurrent duplicate is not acknowledged while the first dispatch is active; exact CI and post-deploy webhook health verification.
+- Steps: (1) replace fire-and-forget dispatch; (2) add lease-aware Redis/memory state; (3) add retry/concurrency regressions; (4) review full diff and run required CI; (5) verify exact production SHA and logs after merge.
+- Status: implementation and focused regressions added on a dedicated PR branch; CI and production release not yet verified.
+
+
 ## Active 2026-12-03 — Seedance 2.5 audio references
 
 - Baseline `8b4c9932a1e03dd4a5a9c6a9a8904ae0376e24f8`; its production deploy and public health endpoint succeeded. Branch `feat/seedance25-audio-references`.
