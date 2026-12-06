@@ -128,3 +128,45 @@ def test_suno_voice_extractors_and_audio_detection():
     assert extract_suno_provider_voice_id(payload) == "voice_abc"
     assert is_supported_suno_voice_audio(b"ID3payload", "application/octet-stream", "voice.bin")
     assert not is_supported_suno_voice_audio(b"not audio", "text/plain", "voice.txt")
+
+
+
+def test_build_music_generation_payload_enforces_simple_and_custom_prompt_limits(monkeypatch):
+    monkeypatch.setattr(settings, "WEBHOOK_URL", "https://example.test")
+    monkeypatch.setattr(settings, "KIE_WEBHOOK_SECRET", "")
+
+    simple = build_music_generation_payload("x" * 500, model_key="suno/v5.5")
+    assert len(simple["prompt"]) == 500
+    with pytest.raises(ValueError, match="500"):
+        build_music_generation_payload("x" * 501, model_key="suno/v5.5")
+
+    custom = build_music_generation_payload(
+        "x" * 5000,
+        model_key="suno/v5.5",
+        style="s" * 1000,
+        title="t" * 100,
+    )
+    assert len(custom["prompt"]) == 5000
+    assert len(custom["style"]) == 1000
+    assert len(custom["title"]) == 100
+    with pytest.raises(ValueError, match="5000"):
+        build_music_generation_payload(
+            "x" * 5001,
+            model_key="suno/v5.5",
+            style="pop",
+            title="Track",
+        )
+    with pytest.raises(ValueError, match="1000"):
+        build_music_generation_payload(
+            "lyrics",
+            model_key="suno/v5.5",
+            style="s" * 1001,
+            title="Track",
+        )
+    with pytest.raises(ValueError, match="100"):
+        build_music_generation_payload(
+            "lyrics",
+            model_key="suno/v5.5",
+            style="pop",
+            title="t" * 101,
+        )

@@ -12,6 +12,8 @@
   const MAX_GEMINI_MEDIA_SLOTS = 7;
   const MAX_TRIM_SECONDS = 10;
   const MAX_SEED = 2147483647;
+  const SIMPLE_SUNO_PROMPT_LIMIT = 500;
+  const CUSTOM_SUNO_PROMPT_LIMIT = 5000;
   let voices = [];
   let voicesLoading = false;
 
@@ -40,6 +42,38 @@
     : (typeof currentModel === "function" ? currentModel() : null));
   const capabilityModes = (model) => Array.isArray(model?.modes) && model.modes.length ? model.modes : (model?.capabilities || []);
   const hasMode = (model, mode) => capabilityModes(model).includes(mode);
+
+  function syncMusicPromptLimit() {
+    const studioForm = form();
+    const prompt = field("prompt");
+    if (!studioForm || !prompt) return;
+    const kind = typeof state !== "undefined" ? state.generationKind : "image";
+    let counter = studioForm.querySelector("[data-suno-prompt-counter]");
+    if (!counter) {
+      counter = document.createElement("small");
+      counter.dataset.sunoPromptCounter = "";
+      counter.className = "generation-live-status";
+      counter.setAttribute("role", "status");
+      counter.setAttribute("aria-live", "polite");
+      const anchor = prompt.closest("label") || prompt;
+      anchor.insertAdjacentElement("afterend", counter);
+    }
+    if (kind !== "music") {
+      prompt.removeAttribute("maxlength");
+      prompt.setCustomValidity("");
+      counter.hidden = true;
+      return;
+    }
+    const customMode = Boolean(value("title") || value("style") || value("voice_record_id"));
+    const limit = customMode ? CUSTOM_SUNO_PROMPT_LIMIT : SIMPLE_SUNO_PROMPT_LIMIT;
+    const overLimit = prompt.value.length > limit;
+    prompt.maxLength = limit;
+    prompt.setCustomValidity(overLimit ? `Suno допускает не более ${limit} символов в этом режиме.` : "");
+    prompt.setAttribute("aria-invalid", overLimit ? "true" : "false");
+    counter.hidden = false;
+    counter.textContent = `${prompt.value.length}/${limit} символов · ${customMode ? "Кастомный режим" : "Простой режим — максимум 500"}`;
+    counter.classList.toggle("is-invalid", overLimit);
+  }
 
   function ensureParityControls() {
     const studioForm = form();
@@ -113,6 +147,7 @@
 
   function syncParityControls(model = current()) {
     ensureParityControls();
+    syncMusicPromptLimit();
     if (!model) return;
     const kind = typeof state !== "undefined" ? state.generationKind : "image";
     const video = kind === "video";
@@ -308,9 +343,19 @@
     }
   }
 
+  document.addEventListener("input", (event) => {
+    const name = event.target?.getAttribute?.("name");
+    if (["prompt", "title", "style", "voice_record_id"].includes(name)) syncMusicPromptLimit();
+  }, true);
+  document.addEventListener("change", (event) => {
+    const name = event.target?.getAttribute?.("name");
+    if (["prompt", "title", "style", "voice_record_id"].includes(name)) syncMusicPromptLimit();
+  }, true);
+
   window.addEventListener("DOMContentLoaded", () => {
     ensureParityControls();
     syncParityControls(current());
+    syncMusicPromptLimit();
     form()?.querySelector("[name='model']")?.addEventListener("change", () => setTimeout(() => syncParityControls(current()), 0));
   });
 })();

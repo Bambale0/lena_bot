@@ -3,7 +3,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.music_service import create_music_task, register_miniapp_task, register_task
+from api.music_service import (
+    build_music_generation_payload,
+    create_music_task,
+    register_miniapp_task,
+    register_task,
+)
 from api.suno_source_audio import create_source_audio_generation, upload_source_audio
 from bot.keyboards.main_menu import back_to_menu_kb
 from bot.states import MusicFSM
@@ -72,7 +77,7 @@ async def music_menu(
     await state.update_data(music_model_key=getattr(model_cost, "model_key", MUSIC_MODEL_KEY), music_model_name=music_model_name)
     screen = await render_screen(screen="music", session=session, db_user=db_user, extra={"music_cost": music_cost, "music_model_name": music_model_name})
     await call.message.answer(  # type: ignore[union-attr]
-        screen.text + "\n\n🎧 <b>Есть свой трек?</b> Просто пришли сюда аудиофайл — можно сделать cover, продолжить его или добавить вокал/инструментал.",
+        screen.text + "\n\nПростой режим Suno в Telegram: до 500 символов.\n\n🎧 <b>Есть свой трек?</b> Просто пришли сюда аудиофайл — можно сделать cover, продолжить его или добавить вокал/инструментал.",
         reply_markup=screen.reply_markup,
     )
     await safe_answer_callback(call)
@@ -85,7 +90,7 @@ async def music_mode(call: CallbackQuery, state: FSMContext) -> None:
     await state.update_data(instrumental=(mode == "instrumental"))
     label = "без текста" if mode == "instrumental" else "с текстом"
     await call.message.answer(  # type: ignore[union-attr]
-        f"🎵 Режим выбран: <b>{label}</b>\n\nТеперь напиши описание трека.\n\n🎧 Или пришли свой аудиофайл для обработки.",
+        f"🎵 Режим выбран: <b>{label}</b>\n\nТеперь напиши описание трека (до 500 символов в простом режиме).\n\n🎧 Или пришли свой аудиофайл для обработки.",
         reply_markup=back_to_menu_kb(back_cb="menu:music"),
     )
     await safe_answer_callback(call)
@@ -95,7 +100,7 @@ async def music_mode(call: CallbackQuery, state: FSMContext) -> None:
 async def music_entry(msg: Message, state: FSMContext):
     await state.set_state(MusicFSM.prompt_input)
     await state.update_data(instrumental=False)
-    await msg.answer("🎵 Напиши описание трека\n\n🎧 Или пришли свой аудиофайл для Cover / Extend / Vocals / Instrumental.", reply_markup=back_to_menu_kb())
+    await msg.answer("🎵 Напиши описание трека (до 500 символов в простом режиме)\n\n🎧 Или пришли свой аудиофайл для Cover / Extend / Vocals / Instrumental.", reply_markup=back_to_menu_kb())
 
 
 @router.message(MusicFSM.prompt_input, F.audio | F.voice | F.document)
@@ -237,38 +242,61 @@ async def music_prompt(msg: Message, state: FSMContext, session: AsyncSession, d
     data = await state.get_data()
     model_cost = await _resolve_active_music_model(session)
     music_cost = float(model_cost.credits) if model_cost else float(DEFAULT_MUSIC_CREDITS)
+    selected_model_key = data.get("music_model_key") or getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
+    prompt = str(msg.text or "").strip()
 
-    if db_user.credits < music_cost:
+    # Validate the exact provider payload before reserving credits or creating a task.
+    try:
+        build_music_generation_payload(
+            prompt,
+            data.get("instrumental", False),
+            model_key=selected_model_key,
+        )
+    except ValueError as exc:
         await msg.answer(
-            f"😔 Недостаточно 💋 для музыки.\nНужно: <b>{music_cost:g}</b>, у тебя: <b>{db_user.credits:g}</b>",
+            f"❌ {exc}\n\nВ простом режиме Suno максимум 500 символов. "
+            f"Сейчас: {len(prompt)}. Сократи описание и отправь ещё раз.",
             reply_markup=back_to_menu_kb(),
         )
-        await state.clear()
+        return
+
+    available = float(db_user.credits or 0)
+    missing = max(0.0, music_cost - available)
+    if missing > 0:
+        await msg.answer(
+            f"😔 Недостаточно 💋 для музыки.\n"
+            f"Нужно: <b>{music_cost:g}</b>, доступно: <b>{available:g}</b>, "
+            f"не хватает: <b>{missing:g}</b>.",
+            reply_markup=back_to_menu_kb(),
+        )
         return
 
     ok = await repo.spend_credits(session, db_user.id, music_cost)
     if not ok:
+        await session.refresh(db_user)
+        available = float(db_user.credits or 0)
+        missing = max(0.0, music_cost - available)
         await msg.answer(
-            "😔 Не удалось списать 💋 для генерации. Попробуй ещё раз.",
+            f"😔 Баланс изменился до запуска.\n"
+            f"Нужно: <b>{music_cost:g}</b>, доступно: <b>{available:g}</b>, "
+            f"не хватает: <b>{missing:g}</b>. Пополни баланс и отправь запрос ещё раз.",
             reply_markup=back_to_menu_kb(),
         )
-        await state.clear()
         return
 
-    selected_model_key = data.get("music_model_key") or getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
     gen = await repo.create_generation(
         session,
         db_user.id,
         selected_model_key,
         GenerationType.music,
-        msg.text,
+        prompt,
         music_cost,
     )
 
     await msg.answer("⏳ Генерирую...", reply_markup=back_to_menu_kb())
 
     try:
-        task_id = await create_music_task(msg.text, data.get("instrumental", False), model_key=selected_model_key)
+        task_id = await create_music_task(prompt, data.get("instrumental", False), model_key=selected_model_key)
         register_task(task_id, msg.from_user.id)  # type: ignore[union-attr]
         register_miniapp_task(task_id, gen.id)
         await repo.update_generation_task(session, gen.id, task_id)

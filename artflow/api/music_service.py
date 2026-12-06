@@ -9,6 +9,7 @@ import httpx
 
 from api import kieai_client
 from api.public_files import is_audio_content_type
+from api.suno_full_service import build_music_generation_fields
 from core.config import settings
 
 KIE_URL = "https://api.kie.ai/api/v1/generate"
@@ -364,28 +365,19 @@ def build_music_generation_payload(
     clean_voice_id = (voice_id or "").strip()
     custom_mode = bool(clean_voice_id or clean_style or clean_title)
 
-    if custom_mode:
-        if instrumental and clean_voice_id:
-            raise ValueError("Custom voice can only be used for vocal music")
-        if not clean_style:
-            raise ValueError("Music style is required in custom mode")
-        if not clean_title:
-            raise ValueError("Track title is required in custom mode")
-    elif len(prompt) > 500:
-        raise ValueError("Non-custom Suno prompts are limited to 500 characters")
+    if custom_mode and instrumental and clean_voice_id:
+        raise ValueError("Custom voice can only be used for vocal music")
 
-    body = {
-        "prompt": prompt,
-        "customMode": custom_mode,
-        "instrumental": instrumental,
-        "model": normalize_music_model(model_key),
-        "callBackUrl": callback_url or default_music_callback_url(),
-    }
-    if custom_mode:
-        body["style"] = clean_style[:1000]
-        body["title"] = clean_title[:100]
-    if clean_voice_id:
-        body["voiceId"] = clean_voice_id
+    body = build_music_generation_fields(
+        model=normalize_music_model(model_key),
+        prompt=prompt,
+        custom_mode=custom_mode,
+        instrumental=instrumental,
+        style=clean_style or None,
+        title=clean_title or None,
+        voice_id=clean_voice_id or None,
+    )
+    body["callBackUrl"] = callback_url or default_music_callback_url()
     return body
 
 

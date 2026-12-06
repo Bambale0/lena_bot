@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Bot, Camera, Film, Headphones, ImageIcon, LifeBuoy, Music2, RefreshCw, Send, Sparkles, Upload, Users } from "lucide-react";
 import { toast } from "sonner";
 
@@ -20,6 +20,8 @@ import { formatKisses } from "@/lib/utils";
 import type { MiniAppApi } from "@/lib/api";
 import { LilacAudioTools } from "@/features/lilac/audio-tools";
 import { creditErrorToast } from "@/lib/credit-error-toast";
+import { readStudioBalance, subscribeStudioBalance } from "@/lib/studio-balance";
+import { getSunoBalanceQuote, getSunoPromptLimit, isSunoPromptWithinLimit } from "@/lib/suno-prompt";
 
 interface ServicesScreenProps {
   onBalanceOpen?: () => void;
@@ -346,6 +348,8 @@ function ServicesScreen({
 
 function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromptConsumed, audioToolsApi, onBalanceOpen }: { onCreated?: (task: GenerationTask) => void; initialModel?: string; initialPrompt?: string; onInitialPromptConsumed?: () => void; audioToolsApi?: MiniAppApi; onBalanceOpen?: () => void } = {}) {
   const copy = t("ru").services;
+  const studioBalance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
+  const openBalance = onBalanceOpen ?? studioBalance?.onOpen;
   const [models, setModels] = useState<MusicModel[]>([]);
   const [voices, setVoices] = useState<SunoVoice[]>([]);
   const [loading, setLoading] = useState(false);
@@ -369,6 +373,12 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
 
   const selectedModel = useMemo(() => models.find((model) => model.key === modelKey) || models[0], [modelKey, models]);
   const readyVoices = voices.filter((voice) => String(voice.status).toLowerCase() === "ready");
+  const customMode = Boolean(title.trim() || style.trim() || voiceId);
+  const promptLimit = getSunoPromptLimit(customMode);
+  const promptTooLong = !isSunoPromptWithinLimit(prompt, customMode);
+  const customFieldsMissing = customMode && (!title.trim() || !style.trim());
+  const balanceQuote = getSunoBalanceQuote(studioBalance?.credits, selectedModel?.credits);
+  const insufficientCredits = balanceQuote.insufficient;
 
   const refresh = async () => {
     setLoading(true);
@@ -395,6 +405,19 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
   const createMusic = async () => {
     const text = prompt.trim();
     if (!text || busy || loading || !selectedModel) return;
+    if (!isSunoPromptWithinLimit(text, customMode)) {
+      toast.error(`Лимит Suno для ${customMode ? "кастомного" : "простого"} режима — ${promptLimit} символов.`);
+      return;
+    }
+    if (customFieldsMissing) {
+      toast.error("Для кастомного режима укажи и название, и стиль трека.");
+      return;
+    }
+    if (insufficientCredits) {
+      toast.error(`Недостаточно кредитов: нужно ${formatKisses(balanceQuote.required)}, доступно ${formatKisses(balanceQuote.available ?? 0)}, не хватает ${formatKisses(balanceQuote.missing)}.`);
+      openBalance?.();
+      return;
+    }
     setBusy(true);
     try {
       const payload: Record<string, unknown> = {
@@ -410,7 +433,7 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
       toast.success("Музыкальная задача создана");
       setPrompt("");
     } catch (error) {
-      creditErrorToast(error, "Не удалось создать музыку", onBalanceOpen);
+      creditErrorToast(error, "Не удалось создать музыку", openBalance);
     } finally {
       setBusy(false);
     }
@@ -494,16 +517,32 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
               </Select>
             </label>
           </div>
-          <Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={copy.musicPrompt} className="min-h-24" />
+          <Textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder={copy.musicPrompt} className="min-h-24" maxLength={promptLimit} />
+          <p className="text-xs text-muted-foreground" aria-live="polite">
+            {prompt.length}/{promptLimit} символов · {customMode ? "Кастомный режим" : "Простой режим — максимум 500"}
+          </p>
+          {promptTooLong && <p role="alert" className="text-xs text-destructive">Сократи описание до {promptLimit} символов.</p>}
+          {customFieldsMissing && <p role="alert" className="text-xs text-destructive">В кастомном режиме нужны и название, и стиль трека.</p>}
           <div className="grid gap-2 min-[520px]:grid-cols-2">
-            <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={copy.trackTitle} />
-            <Input value={style} onChange={(event) => setStyle(event.target.value)} placeholder={copy.style} />
+            <Input value={title} onChange={(event) => setTitle(event.target.value)} placeholder={copy.trackTitle} maxLength={100} />
+            <Input value={style} onChange={(event) => setStyle(event.target.value)} placeholder={copy.style} maxLength={1000} />
           </div>
+          {selectedModel && balanceQuote.available !== null && (
+            <div className="grid gap-1 rounded-lg border border-border px-3 py-2 text-xs" role="status" aria-live="polite">
+              <span>Стоимость: {formatKisses(balanceQuote.required)} · Доступно: {formatKisses(balanceQuote.available)}</span>
+              {insufficientCredits && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-destructive">Не хватает: {formatKisses(balanceQuote.missing)}</span>
+                  {openBalance && <Button type="button" size="sm" variant="outline" onClick={openBalance}>Пополнить баланс</Button>}
+                </div>
+              )}
+            </div>
+          )}
           <label className="flex items-center gap-2 rounded-xl border border-border bg-background/45 px-3 py-2 text-xs">
             <input type="checkbox" checked={instrumental} onChange={(event) => setInstrumental(event.target.checked)} />
             {copy.instrumental}
           </label>
-          <Button disabled={busy || loading || !selectedModel || !prompt.trim()} onClick={() => void createMusic()}><Music2 className="size-4" /> {busy ? "Создаём…" : copy.createMusic}</Button>
+          <Button disabled={busy || loading || !selectedModel || !prompt.trim() || promptTooLong || customFieldsMissing || insufficientCredits} onClick={() => void createMusic()}><Music2 className="size-4" /> {busy ? "Создаём…" : copy.createMusic}</Button>
           {!loading && !models.length && <p role="status">Музыкальные модели сейчас недоступны. Обновите список позже.</p>}
         </section>
 

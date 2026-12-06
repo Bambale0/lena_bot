@@ -2710,6 +2710,41 @@ function estimateGenerationCost(model = currentModel(), form = document.querySel
   return { amount: base * count, unit: "за работу" };
 }
 
+function sunoPromptMode(form) {
+  const data = new FormData(form);
+  const title = String(data.get("title") || "").trim();
+  const style = String(data.get("style") || "").trim();
+  const voice = String(data.get("voice_record_id") || "").trim();
+  const custom = Boolean(title || style || voice);
+  return { custom, limit: custom ? 5000 : 500, title, style };
+}
+
+function validateSunoGeneration(form) {
+  if (state.generationKind !== "music") return true;
+  const data = new FormData(form);
+  const prompt = String(data.get("prompt") || "").trim();
+  const mode = sunoPromptMode(form);
+  if (mode.custom && (!mode.title || !mode.style)) {
+    toast("Для кастомного режима Suno укажите название и стиль трека.", "danger");
+    return false;
+  }
+  if (prompt.length > mode.limit) {
+    toast(`${mode.custom ? "Кастомный" : "Простой"} режим Suno: максимум ${mode.limit} символов. Сейчас ${prompt.length}.`, "danger");
+    return false;
+  }
+  return true;
+}
+
+function musicBalanceShortfall(form) {
+  if (state.generationKind !== "music") return null;
+  const estimate = estimateGenerationCost(currentRequestModel(form), form);
+  const available = Number(state.user?.credits);
+  if (!Number.isFinite(available)) return null;
+  const required = Number(estimate.amount || 0);
+  const missing = Math.max(0, required - available);
+  return missing > 0 ? { required, available, missing } : null;
+}
+
 function updateGenerationEstimate() {
   const note = $("[data-generation-note]");
   if (!note) return;
@@ -2717,10 +2752,15 @@ function updateGenerationEstimate() {
   const model = currentRequestModel(form);
   const estimate = estimateGenerationCost(model, form);
   const name = cleanModelName(model?.name || model?.key || "Выбранный режим");
+  const available = Number(state.user?.credits);
+  const balanceLine = state.generationKind === "music" && Number.isFinite(available)
+    ? `<small>Баланс: ${formatNumber(available)} · ${estimate.amount > available ? `не хватает ${formatNumber(estimate.amount - available)}` : "достаточно средств"}</small>`
+    : "";
   note.innerHTML = `
     <span>Стоимость запуска</span>
     <b>${formatNumber(estimate.amount)} ${escapeHtml(estimate.unit)}</b>
     <small>${escapeHtml(name)}</small>
+    ${balanceLine}
   `;
 }
 
@@ -2973,6 +3013,13 @@ async function openGenerationReview(form) {
     toast("Сначала войдите.", "info");
     return;
   }
+  if (!validateSunoGeneration(form)) return;
+  const shortfall = musicBalanceShortfall(form);
+  if (shortfall) {
+    toast(`Недостаточно кредитов: нужно ${formatNumber(shortfall.required)}, доступно ${formatNumber(shortfall.available)}, не хватает ${formatNumber(shortfall.missing)}.`, "danger");
+    updateGenerationEstimate();
+    return;
+  }
   const prompt = String(new FormData(form).get("prompt") || "").trim();
   const feedRemixMode = isFeedRemixMode();
   const injections = feedRemixMode ? [] : selectedPromptInjections(form);
@@ -3030,6 +3077,9 @@ async function openGenerationReview(form) {
     ["Пример", referenceSummary(form)],
     ["Скрытые акценты", injections.length ? injections.map((item) => item.label).join(", ") : "не выбраны"],
     ["Стоимость", `${formatNumber(estimate.amount)} ${estimate.unit}`],
+    ...(state.generationKind === "music" && Number.isFinite(Number(state.user?.credits))
+      ? [["Баланс", `${formatNumber(Number(state.user.credits))} кредитов`]]
+      : []),
   ];
   modal.querySelector("[data-review-list]").innerHTML = rows.map(([label, value]) => `
     <article>
@@ -4879,6 +4929,15 @@ async function submitGeneration(form, { quoteOnly = false } = {}) {
     openLogin();
     toast("Сначала войдите.", "info");
     return;
+  }
+  if (!validateSunoGeneration(form)) return;
+  if (!quoteOnly) {
+    const shortfall = musicBalanceShortfall(form);
+    if (shortfall) {
+      toast(`Недостаточно кредитов: нужно ${formatNumber(shortfall.required)}, доступно ${formatNumber(shortfall.available)}, не хватает ${formatNumber(shortfall.missing)}.`, "danger");
+      updateGenerationEstimate();
+      return;
+    }
   }
   const data = new FormData(form);
   const model = currentModel();

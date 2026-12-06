@@ -383,7 +383,7 @@ test("home offers real ready examples and a nonblocking known-zero invitation", 
 
 for (const [kind, message, recovery] of [["image", "Insufficient credits: need 5, have 0", true], ["image", "Failed to spend credits", false], ["music", "Insufficient credits: need 20, have 0", true]] as const) {
   test(`${kind} recognized shortage recovery=${recovery} preserves input and never retries`, async ({ page }) => {
-    const state = await prepare(page, 0);
+    const state = await prepare(page, kind === "music" ? 100 : 0);
     await page.route(`**/api/v1/generate/${kind}`, route => { state.runs.push(route.request().postDataJSON()); return route.fulfill({ status: 402, json: { detail: message } }); });
     await page.goto("/?ux=3");
     await page.getByRole("button", { name: kind === "image" ? "Создать фото" : "Создать музыку", exact: true }).click();
@@ -401,6 +401,19 @@ for (const [kind, message, recovery] of [["image", "Insufficient credits: need 5
     expect(state.runs).toHaveLength(1); expect(state.payments).toBe(0);
   });
 }
+
+test("music preflight blocks a paid request when the current wallet is insufficient", async ({ page }) => {
+  const state = await prepare(page, 0);
+  await page.goto("/?ux=3");
+  await page.getByRole("button", { name: "Создать музыку", exact: true }).click();
+  const prompt = page.getByPlaceholder("Текст песни или идея трека");
+  await expect(page.getByText(/Стоимость:/)).toBeVisible();
+  await prompt.fill("Моя сохранённая идея");
+  await expect(page.getByText(/Не хватает:/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Создать музыку", exact: true })).toBeDisabled();
+  expect(state.runs).toHaveLength(0);
+  expect(state.payments).toBe(0);
+});
 
 test("failed resume quote cannot reuse the previous payable offer", async ({ page }) => {
   const state = await prepare(page);

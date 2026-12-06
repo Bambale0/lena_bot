@@ -212,6 +212,29 @@ def _generation_fields(
     return _clean(payload)
 
 
+def build_music_generation_fields(
+    *,
+    model: SunoModel | str,
+    prompt: str,
+    custom_mode: bool,
+    instrumental: bool,
+    style: str | None = None,
+    title: str | None = None,
+    voice_id: str | None = None,
+) -> dict[str, Any]:
+    """Build and validate the basic music-generation contract without a provider call."""
+    tuning = SunoTuning(voice_id=voice_id) if voice_id else None
+    return _generation_fields(
+        model=model,
+        prompt=prompt,
+        custom_mode=custom_mode,
+        instrumental=instrumental,
+        style=style,
+        title=title,
+        tuning=tuning,
+    )
+
+
 async def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
     response = await kieai_client.post(path, _clean(payload))
     if not isinstance(response, dict):

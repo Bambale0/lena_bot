@@ -2897,3 +2897,15 @@ Baseline 2b957b4569c5273bb876ad4ad2298bba4ca108bf. User authorizes unified Neiro
 - Guarantee initial SDK read, return immediately when timeout exhausted; preserve freshness checks, live/cached priority, HMAC server authority and existing positive-timeout polling. No payment/provider changes, no CI gates removed.
 - RED deterministic advancing-clock regression failed with empty result; GREEN five initData unit tests passed using isolated clean clone, Node 26.5.1; git diff --check passed. CI Node 22/browser gates and production SHA verification still required. SSH blocker #391 remains separate.
 - Skills: `.clinerules/skills/systematic-debugging/SKILL.md`, `.clinerules/skills/test-driven-development/SKILL.md`, shared `.agents/skills/release-hardening/SKILL.md`. Site/Mini App SDK bootstrap only; text Telegram bot unchanged. Revert isolated patch if required.
+
+
+## Active 2026-12-06 — Suno prompt and wallet preflight
+
+- Issue #396; implementation branch `agent/apix-396-suno-preflight-20261206`.
+- Enforce the provider's simple-mode 500-character prompt limit and model-specific custom prompt/style/title limits in the shared backend contract before any paid provider call.
+- Telegram bot validates the exact payload before reserving credits; insufficient-balance and validation errors preserve the prompt state and show the exact shortfall, including after a concurrent balance change.
+- Mini App reads the existing Studio balance bridge, shows live cost/available/missing credits, enforces prompt limits and custom title/style requirements before enabling generation.
+- Standalone Studio shows the prompt counter and applies prompt/balance preflight both before review and immediately before submission; server validation remains authoritative.
+- Tests: simple/custom prompt boundaries; Telegram bot validation-before-debit and exact shortfall; Mini App prompt/balance helpers; standalone Studio static contract; Playwright UX2 preflight and stale-balance 402 fallback.
+- Safety: no paid provider calls, payment mutation, database migration, disk/storage operation, KSU change or production mutation in this PR. No storage cleanup or retention work; #397 is explicitly excluded.
+- Verification status at commit: provider contract, backend CI/CD and Mini App user-journey E2E are required; production deployment must use the exact merged SHA and normal health/log checks.
