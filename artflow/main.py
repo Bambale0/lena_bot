@@ -215,8 +215,6 @@ _recent_telegram_updates: dict[int, float] = {}
 _processing_telegram_updates: dict[int, tuple[str, float]] = {}
 
 
-
-
 def _sha256_file(path: Path | None) -> str | None:
     if path is None or not path.exists() or not path.is_file():
         return None
@@ -432,17 +430,26 @@ def _extract_video_result_urls(payload: dict) -> list[str]:
 
 def _claim_telegram_update_memory(update_id: int) -> tuple[str, str | None]:
     now = time.monotonic()
-    for key, expires_at in list(_recent_telegram_updates.items()):
-        if expires_at <= now:
-            _recent_telegram_updates.pop(key, None)
-    for key, (_, expires_at) in list(_processing_telegram_updates.items()):
-        if expires_at <= now:
-            _processing_telegram_updates.pop(key, None)
+    if len(_recent_telegram_updates) > 10_000:
+        for key, expires_at in list(_recent_telegram_updates.items()):
+            if expires_at <= now:
+                _recent_telegram_updates.pop(key, None)
+    if len(_processing_telegram_updates) > 10_000:
+        for key, (_, expires_at) in list(_processing_telegram_updates.items()):
+            if expires_at <= now:
+                _processing_telegram_updates.pop(key, None)
 
-    if update_id in _recent_telegram_updates:
-        return "done", None
-    if update_id in _processing_telegram_updates:
-        return "processing", None
+    done_until = _recent_telegram_updates.get(update_id)
+    if done_until is not None:
+        if done_until > now:
+            return "done", None
+        _recent_telegram_updates.pop(update_id, None)
+
+    processing = _processing_telegram_updates.get(update_id)
+    if processing is not None:
+        if processing[1] > now:
+            return "processing", None
+        _processing_telegram_updates.pop(update_id, None)
 
     token = f"memory:{uuid4().hex}"
     _processing_telegram_updates[update_id] = (

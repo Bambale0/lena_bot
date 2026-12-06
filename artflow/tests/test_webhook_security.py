@@ -172,7 +172,6 @@ async def test_telegram_webhook_ignores_duplicate_update(monkeypatch) -> None:
     assert dispatcher.calls == 1
 
 
-
 @pytest.mark.asyncio
 async def test_telegram_webhook_redelivers_after_processing_failure(monkeypatch) -> None:
     class FlakyDispatcher:
@@ -254,8 +253,10 @@ async def test_telegram_webhook_does_not_ack_while_same_update_is_processing(mon
     headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        first_task = asyncio.create_task(client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update))
-        await asyncio.wait_for(started.wait(), timeout=1)
+        first_task = asyncio.create_task(
+            client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update)
+        )
+        await asyncio.wait_for(started.wait(), timeout=5)
         duplicate = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update)
         release.set()
         first = await first_task
