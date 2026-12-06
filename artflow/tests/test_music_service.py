@@ -128,3 +128,23 @@ def test_suno_voice_extractors_and_audio_detection():
     assert extract_suno_provider_voice_id(payload) == "voice_abc"
     assert is_supported_suno_voice_audio(b"ID3payload", "application/octet-stream", "voice.bin")
     assert not is_supported_suno_voice_audio(b"not audio", "text/plain", "voice.txt")
+
+
+
+def test_simple_suno_prompt_accepts_500_and_rejects_501_characters():
+    accepted = build_music_generation_payload("x" * 500, model_key="suno/v5.5")
+    assert len(accepted["prompt"]) == 500
+    import pytest
+    with pytest.raises(ValueError, match="500 characters"):
+        build_music_generation_payload("x" * 501, model_key="suno/v5.5")
+
+
+def test_custom_suno_prompt_uses_custom_mode_limit_not_simple_limit():
+    payload = build_music_generation_payload(
+        "x" * 501,
+        model_key="suno/v5.5",
+        title="A track",
+        style="ambient",
+    )
+    assert payload["customMode"] is True
+    assert len(payload["prompt"]) == 501
