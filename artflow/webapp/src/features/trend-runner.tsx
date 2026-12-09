@@ -351,7 +351,7 @@ function TrendRunnerPortal() {
     const previous = previousBalance.current;
     previousBalance.current = balance;
     if (previous && (!balance || previous.actorId !== balance.actorId)) {
-      resetRunner(); setTrend(null); return;
+      resetRunner(); setTrend(null); setCuratedTrend(null); return;
     }
     if (!trend) return;
     if (balance?.open) {

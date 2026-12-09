@@ -23,6 +23,7 @@ const kindLabel: Record<Kind, string> = { image: "Фото", video: "Видео"
 export function HappyWanTrendAdmin({ client, categories, onChanged }: {
   client: MiniAppApi; categories: Array<{ key: string; title: string }>; onChanged: () => void;
 }) {
+  const [editorOpen, setEditorOpen] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [loadId, setLoadId] = useState("");
   const [title, setTitle] = useState("");
@@ -104,9 +105,9 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
     }) });
     setDraft(next); setNotice(`Ревизия ${next.revision} опубликована.`); onChanged();
   });
-  return <details className="apix-help">
+  return <details className="apix-help" onToggle={event => setEditorOpen(event.currentTarget.open)}>
     <summary>Редактор трендов HappyWan</summary>
-    <div className="grid gap-3 p-3 text-sm">
+    {editorOpen ? <div className="grid gap-3 p-3 text-sm">
       {!draft ? <>
         <label className="grid gap-1">Номер тренда HappyWan<Input value={loadId} onChange={event => setLoadId(event.target.value)} inputMode="numeric" /></label>
         <Button type="button" disabled={busy || !/^[1-9][0-9]{0,9}$/.test(loadId)} onClick={() => void open()}>Открыть рецепт</Button>
@@ -161,6 +162,6 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
         <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(null); setGrants({}); }}>Закрыть редактор</Button>
       </>}
       {notice ? <p role="status">{notice}</p> : null}
-    </div>
+    </div> : null}
   </details>;
 }
