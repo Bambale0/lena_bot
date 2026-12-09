@@ -4,6 +4,7 @@ from html import escape
 from types import SimpleNamespace
 
 from aiogram import Bot, F, Router
+from aiogram.enums import ChatType
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
@@ -109,9 +110,16 @@ def _compact_balance(value: float) -> str:
     return f"{amount:g}"
 
 
-async def _with_happywan_entry(markup: InlineKeyboardMarkup, session: AsyncSession) -> InlineKeyboardMarkup:
+async def _with_happywan_entry(
+    markup: InlineKeyboardMarkup,
+    call: CallbackQuery,
+    session: AsyncSession,
+) -> InlineKeyboardMarkup:
     from api.happywan_checkout import happywan_is_open
 
+    # hw:start accepts private chat callbacks only.
+    if getattr(getattr(call.message, "chat", None), "type", None) != ChatType.PRIVATE:
+        return markup
     if not await happywan_is_open(session):
         return markup
     return InlineKeyboardMarkup(inline_keyboard=[
@@ -129,7 +137,7 @@ async def open_video_wizard(call: CallbackQuery, state: FSMContext, session: Asy
         "Сначала выбери задачу — APIX сам сузит список моделей и выставит безопасные настройки. "
         "Название нейросети знать не нужно.\n\n"
         "После промпта ты увидишь итоговые параметры и точную стоимость до списания.",
-        reply_markup=await _with_happywan_entry(_home_kb(), session),
+        reply_markup=await _with_happywan_entry(_home_kb(), call, session),
     )
     await safe_answer_callback(call)
 
@@ -201,7 +209,7 @@ async def open_advanced_video_models(call: CallbackQuery, state: FSMContext, ses
         "🧠 <b>Все видео-модели</b>\n\n"
         "Экспертный режим. Здесь можно выбрать конкретный движок вручную. "
         "После выбора APIX всё равно покажет только поддерживаемые режимы и параметры.",
-        reply_markup=await _with_happywan_entry(video_models_kb(costs), session),
+        reply_markup=await _with_happywan_entry(video_models_kb(costs), call, session),
     )
     await safe_answer_callback(call)
 

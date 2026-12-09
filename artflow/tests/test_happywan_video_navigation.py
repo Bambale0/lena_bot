@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from aiogram.enums import ChatType
 
 from api import happywan_checkout
 from bot.handlers import video_wizard
@@ -12,9 +13,10 @@ from bot.handlers import video_wizard
 @pytest.mark.asyncio
 @pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("advanced", [True, False])
-async def test_real_video_wizard_lists_happywan_only_when_open(monkeypatch, enabled, advanced):
+@pytest.mark.parametrize("chat_type", [ChatType.PRIVATE, ChatType.SUPERGROUP])
+async def test_real_video_wizard_lists_happywan_only_when_open(monkeypatch, enabled, advanced, chat_type):
     session = object()
-    call = SimpleNamespace(message=object(), from_user=SimpleNamespace(id=1))
+    call = SimpleNamespace(message=SimpleNamespace(chat=SimpleNamespace(type=chat_type)), from_user=SimpleNamespace(id=1))
     state = AsyncMock()
     guard = AsyncMock(return_value=enabled)
     edit = AsyncMock()
@@ -31,9 +33,13 @@ async def test_real_video_wizard_lists_happywan_only_when_open(monkeypatch, enab
     rows = edit.await_args.kwargs["reply_markup"].inline_keyboard
     buttons = [button for row in rows for button in row]
     happywan = [button for button in buttons if button.callback_data == "hw:start"]
-    guard.assert_awaited_once_with(session)
-    assert bool(happywan) is enabled
-    if enabled:
+    private = chat_type == ChatType.PRIVATE
+    if private:
+        guard.assert_awaited_once_with(session)
+    else:
+        guard.assert_not_awaited()
+    assert bool(happywan) is (enabled and private)
+    if enabled and private:
         assert len(happywan) == 1
         assert rows[0][0].text == "HappyWan · Видео"
     assert any(button is not None and button.callback_data for button in buttons)
