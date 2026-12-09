@@ -1,3 +1,4 @@
+import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import { useEffect, useRef, useState } from "react";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,15 @@ async function cookieRequest<T>(path: string, init: RequestInit = {}): Promise<T
   return (result?.data ?? result) as T;
 }
 
+function positiveQueryId(parameter: string): number | undefined {
+  const value = new URLSearchParams(location.search).get(parameter);
+  return value && /^[1-9][0-9]{0,9}$/.test(value) ? Number(value) : undefined;
+}
+
 export function HappyWanWebStudio() {
+  const trendId = positiveQueryId("trend");
+  const restoreFrom = positiveQueryId("from_generation");
+  const [curatedOpen, setCuratedOpen] = useState(Boolean(trendId));
   const [account, setAccount] = useState<AccountState>("loading");
   const [user, setUser] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState(defaultHappyWan);
@@ -148,6 +157,12 @@ export function HappyWanWebStudio() {
     {account === "signed-out" ? <p>Войдите через <a className="text-primary underline" href="/#account">кабинет APIX</a>, затем откройте студию снова.</p> : null}
     {account === "unavailable" ? <p>HappyWan сейчас недоступен для этого аккаунта.</p> : null}
     {account === "ready" && user ? <>
+      {trendId ? <>
+        {curatedOpen ? <HappyWanCuratedTrend id={trendId} restoreFrom={restoreFrom ?? task?.id}
+          request={cookieRequest} onClose={() => setCuratedOpen(false)}
+          onTask={generation => { setTask(generation); setCuratedOpen(false); }} /> :
+          <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт тренда</Button>}
+      </> : <>
       <label className="grid gap-1 text-sm">Промпт
         <Textarea className="min-h-24" value={prompt} maxLength={20_000} disabled={uploading || waiting}
           onChange={event => { setPrompt(event.target.value); setQuote(null); }} />
@@ -161,6 +176,7 @@ export function HappyWanWebStudio() {
         <p>Баланс: {quote.balance_credits} кр. Неиспользованный резерв вернётся.</p>
         <Button type="button" disabled={!quote.can_run || waiting || uploading} onClick={() => void confirm(true)}>Подтвердить запуск</Button>
       </section> : <Button type="button" disabled={waiting || uploading || !prompt.trim()} onClick={() => void confirm(false)}>Проверить цену</Button>}
+      </>}
       {task ? <section aria-label="Результат HappyWan" className="grid gap-1 rounded-lg border p-3 text-sm">
         <p>Задача №{task.id} · {task.status === "done" ? "готова" : task.status === "failed" ? "не выполнена" : "обрабатывается"}</p>
         {result ? <a className="text-primary underline" href={result}>Открыть видео</a> : null}

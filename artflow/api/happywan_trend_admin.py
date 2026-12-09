@@ -15,7 +15,12 @@ from api.happywan_trend_media import MAX_ASSET_BYTES, stage_new_publication_asse
 from api.happywan_trend_recipe import TrendRecipe
 from api.miniapp_auth import get_miniapp_user
 from api.trends_routes import _require_admin, _validate_preview_url
-from core.trends import DEFAULT_TREND_CATEGORY, build_trend_tags, mirror_trend_category_tag
+from core.trends import (
+    DEFAULT_TREND_CATEGORY,
+    build_trend_tags,
+    mirror_trend_category_tag,
+    trend_category,
+)
 from db.happywan_trend_repository import stage_publication
 from db.models import (
     HappyWanTrendAsset,
@@ -45,13 +50,13 @@ class TrendPublication(BaseModel):
     recipe: TrendRecipe
 
 
-async def _lock_draft(session: AsyncSession, trend_id: int) -> UserPrompt:
+async def _lock_draft(session: AsyncSession, trend_id: int, *, archived_allowed: bool = False) -> UserPrompt:
     trend = await session.scalar(select(UserPrompt).where(
         UserPrompt.id == trend_id, UserPrompt.model == HAPPYWAN_MODEL,
     ).with_for_update().execution_options(populate_existing=True))
     if trend is None:
         raise HTTPException(404, "Черновик тренда HappyWan не найден.")
-    if trend.status == PromptStatus.deactivated:
+    if trend.status == PromptStatus.deactivated and not archived_allowed:
         raise HTTPException(409, "Тренд архивирован.")
     return trend
 
@@ -149,7 +154,31 @@ async def get_happywan_draft(
     )
     return {"id": trend.id, "title": trend.title, "description": trend.description, "preview_url": trend.preview_url,
             "revision": publication.revision if publication else 0, "recipe": publication.recipe if publication else None,
-            "private": not trend.is_public}
+            "category": trend_category(trend), "private": not trend.is_public}
+
+
+@router.patch("/{trend_id}")
+async def edit_happywan_card(
+    trend_id: int, body: TrendDraft, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_miniapp_user),
+) -> dict:
+    _require_admin(user)
+    preview_url = _validate_preview_url(body.preview_url)
+    title = body.title.strip()
+    if len(title) < 3:
+        raise HTTPException(422, "Название тренда слишком короткое.")
+    trend = await _lock_draft(session, trend_id)
+    try:
+        category = await require_existing_trend_category(session, body.category)
+    except ValueError as exc:
+        raise HTTPException(422, "Не найдена категория трендов.") from exc
+    trend.title = title
+    trend.description = body.description.strip()
+    trend.preview_url = preview_url
+    trend.trend_category_id = category.id
+    trend.tags = mirror_trend_category_tag(trend.tags or [], category.key)
+    await session.commit()
+    return {"ok": True}
 
 
 @router.post("/{trend_id}/assets/{asset_id}/revoke")
@@ -157,7 +186,7 @@ async def revoke_happywan_grant(
     trend_id: int, asset_id: UUID, session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user),
 ) -> dict:
     _require_admin(user)
-    await _lock_draft(session, trend_id)
+    await _lock_draft(session, trend_id, archived_allowed=True)
     row = await session.scalar(select(HappyWanTrendAsset).where(
         HappyWanTrendAsset.trend_id == trend_id, HappyWanTrendAsset.id == str(asset_id),
     ).with_for_update().execution_options(populate_existing=True))
@@ -165,5 +194,6 @@ async def revoke_happywan_grant(
         raise HTTPException(404, "Разрешение этого тренда не найдено.")
     if row.revoked_at is None:
         row.revoked_at = datetime.now(timezone.utc)
+        row.revoked_by_user_id = user.id
     await session.commit()
     return {"ok": True}

@@ -1195,6 +1195,7 @@ class HappyWanTrendAsset(Base):
     granted_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 class WanRoutingSetting(Base):

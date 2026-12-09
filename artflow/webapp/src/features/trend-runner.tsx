@@ -1,3 +1,4 @@
+import { OPEN_CURATED_HAPPYWAN } from "@/lib/happywan-trend-nav";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Film, ImageIcon, ImagePlus, LoaderCircle, X } from "lucide-react";
@@ -162,7 +163,7 @@ function TrendRunnerPortal() {
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
   const previousBalance = useRef(balance);
   const [trend, setTrend] = useState<TrendPublic | null>(null);
-  const [curatedTrend, setCuratedTrend] = useState<TrendPublic | null>(null);
+  const [curatedTrend, setCuratedTrend] = useState<{ id: number; restoreFrom?: number } | null>(null);
   const [phase, setPhase] = useState<RunnerPhase>("idle");
   const [error, setError] = useState("");
   const [pendingRun, setPendingRun] = useState<PendingTrendRun | null>(null);
@@ -270,6 +271,19 @@ function TrendRunnerPortal() {
     }
     setUserValues(initialTrendUserValues(next)); setTrend(next);
   }, [resetRunner, uncertainRunKey, serverRuns.length, genericBusy]);
+
+  useEffect(() => {
+    const resume = (event: Event) => {
+      const detail = (event as CustomEvent<{ trend: number; generation: number }>).detail;
+      if (!detail || heldTrend.current || !Number.isSafeInteger(detail.trend) || detail.trend < 1 ||
+          !Number.isSafeInteger(detail.generation) || detail.generation < 1) return;
+      resetRunner();
+      setTrend(null);
+      setCuratedTrend({ id: detail.trend, restoreFrom: detail.generation });
+    };
+    window.addEventListener(OPEN_CURATED_HAPPYWAN, resume);
+    return () => window.removeEventListener(OPEN_CURATED_HAPPYWAN, resume);
+  }, [resetRunner]);
 
   const loadTrend = useCallback(async (trendId: number) => {
     try {
@@ -968,7 +982,8 @@ function TrendRunnerPortal() {
         ) : null}
       </Sheet>
 
-      {curatedTrend ? <HappyWanCuratedTrend key={curatedTrend.id} id={curatedTrend.id} request={apiJson}
+      {curatedTrend ? <HappyWanCuratedTrend key={`${curatedTrend.id}:${curatedTrend.restoreFrom || 0}`}
+        id={curatedTrend.id} restoreFrom={curatedTrend.restoreFrom} request={apiJson}
         onClose={() => setCuratedTrend(null)} onTask={task => {
           setCuratedTrend(null); setSelectedTask(task); setTaskOpen(true);
         }} /> : null}

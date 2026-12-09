@@ -2154,6 +2154,7 @@ class GenerationOut(BaseModel):
     prompt: str
     prompt_hidden: bool = False
     prompt_actions_allowed: bool = True
+    curated_trend_id: int | None = None
     status: str
     error: str | None = None
     result_url: str | None
@@ -6453,6 +6454,11 @@ def _generation_primary_result_url(gen) -> str | None:
 
 def _gen_out(gen, *, remixes: int | None = None) -> GenerationOut:
     prompt_hidden = _generation_prompt_hidden(gen)
+    curated_id = None
+    if gen.model == "happywan" and prompt_hidden:
+        curated = repo.parse_input_params(gen.input_params).get("happywan_curated")
+        if isinstance(curated, dict) and type(curated.get("trend_id")) is int and curated["trend_id"] > 0:
+            curated_id = curated["trend_id"]
     return GenerationOut(
         id=gen.id,
         model=gen.model,
@@ -6460,6 +6466,7 @@ def _gen_out(gen, *, remixes: int | None = None) -> GenerationOut:
         prompt="" if prompt_hidden else (gen.prompt or ""),
         prompt_hidden=prompt_hidden,
         prompt_actions_allowed=not prompt_hidden,
+        curated_trend_id=curated_id,
         status=public_generation_status(gen),
         error=generation_public_error(gen),
         result_url=_generation_primary_result_url(gen),

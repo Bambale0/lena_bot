@@ -12,7 +12,7 @@ type Recipe = {
   options: { scenario: "text" | "reference" | "edit"; resolution: string; duration: number | null; aspect_ratio: string | null; generate_audio: boolean };
   slots: Slot[];
 };
-type Draft = { id: number; revision: number; recipe?: Recipe | null };
+type Draft = { id: number; revision: number; recipe?: Recipe | null; title?: string; description?: string; preview_url?: string; category?: string };
 const BASE = "/admin/happywan-trends";
 const defaultRecipe = (): Recipe => ({ prompt: "", options: {
   scenario: "reference", resolution: "720p", duration: 5, aspect_ratio: "adaptive", generate_audio: true,
@@ -69,7 +69,10 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
   });
   const open = () => act(async () => {
     const next = await client.request<Draft>(`${BASE}/${Number(loadId)}`);
-    setDraft(next); setRecipe(next.recipe || defaultRecipe()); setGrants({}); setNotice(`Открыт тренд №${next.id}.`);
+    setDraft(next); setRecipe(next.recipe || defaultRecipe()); setGrants({});
+    setTitle(next.title || ""); setDescription(next.description || "");
+    setPreviewUrl(next.preview_url || ""); setCategory(next.category || "");
+    setNotice(`Открыт тренд №${next.id}.`);
   });
   const attach = (slot: Slot, file: File) => act(async () => {
     if (!draft || !grants[slot.id]) return;
@@ -79,8 +82,16 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
     change(slot.id, { fixed_publication_asset: result.asset_id, required: true });
     setNotice("Разрешённый исходник сохранён в закрытом хранилище.");
   });
+  const saveCard = () => act(async () => {
+    if (!draft) return;
+    await client.request(`${BASE}/${draft.id}`, { method: "PATCH", body: JSON.stringify({
+      title, description, category: category || categories[0]?.key, preview_url: previewUrl,
+    }) });
+    setNotice("Карточка сохранена."); onChanged();
+  });
   const revoke = (slot: Slot) => act(async () => {
-    if (!draft || !slot.fixed_publication_asset) return;
+    if (!draft || !slot.fixed_publication_asset ||
+        !window.confirm("Отозвать права? Повтор этого тренда с данным файлом станет недоступен.")) return;
     await client.request(`${BASE}/${draft.id}/assets/${slot.fixed_publication_asset}/revoke`, { method: "POST" });
     change(slot.id, { fixed_publication_asset: undefined });
     setNotice("Разрешение отозвано. Проверьте рецепт перед новой публикацией.");
@@ -110,6 +121,16 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
         <Button type="button" disabled={busy || title.trim().length < 3 || !previewUrl || !categories.length} onClick={() => void create()}>Создать закрытый черновик</Button>
       </> : <>
         <p>Тренд №{draft.id} · ревизия {draft.revision}</p>
+        <details className="grid gap-1"><summary>Карточка и обложка</summary><div className="grid gap-2">
+          <label className="grid gap-1">Текущее название<Input value={title} maxLength={60} onChange={event => setTitle(event.target.value)} /></label>
+          <label className="grid gap-1">Текущее описание<Textarea value={description} maxLength={200} onChange={event => setDescription(event.target.value)} /></label>
+          <label className="grid gap-1">Новая категория<Select value={category || categories[0]?.key || ""} onChange={event => setCategory(event.target.value)}>{categories.map(row => <option key={row.key} value={row.key}>{row.title}</option>)}</Select></label>
+          <label className="grid gap-1">Тип новой обложки<Select value={previewKind} onChange={event => setPreviewKind(event.target.value as "image" | "video")}><option value="video">Видео</option><option value="image">Фото</option></Select></label>
+          <label className="grid gap-1">Загрузить новую обложку<input type="file" accept={accept[previewKind]} disabled={busy} onChange={event => {
+            const file = event.target.files?.[0]; event.target.value = ""; if (file) void previewUpload(file);
+          }} /></label>
+          <Button type="button" disabled={busy || title.trim().length < 3 || !previewUrl || !categories.length} onClick={() => void saveCard()}>Сохранить карточку</Button>
+        </div></details>
         <fieldset className="grid gap-2" disabled={busy}>
           <label className="grid gap-1">Скрытый промпт<Textarea value={recipe.prompt} maxLength={8000} onChange={event => setRecipe({ ...recipe, prompt: event.target.value })} /></label>
           <label className="grid gap-1">Режим<Select value={recipe.options.scenario} onChange={event => setRecipe({ ...recipe, options: { ...recipe.options, scenario: event.target.value as Recipe["options"]["scenario"] } })}>
@@ -137,11 +158,9 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
           </div>)}
         </fieldset>
         <Button type="button" disabled={busy || !recipe.prompt.trim()} onClick={() => void publish()}>Опубликовать ревизию</Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(null); setGrantZero(); }}>Закрыть редактор</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(null); setGrants({}); }}>Закрыть редактор</Button>
       </>}
       {notice ? <p role="status">{notice}</p> : null}
     </div>
   </details>;
-
-  function setGrantZero() { setGrants({}); }
 }

@@ -9,6 +9,7 @@ type Kind = "image" | "video" | "audio";
 type Slot = { id: string; kind: Kind; title: string; required: boolean; replaceable: boolean };
 type Prepared = {
   revision: number; owner_id: number; requires_confirmation: true;
+  reader_assets?: Record<string, string>;
   trend: { title: string; preview_url?: string };
   recipe: { duration: number | null; resolution: string; aspect_ratio: string | null; slots: Slot[] };
 };
@@ -18,8 +19,8 @@ type Quote = {
 
 const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: ".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus" };
 
-export function HappyWanCuratedTrend({ id, request, onClose, onTask }: {
-  id: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
+export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask }: {
+  id: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
 }) {
   const [form, setForm] = useState<Prepared | null>(null);
   const [assets, setAssets] = useState<Record<string, string>>({});
@@ -32,13 +33,17 @@ export function HappyWanCuratedTrend({ id, request, onClose, onTask }: {
 
   useEffect(() => {
     const controller = new AbortController();
-    request<Prepared>(`${url}/prepare`, { signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted && value.requires_confirmation) setForm(value);
+    const query = restoreFrom ? `?from_generation=${restoreFrom}` : "";
+    request<Prepared>(`${url}/prepare${query}`, { signal: controller.signal }).then(value => {
+      if (!controller.signal.aborted && value.requires_confirmation) {
+        setForm(value);
+        setAssets(value.reader_assets || {});
+      }
     }).catch(caught => {
       if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Не удалось открыть рецепт.");
     }).finally(() => { if (!controller.signal.aborted) setStep("idle"); });
     return () => { controller.abort(); operation.current?.abort(); };
-  }, [request, url]);
+  }, [request, url, restoreFrom]);
 
   async function act(phase: "uploading" | "quote" | "run", callback: (signal: AbortSignal) => Promise<void>) {
     if (operation.current) return;

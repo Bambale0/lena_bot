@@ -47,3 +47,11 @@ async def test_publish_before_model_launch_does_not_mutate_draft(monkeypatch):
         await admin.publish_happywan_trend(50, object(), object(), object())
     assert exc.value.status_code == 403
     lock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_history_cannot_restore_another_accounts_materials():
+    fake_client = SimpleNamespace(get=AsyncMock(return_value=SimpleNamespace(user_id=99, model="happywan")))
+    with pytest.raises(HTTPException) as exc:
+        await public._restore_owned_inputs(fake_client, object(), owner_id=8, generation_id=23)
+    assert exc.value.status_code == 404

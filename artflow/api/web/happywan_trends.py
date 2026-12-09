@@ -1,7 +1,9 @@
 """Cookie-authenticated access to the same curated HappyWan checkout."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.happywan_trend_public import (
@@ -27,8 +29,11 @@ def _require_account(user):
 @router.get("/{trend_id}/happywan/prepare")
 async def web_happywan_trend(
     trend_id: int, session: AsyncSession = Depends(get_session), user=Depends(get_web_user_or_none),
+    from_generation: Annotated[int | None, Query(gt=0)] = None, response: Response = None,
 ):
-    return await prepare_happywan_trend(trend_id, session=session, user=_require_account(user))
+    return await prepare_happywan_trend(
+        trend_id, session=session, user=_require_account(user), from_generation=from_generation, response=response,
+    )
 
 
 @router.post("/{trend_id}/happywan/assets", status_code=201)

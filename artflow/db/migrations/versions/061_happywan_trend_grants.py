@@ -30,6 +30,7 @@ def upgrade() -> None:
         sa.Column("granted_by_user_id", sa.Integer, sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("revoked_at", sa.DateTime(timezone=True)),
+        sa.Column("revoked_by_user_id", sa.Integer, sa.ForeignKey("users.id")),
         sa.CheckConstraint("kind IN ('image','video','audio')", name="ck_happywan_trend_asset_kind"),
         sa.CheckConstraint("byte_size > 0", name="ck_happywan_trend_asset_size"),
         sa.CheckConstraint("rights_confirmed", name="ck_happywan_trend_asset_rights"),

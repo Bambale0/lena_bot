@@ -30,3 +30,15 @@ The dark catalog release does not accept a generic video prompt_id for HappyWan.
 - Existing Generation serializers recognize hidden_prompt. Persist that true, present only a generic safe public title/description, suppress retries that expose private fields, and keep the raw canonical worker recipe internal. A separate history reopen visits the same publication, preselecting only still-available user-owned handles and the currently permitted controls.
 - Bind a quote to one server-issued UUID and re-use that UUID on network retries. Check an existing owner-bound admitted receipt before requiring an unexpired quote; an expired quote must never admit a *new* job. Use a scope-specific generation lookup, not raw prompt/media equality from browser data. During the reserve transaction, lock and recheck active publication/revision and grants alongside tariff and wallet; prior authenticated success may still be returned read-only after archival. Media URLs in the final wire payload must not change under a provider request ID after the first submit marker.
 - Per-slot count/duration mismatches, archived resources, missing publication / TTL failures must fail before spend and before supplier request. Rights and effective quote failures emit only generic descriptions, not author data or file paths.
+
+## Rollout
+
+The implementation wires the curated Telegram and cookie-authenticated web
+endpoints, authoring, immutable grants, scoped fetch, reserve, and history
+reopen in a separate PR. Model Cost remains disabled from #402. Migration 061
+does not enable the model or install a trend. Worker paths are covered using
+mock receipts and local fixtures only. Do not market the release or turn on the
+model until protected checks and exact production SHA are verified, and the
+owner has agreed to the separate real-run/activation gate. The first signed
+supplier GET must be checked with a synthetic asset; do not copy any customer's
+private content for smoke testing.
