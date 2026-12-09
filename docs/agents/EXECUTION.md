@@ -78,3 +78,12 @@
 - Regression: failing test captured fallback before code change; after change the specific test and complete nearby admission/runtime/video modules passed (101 tests).
 - Invariants: preserve no-double-billing guarantees, other provider fallback for real post-submission rejections, original prompt and selected media.
 - Follow-up: feed user-facing reference validation and recovery of historical missing media are independent from provider routing.
+
+## 2026-12-09 — HappyWan native Neironych adapter
+
+- Baseline APIX main: `59446a461c2166f0767aae60e1427ecf61be7175`. Open PRs #395 and #400 concern Telegram update durability and Suno.
+- Existing native WAN transport provides durable pre-submit condition, one POST, and recovery IDs. Existing Wan3 product limits, KIE standby, pricing, and media routing are model-specific.
+- Neironych `ee5a1f98c54563e7c35b5bee81ef97889e759fdb` and the public catalog confirm base HappyWan. Public status returns `usage.billed_seconds` after upstream exact-use processing.
+- First slice: regressions at native HTTP boundary, then strict payload and catalog admission using existing native transport. Preserve ordered photo, video and audio refs and edit-specific omissions. No fallback or automatic replay on ambiguous acceptance.
+- Product wiring requires separately priced quote and wallet settlement, owned media, durable recipe restoration, UI, and end-to-end verification. No migrations, prices, runtime switches or production actions in this slice. Internal transport accepts only server-resolved URLs. Rollback: revert the feature branch change.
+Local verification: missing contract reproduced on baseline; 85 focused HappyWan and Wan3 transport, routing and contract tests passed. Ruff passed for all changed Python files. Exact-head GitHub Actions and real paid smoke are release gates.
