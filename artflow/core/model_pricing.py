@@ -64,6 +64,15 @@ def pricing_variant_key(
 
 
 def image_pricing_keys(model_key: str, quality: str | None = None) -> list[str]:
+    if model_key == "nano-banana-3":
+        resolved = str(quality or "1K").upper()
+        if resolved == "BASIC":
+            resolved = "1K"
+        if resolved == "1K":
+            return [model_key]
+        if resolved in {"2K", "4K"}:
+            return [pricing_variant_key(model_key, quality=resolved)]
+        return []
     keys: list[str] = []
     if quality:
         keys.append(pricing_variant_key(model_key, quality=quality))

@@ -4027,6 +4027,14 @@ async def resolve_image_model_cost(
     *,
     quality: str | None = None,
 ) -> ModelCost | None:
+    if model_key == "nano-banana-3":
+        base = await get_first_active_model_cost(session, [model_key])
+        if base is None or float(base.credits or 0) <= 0:
+            return None
+        if image_pricing_keys(model_key, quality) == [model_key]:
+            return base
+        variant = await get_first_active_model_cost(session, image_pricing_keys(model_key, quality))
+        return variant if variant is not None and float(variant.credits or 0) > 0 else None
     return await get_first_active_model_cost(session, image_pricing_keys(model_key, quality))
 
 
@@ -4155,6 +4163,30 @@ async def persist_neironych_nano2_submission(
 ) -> bool:
     """Single-use durable admission; no paid POST may precede this commit."""
     from api.neironych_nano2 import MODEL, SNAPSHOT_KEY
+
+    gen = (await session.execute(
+        select(Generation).where(Generation.id == gen_id)
+        .with_for_update().execution_options(populate_existing=True)
+    )).scalar_one_or_none()
+    params = parse_input_params(gen.input_params) if gen is not None else {}
+    if (gen is None or gen.model != MODEL or gen.gen_type != GenerationType.image
+            or gen.status not in (GenerationStatus.pending, GenerationStatus.processing)
+            or gen.task_id != task_id or params.get(SNAPSHOT_KEY) or params.get("nexus_submission")
+            or snapshot.get("model_key") != MODEL):
+        await session.commit()
+        return False
+    params[SNAPSHOT_KEY] = snapshot
+    gen.input_params = json.dumps(params, ensure_ascii=False)
+    await session.commit()
+    await _publish_generation_update(gen)
+    return True
+
+
+async def persist_neironych_nano3_submission(
+    session: AsyncSession, gen_id: int, task_id: str, snapshot: dict,
+) -> bool:
+    """Single-use durable admission; no paid POST may precede this commit."""
+    from api.neironych_nano3 import MODEL, SNAPSHOT_KEY
 
     gen = (await session.execute(
         select(Generation).where(Generation.id == gen_id)

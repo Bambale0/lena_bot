@@ -350,11 +350,14 @@ async def _trend_cost_credits(session: AsyncSession, trend: UserPrompt, duration
         quality=str(settings_payload.get("quality") or "basic"),
     )
     model_cost = await repo.resolve_image_model_cost(session, runtime_model, quality=quality)
-    if not model_cost:
+    if not model_cost and runtime_model != "nano-banana-3":
         model_cost = await repo.get_model_cost(session, runtime_model)
     if not model_cost or not getattr(model_cost, "is_active", True):
         raise HTTPException(status_code=422, detail="Model not available")
-    return round(float(model_cost.credits), 6)
+    count = _safe_int(settings_payload.get("count"), 1) if runtime_model == "nano-banana-3" else 1
+    if runtime_model == "nano-banana-3" and count not in (1, 2, 3, 4):
+        raise HTTPException(status_code=422, detail="Выбери от 1 до 4 изображений")
+    return round(float(model_cost.credits) * count, 6)
 
 
 def _trend_video_duration(model: str, settings_payload: dict[str, Any]) -> int:
