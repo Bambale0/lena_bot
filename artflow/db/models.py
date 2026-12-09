@@ -1164,6 +1164,38 @@ class HappyWanIntent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class HappyWanTrendPublication(Base):
+    """Private, immutable recipe revision; lock the parent trend to publish."""
+    __tablename__ = "happywan_trend_publications"
+    __table_args__ = (
+        CheckConstraint("revision >= 1", name="ck_happywan_trend_publication_revision"),
+    )
+    trend_id: Mapped[int] = mapped_column(ForeignKey("user_prompts.id"), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer, primary_key=True)
+    recipe: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    published_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class HappyWanTrendAsset(Base):
+    """An explicit public-recipe reuse grant for a newly uploaded private object."""
+    __tablename__ = "happywan_trend_assets"
+    __table_args__ = (
+        CheckConstraint("kind IN ('image','video','audio')", name="ck_happywan_trend_asset_kind"),
+        CheckConstraint("byte_size > 0", name="ck_happywan_trend_asset_size"),
+        CheckConstraint("rights_confirmed", name="ck_happywan_trend_asset_rights"),
+    )
+    trend_id: Mapped[int] = mapped_column(ForeignKey("user_prompts.id"), primary_key=True)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(5), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    rights_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    granted_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class WanRoutingSetting(Base):
     __tablename__ = "wan_routing_settings"
     __table_args__ = (

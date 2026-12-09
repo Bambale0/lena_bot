@@ -18,7 +18,8 @@ def test_trend_runtime_model_repair_precedes_the_single_migration_head() -> None
     config = Config()
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["060_happywan_intents"]
+    assert scripts.get_heads() == ["061_happywan_trend_grants"]
+    assert scripts.get_revision("061_happywan_trend_grants").down_revision == "060_happywan_intents"
     assert scripts.get_revision("060_happywan_intents").down_revision == "059_trend_single_unlinked_actor"
     assert scripts.get_revision("054_referral_lineage").down_revision == "053_wan_kie_primary_fallback"
     assert scripts.get_revision("053_wan_kie_primary_fallback").down_revision == "052_trend_categories"

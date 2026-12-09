@@ -154,14 +154,19 @@ def _probe_image(path: Path) -> MediaProbe:
         raise ValueError(f"Could not read image metadata for {path.name}: {exc}") from exc
 
 
-def _run_ffprobe(path: Path, *, video_stream: bool) -> dict:
+def _run_ffprobe(path: Path, *, video_stream: bool, private_publication: bool = False) -> dict:
     command = ["ffprobe", "-v", "error"]
-    if video_stream:
+    if private_publication:
+        formats = "mov,mp4,matroska,webm" if video_stream else "wav,mp3,mov,mp4,aac,flac,ogg"
+        command.extend(["-protocol_whitelist", "file", "-format_whitelist", formats,
+                        "-select_streams", "v:0" if video_stream else "a:0"])
+    elif video_stream:
         command.extend(["-select_streams", "v:0"])
     command.extend(
         [
             "-show_entries",
-            "stream=width,height:format=duration" if video_stream else "format=duration",
+            ("stream=width,height:format=duration" if video_stream else
+             "stream=codec_type:format=duration" if private_publication else "format=duration"),
             "-of",
             "json",
             str(path),
@@ -189,8 +194,11 @@ def _run_ffprobe(path: Path, *, video_stream: bool) -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def _probe_video_sync(path: Path) -> MediaProbe:
-    payload = _run_ffprobe(path, video_stream=True)
+def _probe_video_sync(path: Path, *, private_publication: bool = False) -> MediaProbe:
+    payload = (
+        _run_ffprobe(path, video_stream=True, private_publication=True)
+        if private_publication else _run_ffprobe(path, video_stream=True)
+    )
     streams = payload.get("streams") or []
     stream = streams[0] if streams and isinstance(streams[0], dict) else {}
     format_data = payload.get("format") if isinstance(payload.get("format"), dict) else {}
@@ -206,8 +214,16 @@ def _probe_video_sync(path: Path) -> MediaProbe:
         raise ValueError(f"Malformed ffprobe video metadata for {path.name}") from exc
 
 
-def _probe_audio_sync(path: Path) -> MediaProbe:
-    payload = _run_ffprobe(path, video_stream=False)
+def _probe_audio_sync(path: Path, *, private_publication: bool = False) -> MediaProbe:
+    payload = (
+        _run_ffprobe(path, video_stream=False, private_publication=True)
+        if private_publication else _run_ffprobe(path, video_stream=False)
+    )
+    if private_publication and not any(
+        isinstance(stream, dict) and stream.get("codec_type") == "audio"
+        for stream in payload.get("streams", ())
+    ):
+        raise ValueError("Missing supported audio track")
     format_data = payload.get("format") if isinstance(payload.get("format"), dict) else {}
     try:
         duration_raw = format_data.get("duration")
@@ -217,13 +233,13 @@ def _probe_audio_sync(path: Path) -> MediaProbe:
         raise ValueError(f"Malformed ffprobe audio metadata for {path.name}") from exc
 
 
-async def probe_local_media(path: Path, kind: MediaKind) -> MediaProbe:
+async def probe_local_media(path: Path, kind: MediaKind, *, private_publication: bool = False) -> MediaProbe:
     if kind == MediaKind.IMAGE:
         return await asyncio.to_thread(_probe_image, path)
     if kind == MediaKind.VIDEO:
-        return await asyncio.to_thread(_probe_video_sync, path)
+        return await asyncio.to_thread(_probe_video_sync, path, private_publication=private_publication)
     if kind == MediaKind.AUDIO:
-        return await asyncio.to_thread(_probe_audio_sync, path)
+        return await asyncio.to_thread(_probe_audio_sync, path, private_publication=private_publication)
     return MediaProbe()
 
 
