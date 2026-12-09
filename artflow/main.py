@@ -8,11 +8,9 @@ import json
 import logging
 import mimetypes
 import tempfile
-import time
 from contextlib import asynccontextmanager
 from html import escape
 from pathlib import Path
-from uuid import uuid4
 
 import httpx
 import redis.asyncio as aioredis
@@ -122,6 +120,7 @@ from core.neironych_video_poll_gate import require_neironych_video_redis_ready
 from core.neironych_video_reconcile_scheduler import run_neironych_video_reconcile_scheduler
 from core.provider_errors import known_generation_user_error
 from core.provider_logging import callback_anomaly, safe_identifier
+from core.telegram_update_inbox import enqueue_telegram_update, run_telegram_update_worker
 from db import repository as repo
 from db.models import (
     Generation,
@@ -216,8 +215,6 @@ _MJ_IMAGE_MODELS = {"midjourney-imagine", "midjourney-blend", "midjourney-action
 _MJ_DESCRIBE_MODEL = "midjourney-describe"
 _MJ_VIDEO_MODEL = "midjourney-video"
 _PROMPT_MENU_PREVIEW_MAX = 700
-_recent_telegram_updates: dict[int, float] = {}
-_processing_telegram_updates: dict[int, tuple[str, float]] = {}
 
 
 def _sha256_file(path: Path | None) -> str | None:
@@ -431,130 +428,6 @@ def _extract_video_result_urls(payload: dict) -> list[str]:
         candidates = extract_result_urls(payload)
     filtered = [url for url in dict.fromkeys(candidates) if url and not _looks_like_image_asset(url)]
     return filtered or list(dict.fromkeys(candidates))
-
-
-def _claim_telegram_update_memory(update_id: int) -> tuple[str, str | None]:
-    now = time.monotonic()
-    if len(_recent_telegram_updates) > 10_000:
-        for key, expires_at in list(_recent_telegram_updates.items()):
-            if expires_at <= now:
-                _recent_telegram_updates.pop(key, None)
-    if len(_processing_telegram_updates) > 10_000:
-        for key, (_, expires_at) in list(_processing_telegram_updates.items()):
-            if expires_at <= now:
-                _processing_telegram_updates.pop(key, None)
-
-    done_until = _recent_telegram_updates.get(update_id)
-    if done_until is not None:
-        if done_until > now:
-            return "done", None
-        _recent_telegram_updates.pop(update_id, None)
-
-    processing = _processing_telegram_updates.get(update_id)
-    if processing is not None:
-        if processing[1] > now:
-            return "processing", None
-        _processing_telegram_updates.pop(update_id, None)
-
-    token = f"memory:{uuid4().hex}"
-    _processing_telegram_updates[update_id] = (
-        token,
-        now + settings.TELEGRAM_WEBHOOK_PROCESSING_LEASE_SECONDS,
-    )
-    return "claimed", token
-
-
-async def _claim_telegram_update(update_id: int) -> tuple[str, str | None]:
-    if redis_client is not None:
-        try:
-            key = f"telegram:update:{settings.BOT_USERNAME}:{update_id}"
-            token = uuid4().hex
-            claimed = await redis_client.set(
-                key,
-                f"processing:{token}",
-                ex=settings.TELEGRAM_WEBHOOK_PROCESSING_LEASE_SECONDS,
-                nx=True,
-            )
-            if claimed:
-                return "claimed", token
-            current = await redis_client.get(key)
-            if isinstance(current, bytes):
-                current = current.decode("utf-8", errors="replace")
-            if current in {"done", "1"}:
-                return "done", None
-            return "processing", None
-        except Exception as exc:
-            logger.warning(
-                "Telegram update dedupe Redis fallback update_id=%s error_type=%s",
-                update_id,
-                type(exc).__name__,
-            )
-    return _claim_telegram_update_memory(update_id)
-
-
-async def _complete_telegram_update(update_id: int, token: str) -> bool:
-    if token.startswith("memory:"):
-        current = _processing_telegram_updates.get(update_id)
-        if current is None or current[0] != token:
-            return False
-        _processing_telegram_updates.pop(update_id, None)
-        _recent_telegram_updates[update_id] = (
-            time.monotonic() + settings.TELEGRAM_WEBHOOK_DEDUPE_TTL_SECONDS
-        )
-        return True
-
-    if redis_client is None:
-        return False
-    key = f"telegram:update:{settings.BOT_USERNAME}:{update_id}"
-    script = (
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-        "redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]); return 1 "
-        "else return 0 end"
-    )
-    try:
-        completed = await redis_client.eval(
-            script,
-            1,
-            key,
-            f"processing:{token}",
-            "done",
-            settings.TELEGRAM_WEBHOOK_DEDUPE_TTL_SECONDS,
-        )
-        return bool(completed)
-    except Exception as exc:
-        logger.warning(
-            "Telegram update completion Redis error update_id=%s error_type=%s",
-            update_id,
-            type(exc).__name__,
-        )
-        return False
-
-
-async def _release_telegram_update(update_id: int, token: str) -> bool:
-    if token.startswith("memory:"):
-        current = _processing_telegram_updates.get(update_id)
-        if current is None or current[0] != token:
-            return False
-        _processing_telegram_updates.pop(update_id, None)
-        return True
-
-    if redis_client is None:
-        return False
-    key = f"telegram:update:{settings.BOT_USERNAME}:{update_id}"
-    script = (
-        "if redis.call('GET', KEYS[1]) == ARGV[1] then "
-        "return redis.call('DEL', KEYS[1]) else return 0 end"
-    )
-    try:
-        released = await redis_client.eval(script, 1, key, f"processing:{token}")
-        return bool(released)
-    except Exception as exc:
-        logger.warning(
-            "Telegram update release Redis error update_id=%s error_type=%s",
-            update_id,
-            type(exc).__name__,
-        )
-        return False
 
 
 async def _get_midjourney_context(user_tg_id: int):
@@ -953,6 +826,17 @@ async def lifespan(app: FastAPI):
     # Warm up CometAPI client
     get_client()
 
+    # Durable inbox: pending updates survive process restarts. In-flight work
+    # with an ambiguous side effect is marked unknown, never blindly replayed.
+    telegram_update_worker_stop = asyncio.Event()
+    telegram_update_worker_task = asyncio.create_task(
+        run_telegram_update_worker(
+            telegram_update_worker_stop,
+            bot_name=str(settings.BOT_USERNAME or "apix").strip().lstrip("@") or "apix",
+            dispatch=_dispatch_persisted_telegram_update,
+        )
+    )
+
     broadcast_scheduler_stop = asyncio.Event()
     broadcast_scheduler_task = asyncio.create_task(run_broadcast_scheduler(broadcast_scheduler_stop, bot))
     db_backup_scheduler_stop = asyncio.Event()
@@ -973,6 +857,9 @@ async def lifespan(app: FastAPI):
     kling4_task = asyncio.create_task(run_kling4_recovery(kling4_stop))
 
     yield
+
+    telegram_update_worker_stop.set()
+    await telegram_update_worker_task
 
     kling4_stop.set()
     await kling4_task
@@ -1180,39 +1067,28 @@ async def upload_file(
 
 # ── Telegram Webhook ──────────────────────────────────────────────────────────
 
-async def _process_telegram_update(update: Update) -> None:
+async def _process_telegram_update(update: Update) -> tuple[str, str | None]:
     try:
         await dp.feed_update(bot, update)  # type: ignore[arg-type]
     except TelegramForbiddenError:
-        logger.info(
-            "Ignoring Telegram webhook update for unavailable chat update_id=%s",
-            update.update_id,
-        )
+        logger.info("Telegram update terminal: unavailable chat update_id=%s", update.update_id)
+        return "failed", "telegram_forbidden"
     except TelegramEntityTooLarge:
-        logger.warning(
-            "Ignoring oversized Telegram webhook update update_id=%s",
-            update.update_id,
-        )
+        logger.warning("Telegram update terminal: entity too large update_id=%s", update.update_id)
+        return "failed", "telegram_entity_too_large"
     except TelegramBadRequest as exc:
-        if is_benign_telegram_error(exc):
-            logger.debug(
-                "Ignoring benign Telegram callback error update_id=%s error_type=%s",
-                update.update_id,
-                type(exc).__name__,
-            )
-            return
-        logger.warning(
-            "Telegram webhook terminal bad request update_id=%s error_type=%s",
-            update.update_id,
-            type(exc).__name__,
-        )
+        code = "telegram_bad_request_benign" if is_benign_telegram_error(exc) else "telegram_bad_request"
+        logger.warning("Telegram update terminal update_id=%s error_type=%s", update.update_id, type(exc).__name__)
+        return "failed", code
     except Exception as exc:
-        logger.warning(
-            "Telegram webhook update processing failed update_id=%s error_type=%s",
-            update.update_id,
-            type(exc).__name__,
-        )
+        logger.warning("Telegram update processing outcome unknown update_id=%s error_type=%s", update.update_id, type(exc).__name__)
         raise
+    return "completed", None
+
+
+async def _dispatch_persisted_telegram_update(payload: dict) -> tuple[str, str | None]:
+    update = Update.model_validate(payload)
+    return await _process_telegram_update(update)
 
 
 @app.post(settings.WEBHOOK_PATH)
@@ -1221,42 +1097,24 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: str | None = Header(default=None),
 ) -> dict:
     _verify_telegram_webhook_secret(x_telegram_bot_api_secret_token)
-
     body = await request.json()
     update = Update.model_validate(body)
-    claim_state, claim_token = await _claim_telegram_update(update.update_id)
-    if claim_state == "done":
-        logger.info("Ignoring completed duplicate Telegram update_id=%s", update.update_id)
-        return {"ok": True}
-    if claim_state == "processing":
-        logger.info("Telegram update already processing update_id=%s", update.update_id)
-        raise HTTPException(status_code=503, detail="Telegram update is still processing")
-    if not claim_token:
-        raise HTTPException(status_code=503, detail="Telegram update could not be claimed")
-
+    bot_name = str(settings.BOT_USERNAME or "apix").strip().lstrip("@") or "apix"
     try:
-        await _process_telegram_update(update)
+        inserted = await enqueue_telegram_update(
+            bot_name=bot_name,
+            update_id=update.update_id,
+            payload=update.model_dump(mode="json", exclude_none=True),
+        )
     except Exception as exc:
-        await _release_telegram_update(update.update_id, claim_token)
-        logger.warning(
-            "Telegram webhook will request redelivery update_id=%s error_type=%s",
+        logger.exception(
+            "Telegram webhook inbox persistence failed update_id=%s error_type=%s",
             update.update_id,
             type(exc).__name__,
         )
-        raise HTTPException(
-            status_code=503,
-            detail="Temporary Telegram update processing failure",
-        ) from exc
-
-    if not await _complete_telegram_update(update.update_id, claim_token):
-        logger.warning(
-            "Telegram webhook processing lease expired before acknowledgement update_id=%s",
-            update.update_id,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail="Telegram update processing lease expired",
-        )
+        raise HTTPException(status_code=503, detail="Telegram update persistence unavailable") from exc
+    if not inserted:
+        logger.info("Ignoring duplicate durable Telegram update bot=%s update_id=%s", bot_name, update.update_id)
     return {"ok": True}
 
 
