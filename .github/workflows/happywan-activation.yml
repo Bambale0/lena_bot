@@ -1,0 +1,86 @@
+name: HappyWan production activation
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Exact SHA from the successful protected deployment
+        required: true
+      mode:
+        type: choice
+        options: [preview, enable]
+        default: preview
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  activation:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 5
+    concurrency:
+      group: apix-production-deploy
+      cancel-in-progress: false
+    env:
+      EXPECTED_SHA: ${{ inputs.expected_sha }}
+      MODE: ${{ inputs.mode }}
+      DEPLOY_HOST: ${{ secrets.LENA_HOST || secrets.DEPLOY_HOST }}
+      DEPLOY_KEY: ${{ secrets.LENA_SSH_KEY || secrets.DEPLOY_SSH_PRIVATE_KEY || secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      DEPLOY_USER: ${{ vars.DEPLOY_USER || 'root' }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || secrets.LENA_PORT || '22' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || '/root/mkdir/lena_bot' }}
+      DEPLOY_APP_SUBDIR: ${{ vars.DEPLOY_APP_SUBDIR || 'artflow' }}
+      DEPLOY_PUBLIC_HEALTH_URL: ${{ vars.DEPLOY_PUBLIC_HEALTH_URL || 'https://apixbotai.com/api/v1/health' }}
+    steps:
+      - name: Confirm exact current main and protected deployment status
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const expected = process.env.EXPECTED_SHA;
+            if (!/^[0-9a-f]{40}$/.test(expected) || expected !== context.sha)
+              throw new Error("Dispatch must target the exact current deployed SHA");
+            const repo = context.repo;
+            const main = (await github.rest.repos.getBranch({...repo, branch: "main"})).data;
+            if (main.commit.sha !== expected)
+              throw new Error("Dispatch SHA was superseded on main");
+            const result = await github.rest.repos.getCombinedStatusForRef({...repo, ref: expected});
+            if (result.data.statuses.find(s => s.context === "production/deploy")?.state !== "success")
+              throw new Error("Exact SHA has not passed protected production deployment");
+      - name: Run read-only preview or activate only HappyWan
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          [[ "$MODE" == preview || "$MODE" == enable ]]
+          : "${DEPLOY_HOST:?}" "${DEPLOY_KEY:?}" "${DEPLOY_KNOWN_HOSTS:?}"
+          curl -fsS --max-time 10 "$DEPLOY_PUBLIC_HEALTH_URL" | jq -e '.status == "ok"' >/dev/null
+          install -d -m 700 "$HOME/.ssh"
+          umask 077
+          printf '%s\n' "$DEPLOY_KEY" > "$HOME/.ssh/id_ed25519"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf -v remote 'bash -s -- %q %q %q %q %q %q' "$DEPLOY_PATH" "$DEPLOY_APP_SUBDIR" \
+            "$EXPECTED_SHA" "$MODE" "$GITHUB_ACTOR" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          ssh -T -i "$HOME/.ssh/id_ed25519" -p "$DEPLOY_PORT" -o BatchMode=yes \
+            -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+            "$DEPLOY_USER@$DEPLOY_HOST" "$remote" <<'REMOTE' | tee -a "$GITHUB_STEP_SUMMARY"
+          set -Eeuo pipefail
+          cd "$1"
+          app="$2"; sha="$3"; mode="$4"; actor="$5"; run="$6"
+          exec 9>/tmp/artflow-production-deploy.lock
+          flock -n 9
+          [[ "$(git rev-parse HEAD)" == "$sha" ]]
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$sha" ]]
+          git diff --quiet "$sha" -- "$app"
+          cd "$app"
+          container="$(docker compose ps -q app)"
+          [[ "$(docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$container")" == 'running healthy' ]]
+          for file in scripts/activate_happywan.py core/model_cost_admin.py api/happywan_launch.py; do
+            expected="$(sha256sum "$file" | cut -d' ' -f1)"
+            deployed="$(docker compose exec -T app sha256sum "/app/$file" </dev/null | cut -d' ' -f1)"
+            [[ "$expected" == "$deployed" ]]
+          done
+          docker compose exec -T app python scripts/activate_happywan.py "$mode" \
+            --operator "$actor" --run-id "$run" --sha "$sha" </dev/null
+          REMOTE
