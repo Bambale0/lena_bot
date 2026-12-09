@@ -41,6 +41,60 @@
   const capabilityModes = (model) => Array.isArray(model?.modes) && model.modes.length ? model.modes : (model?.capabilities || []);
   const hasMode = (model, mode) => capabilityModes(model).includes(mode);
 
+  const SUNO_SIMPLE_LIMIT = 500;
+  const SUNO_CUSTOM_LIMIT = 5000;
+  const characterCount = (value) => [...String(value || "").trim()].length;
+  const sunoLimit = ({ title, style, voice_record_id }) =>
+    title || style || voice_record_id ? SUNO_CUSTOM_LIMIT : SUNO_SIMPLE_LIMIT;
+
+  function syncSunoCounter() {
+    const studioForm = form();
+    const prompt = field("prompt");
+    if (!studioForm || !prompt) return;
+    let counter = studioForm.querySelector("[data-suno-standalone-counter]");
+    if (typeof state === "undefined" || state.generationKind !== "music") {
+      if (counter) counter.hidden = true;
+      return;
+    }
+    if (!counter) {
+      counter = document.createElement("small");
+      counter.dataset.sunoStandaloneCounter = "";
+      counter.className = "generation-live-status";
+      counter.setAttribute("role", "status");
+      (prompt.closest("label") || prompt).insertAdjacentElement("afterend", counter);
+    }
+    const limit = sunoLimit({ title: value("title"), style: value("style"), voice_record_id: value("voice_record_id") });
+    counter.hidden = false;
+    counter.textContent = `${characterCount(prompt.value)}/${limit} символов`;
+  }
+
+  async function checkSunoPreflight(body, model, base) {
+    const limit = sunoLimit(body);
+    const count = characterCount(body.prompt);
+    if (!count) throw new Error("Добавьте описание трека.");
+    if (count > limit) throw new Error(`В этом режиме Suno максимум ${limit} символов. Сейчас ${count}.`);
+    if (limit === SUNO_CUSTOM_LIMIT && (!body.title || (!body.style && !body.voice_record_id))) {
+      throw new Error("Добавьте название и стиль трека. Если выбран готовый голос, можно использовать его стиль.");
+    }
+    const [wallet, models] = await Promise.all([base("/me"), base("/models/music")]);
+    const entry = Array.isArray(models) ? models.find((item) => item.key === body.model) : null;
+    const displayed = model?.credits;
+    const cost = entry?.credits;
+    const available = wallet?.credits;
+    if (cost == null || displayed == null || !Number.isFinite(Number(cost)) ||
+        Number(cost) < 0 || Number(displayed) !== Number(cost)) {
+      throw new Error("Стоимость изменилась или недоступна. Обновите студию перед запуском.");
+    }
+    if (available == null || !Number.isFinite(Number(available))) {
+      throw new Error("Не удалось проверить баланс. Попробуйте ещё раз.");
+    }
+    if (Number(available) < Number(cost)) {
+      const missing = (Number(cost) - Number(available)).toLocaleString("ru-RU", { maximumFractionDigits: 8 });
+      throw new Error(`Не хватает ${missing} кредитов для этого трека.`);
+    }
+    body.quoted_credits = Number(cost);
+  }
+
   function ensureParityControls() {
     const studioForm = form();
     const body = studioForm?.querySelector("[data-optional-section] .composer-disclosure-body");
@@ -113,6 +167,7 @@
 
   function syncParityControls(model = current()) {
     ensureParityControls();
+    syncSunoCounter();
     if (!model) return;
     const kind = typeof state !== "undefined" ? state.generationKind : "image";
     const video = kind === "video";
@@ -198,6 +253,7 @@
         body.title = value("title") || undefined;
         body.style = value("style") || undefined;
         if (selectedVoice) body.instrumental = false;
+        await checkSunoPreflight(body, model, baseRequest);
       }
 
       if (kind === "video" || /\/generate\/video$/.test(path)) {
@@ -306,6 +362,12 @@
     } catch (error) {
       if (typeof toast === "function") toast(`Не удалось проверить голос: ${error.message}`, "danger");
     }
+  }
+
+  for (const event of ["input", "change"]) {
+    document.addEventListener(event, (e) => {
+      if (["prompt", "title", "style", "voice_record_id"].includes(e.target?.name)) syncSunoCounter();
+    });
   }
 
   window.addEventListener("DOMContentLoaded", () => {

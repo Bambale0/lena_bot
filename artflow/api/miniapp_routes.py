@@ -2283,6 +2283,7 @@ class MusicGenRequest(BaseModel):
     title: str | None = Field(default=None, max_length=100)
     style: str | None = Field(default=None, max_length=1000)
     voice_record_id: int | None = Field(default=None, ge=1)
+    quoted_credits: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class SunoVoiceOut(BaseModel):
@@ -4154,7 +4155,16 @@ async def create_music_generation(
     selected_music_key = getattr(selected_music_model, "model_key", None) or str(body.model or MUSIC_MODEL_KEY)
     music_credits = float(getattr(selected_music_model, "credits", 0) or 0) if selected_music_model else await _resolve_music_credits(session, body.model)
 
+    if body.quoted_credits is not None and (body.model != selected_music_key or body.quoted_credits != music_credits):
+        raise HTTPException(status_code=409, detail="Стоимость изменилась. Обновите студию перед запуском.")
+
+    def current_shortfall() -> str:
+        missing = max(0.0, music_credits - float(user.credits or 0))
+        return f"Не хватает {missing:g} кредитов для этого трека."
+
     if user.credits < music_credits:
+        if body.quoted_credits is not None:
+            raise HTTPException(status_code=402, detail=current_shortfall())
         raise HTTPException(
             status_code=402,
             detail=f"Insufficient credits: need {music_credits}, have {user.credits}",
@@ -4198,6 +4208,10 @@ async def create_music_generation(
 
     ok = await repo.spend_credits(session, user.id, music_credits)
     if not ok:
+        if body.quoted_credits is not None:
+            await session.refresh(user, attribute_names=["credits"])
+            if user.credits < music_credits:
+                raise HTTPException(status_code=402, detail=current_shortfall())
         raise HTTPException(status_code=402, detail="Failed to spend credits")
 
     gen = await repo.create_generation(
