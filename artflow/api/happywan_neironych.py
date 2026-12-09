@@ -10,10 +10,12 @@ from api.neironych_seedance import NeironychSeedanceClient
 from api.neironych_seedance_runtime import SubmissionContext
 from api.wan30_neironych_transport import post_wan30_neironych
 from core.config import settings
+from core.happywan_canary import CanaryScope
 
 
 async def submit_happywan(
     recipe: dict[str, Any], *, idempotency_key: str, submission_context: SubmissionContext,
+    canary: CanaryScope | None = None,
 ) -> str:
     """Submit an admitted job; callers must resolve and authorize each media URL first."""
     if not settings.NEIRONYCH_API_KEY.strip():
@@ -31,6 +33,10 @@ async def submit_happywan(
         )
         if HAPPYWAN_MODEL not in await neironych.list_models():
             raise ValueError("HappyWan is unavailable in Neironych")
+        if canary is not None:
+            from api.happywan_canary_provider import require_current_canary_rate
+
+            await require_current_canary_rate(client, settings.NEIRONYCH_API_KEY, canary.max_provider_rate_rub)
         return await post_wan30_neironych(
             client=client,
             api_key=settings.NEIRONYCH_API_KEY,

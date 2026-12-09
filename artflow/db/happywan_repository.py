@@ -15,9 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.happywan_contract import HAPPYWAN_MODEL, build_happywan_payload
 from api.happywan_launch import HAPPYWAN_TARIFF_KEYS, HappyWanQuote, validate_happywan_tariffs
 from core.happywan_billing import calculate_reserve
+from core.happywan_canary import CANARY_CREDITS, CanaryScope, active_canary, enforce_canary_scenario
 from core.model_pricing import pricing_variant_key
 from db import repository as repo
-from db.models import Generation, GenerationStatus, GenerationType, HappyWanIntent, ModelCost, User
+from db.models import (
+    CreditLedgerEntry,
+    Generation,
+    GenerationStatus,
+    GenerationType,
+    HappyWanCanaryUse,
+    HappyWanIntent,
+    ModelCost,
+    Transaction,
+    User,
+)
 
 READY_PREFIX = "happywan-ready:"
 
@@ -54,6 +65,7 @@ async def reserve_happywan(
     quote: HappyWanQuote, confirmed_credits: Decimal | None, surface: str, max_active_generations: int,
     curated_receipt: dict[str, Any] | None = None,
     recheck_curated_grants: Callable[[], Awaitable[None]] | None = None,
+    canary: CanaryScope | None = None,
 ) -> tuple[Generation, bool]:
     """One user-row lock serializes confirmed intents and wallet changes.
 
@@ -90,12 +102,34 @@ async def reserve_happywan(
         await session.commit()
         return generation, False
 
+    if canary is not None:
+        if canary != active_canary() or not curated_receipt or not canary.allows(owner, curated_receipt.get("trend_id")):
+            raise HTTPException(403, "Тестовый доступ HappyWan недоступен.")
+        if await session.get(HappyWanCanaryUse, str(canary.trial_id)) is not None:
+            raise HTTPException(409, "Разрешённая тестовая попытка уже использована.")
+        # Do not debit any normal wallet or any real customer payment. The one
+        # allowed source is an explicit 8-credit admin-created fixture ledger.
+        entries = list(await session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.user_id == user_id,
+        ).limit(2)))
+        prior_generations = await session.scalar(select(Generation.id).where(Generation.user_id == user_id).limit(1))
+        prior_payments = await session.scalar(select(Transaction.id).where(Transaction.user_id == user_id).limit(1))
+        if (len(entries) != 1 or entries[0].entry_type != "admin_adjustment" or entries[0].source_type != "admin"
+                or entries[0].note != f"happywan-canary:{canary.trial_id}" or Decimal(str(entries[0].delta)) != CANARY_CREDITS
+                or Decimal(str(entries[0].balance_after)) != CANARY_CREDITS or Decimal(str(owner.credits)) != CANARY_CREDITS
+                or prior_generations is not None or prior_payments is not None):
+            raise HTTPException(409, "Тест разрешён только на отдельном кошельке с 8 тестовыми кредитами.")
+        try:
+            enforce_canary_scenario(canary, recipe, quote, curated_receipt.get("publication_assets", {}))
+        except ValueError as exc:
+            raise HTTPException(403, "Сценарий не соответствует согласованному тесту.") from exc
+
     price_result = await session.scalars(
         select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS))
         .order_by(ModelCost.model_key).with_for_update().execution_options(populate_existing=True),
     )
     try:
-        rows = validate_happywan_tariffs(list(price_result))
+        rows = validate_happywan_tariffs(list(price_result), dark_canary_only=canary is not None)
         key = pricing_variant_key(HAPPYWAN_MODEL, resolution=payload["resolution"])
         current = calculate_reserve(
             rate=rows[key].credits, output_seconds=payload.get("duration"),
@@ -138,6 +172,9 @@ async def reserve_happywan(
         session, user_id=user_id, delta=-float(current.credits), balance_after=owner.credits,
         entry_type="spend", source_type="generation", source_id=str(gen.id), note="happywan_reserve",
     )
+    if canary is not None:
+        session.add(HappyWanCanaryUse(trial_id=str(canary.trial_id), owner_id=user_id,
+                                     trend_id=canary.trend_id, generation_id=gen.id))
     session.add(HappyWanIntent(
         user_id=user_id, intent_id=intent_id, generation_id=gen.id, payload_hash=payload_hash,
     ))

@@ -58,7 +58,10 @@ export function HappyWanWebStudio() {
         const models = await cookieRequest<ModelInfo[]>("/models/video", { signal: abort.signal });
         if (abort.signal.aborted) return;
         setUser(profile);
-        setAccount(Array.isArray(models) && models.some(model => model.key === HAPPYWAN) ? "ready" : "unavailable");
+        // An unpublished one-shot QA trend uses the same cookie identity but
+        // does not need, or receive, a public catalogue flag. The server
+        // still checks the exact permitted account and trend.
+        setAccount(trendId || (Array.isArray(models) && models.some(model => model.key === HAPPYWAN)) ? "ready" : "unavailable");
         const repeat = new URLSearchParams(location.search).get("repeat");
         if (repeat && /^[1-9][0-9]{0,9}$/.test(repeat)) {
           const recipe = await cookieRequest<{ prompt: string; options: Record<string, unknown> }>(
@@ -85,7 +88,7 @@ export function HappyWanWebStudio() {
     }
     void init();
     return () => abort.abort();
-  }, []);
+  }, [trendId]);
 
   useEffect(() => {
     if (!task || !["pending", "processing", "queued"].includes(task.status)) return;

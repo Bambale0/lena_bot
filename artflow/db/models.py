@@ -1198,6 +1198,16 @@ class HappyWanTrendAsset(Base):
     revoked_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
+class HappyWanCanaryUse(Base):
+    """One-use production synthetic run; never provisioned by migrations."""
+    __tablename__ = "happywan_canary_uses"
+    trial_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    trend_id: Mapped[int] = mapped_column(ForeignKey("user_prompts.id"), nullable=False)
+    generation_id: Mapped[int] = mapped_column(ForeignKey("generations.id"), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class WanRoutingSetting(Base):
     __tablename__ = "wan_routing_settings"
     __table_args__ = (

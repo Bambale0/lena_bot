@@ -12,6 +12,7 @@ from api.happywan_trend_media import verify_private_publication_asset
 from api.happywan_trend_recipe import Kind, assemble_authorized_recipe
 from api.media_gateway import MediaKind
 from api.trend_assets import verify_uploaded_asset
+from core.happywan_canary import CanaryScope, enforce_canary_scenario
 from db.happywan_trend_repository import BoundTrend
 from db.models import ModelCost
 
@@ -30,6 +31,7 @@ class CuratedCheckout:
 
 async def resolve_curated_checkout(
     session: AsyncSession, bound: BoundTrend, *, user_id: int, reader_assets: dict[str, str],
+    canary: CanaryScope | None = None,
 ) -> CuratedCheckout:
     verified: dict[str, tuple[MediaKind, float]] = {}
     publication_assets: dict[str, str] = {}
@@ -66,7 +68,10 @@ async def resolve_curated_checkout(
         )
         quote = await get_happywan_quote(
             get_model_costs=load_costs, user_id=user_id, recipe=recipe, verified_publication_media=verified,
+            dark_canary_only=canary is not None,
         )
+        if canary is not None:
+            enforce_canary_scenario(canary, recipe, quote, publication_assets)
     except ValueError as exc:
         # Never pass a probe's detail, file paths or URLs from a fixed private
         # object into a public reply.

@@ -255,3 +255,65 @@ async def test_curated_grant_guard_runs_before_debit_and_private_prompt_is_seale
         repeated, fresh = await reserve_happywan(session, **arguments, recheck_curated_grants=guard)
         assert not fresh and repeated.id == gen.id
         assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1
+
+
+@pytest.mark.asyncio
+async def test_canary_can_only_debit_explicit_fixture_wallet_once(database, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from unittest.mock import AsyncMock
+
+    from api.happywan_launch import HappyWanQuote
+    from core.happywan_canary import CANARY_PROMPT, CANARY_VIDEO_SHA256, CanaryScope
+    from db import happywan_repository as canary_repo
+    from db.models import HappyWanCanaryUse, Transaction
+
+    sessions, owner_id = database
+    trial = uuid4()
+    scope = CanaryScope(
+        trial_id=trial, owner_id=owner_id, telegram_id=70231, trend_id=1,
+        video_sha256=CANARY_VIDEO_SHA256, max_provider_rate_rub=Decimal("3.063125"), expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+    )
+    monkeypatch.setattr(canary_repo, "active_canary", lambda: scope)
+    async with sessions() as session:
+        conn = await session.connection()
+        await conn.run_sync(lambda sync: Base.metadata.create_all(
+            sync, tables=[Transaction.__table__, HappyWanCanaryUse.__table__],
+        ))
+        row = await session.scalar(select(ModelCost).where(ModelCost.model_key == "happywan"))
+        row.is_active = False
+        await session.commit()
+        intent = str(uuid4())
+        recipe = {
+            "prompt": CANARY_PROMPT, "scenario": "reference", "duration": 2, "generate_audio": False,
+            "resolution": "480p", "video_urls": ["https://example.invalid/synthetic"],
+        }
+        receipt = {"trend_id": 1, "revision": 1, "publication_assets": {"fixed": CANARY_VIDEO_SHA256}}
+        checkout = HappyWanQuote(calculate_reserve(rate=2, output_seconds=2, input_video_seconds=(2,)),
+                                "happywan__resolution=480p", (2,))
+        args = dict(user_id=owner_id, intent_id=intent, recipe=recipe, quote=checkout,
+                    confirmed_credits=Decimal("8"), surface="web", max_active_generations=4,
+                    curated_receipt=receipt, recheck_curated_grants=AsyncMock(), canary=scope)
+        with pytest.raises(HTTPException) as no_customer_money:
+            await reserve_happywan(session, **args)
+        assert no_customer_money.value.status_code == 409
+        await session.rollback()
+        owner = await session.get(User, owner_id)
+        assert owner.credits == 100
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+
+        owner.credits = 8
+        session.add(CreditLedgerEntry(user_id=owner_id, delta=8, balance_after=8, entry_type="admin_adjustment",
+                                     source_type="admin", note=f"happywan-canary:{trial}"))
+        await session.commit()
+        generation, fresh = await reserve_happywan(session, **args)
+        assert fresh and generation.credits_spent == 8
+        assert await session.scalar(select(func.count()).select_from(HappyWanCanaryUse)) == 1
+        assert (await session.get(User, owner_id)).credits == 0
+        repeat, fresh = await reserve_happywan(session, **args)
+        assert not fresh and repeat.id == generation.id
+        with pytest.raises(HTTPException) as second_paid:
+            await reserve_happywan(session, **{**args, "intent_id": str(uuid4())})
+        assert second_paid.value.status_code == 409
+        await session.rollback()
+        assert await session.scalar(select(func.count()).select_from(Generation)) == 1
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 2
