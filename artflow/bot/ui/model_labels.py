@@ -15,6 +15,7 @@ _MODEL_LABELS: dict[str, str] = {
     "google/nano-banana": "🍌 Nano Banana",
     "nano-banana-2": "🍌 Nano Banana 2",
     "nano-banana-2.1": "🍌 Nano Banana 2.1",
+    "nano-banana-3": "🍌 Nano Banana 3",
     "nano-banana-2-lite": "⚡ Nano Banana 2 Lite",
     "nano-banana-pro": "🍌 Nano Banana Pro",
     "nano-banana-pro-vip": "🍌 Нана Банано Про ВИП",

@@ -1624,7 +1624,7 @@ function Studio({
     setUploading(true);
     setRefError("");
     try {
-      const limit = Math.max(1, Math.min(isRemix ? 4 : Infinity, Number(current?.max_refs || 1) || 1));
+      const limit = Math.max(1, Math.min(isRemix && current?.key !== "nano-banana-3" ? 4 : Infinity, Number(current?.max_refs || 1) || 1));
       const baseRefs = normalizedRefUrls.filter((url) => !isRemixSourceRef(url));
       const existing = baseRefs.length;
       const sourceSlots = isRemix ? remixSourceRefUrls.length : 0;
@@ -1701,7 +1701,7 @@ function Studio({
     .map((value) => normalizeAbsoluteUrl(value))
     .filter(Boolean);
   const normalizedRefUrl = normalizedRefUrls[0] || "";
-  const maxRefs = Math.max(1, Math.min(isRemix ? 4 : Infinity, Number(current?.max_refs || 1) || 1));
+  const maxRefs = Math.max(1, Math.min(isRemix && current?.key !== "nano-banana-3" ? 4 : Infinity, Number(current?.max_refs || 1) || 1));
   const hasValidRefUrl = normalizedRefUrls.every((value) => isAbsoluteHttpUrl(value));
   const isPerSecond = Boolean(current?.is_per_second);
   const requiresPrompt = current?.key !== "midjourney-blend";
@@ -1721,7 +1721,7 @@ function Studio({
   const baseCost = kind === "image"
     ? Number((current?.quality_prices?.[quality] ?? current?.credits) || 0)
     : omniBaseCost;
-  const estimatedCost = kind === "video" && isPerSecond ? duration * perSec : baseCost;
+  const estimatedCost = kind === "video" && isPerSecond ? duration * perSec : (kind === "image" && current?.key === "nano-banana-3" ? baseCost * count : baseCost);
 
   const modes = current?.modes || ["text"];
   const qualityOptions = normalizeQualityOptions(current).map((option) => {
@@ -4067,7 +4067,7 @@ function App() {
         body: JSON.stringify(body),
         // Neironych's Nano Banana 2.1 endpoint is synchronous; default 30s would
         // abort the request while the already charged generation is still running.
-        ...(kind === "image" && body.model === "nano-banana-2.1" ? { timeoutMs: 110000 } : {}),
+        ...(kind === "image" && ["nano-banana-2.1", "nano-banana-3"].includes(body.model) ? { timeoutMs: 110000 } : {}),
       });
       setGeneration(g);
       setPollId(g.id);

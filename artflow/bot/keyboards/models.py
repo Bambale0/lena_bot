@@ -22,6 +22,9 @@ from core.gemini_omni import (
     GEMINI_OMNI_VIDEO_MODEL,
     GEMINI_OMNI_VIDEO_SLOT_COST,
 )
+from core.neironych_nano3_contract import COUNTS as NANO3_COUNTS
+from core.neironych_nano3_contract import MAX_REFERENCES as NANO3_MAX_REFERENCES
+from core.neironych_nano3_contract import QUALITIES as NANO3_QUALITIES
 from db.models import ModelCost
 
 # ── Video capabilities ────────────────────────────────────────────────────────
@@ -356,6 +359,15 @@ IMAGE_CAPS: dict[str, dict] = {
         "quality_options": [("1K", "1K"), ("2K", "2K"), ("4K", "4K")],
         "max_refs": 4,
     },
+    ImageModel.NANO_BANANA_3: {
+        "modes": ["text", "image"],
+        "aspect_ratios": MODEL_ASPECT_RATIOS[ImageModel.NANO_BANANA_3],
+        "aspect_ratio_modes": ["text", "image"],
+        "counts": list(NANO3_COUNTS),
+        "has_quality": True,
+        "quality_options": [(value, value) for value in NANO3_QUALITIES],
+        "max_refs": NANO3_MAX_REFERENCES,
+    },
     ImageModel.NANO_BANANA_2_LITE: {
         "modes": ["text", "image"],
         "aspect_ratios": MODEL_ASPECT_RATIOS.get(ImageModel.NANO_BANANA_2_LITE, []),
@@ -461,6 +473,7 @@ IMAGE_MODEL_DESC: dict[str, str] = {
     ImageModel.NANO_BANANA_PRO_VIP: "🍌 Нана Банано Про ВИП",
     ImageModel.NANO_BANANA_2: "🍌 Nano Banana 2 · быстрый стиль · иллюстрации",
     ImageModel.NANO_BANANA_21: "🍌 Nano Banana 2.1 · точное редактирование и референсы",
+    ImageModel.NANO_BANANA_3: "🍌 Nano Banana 3 · создай или измени фото",
     ImageModel.WAN_27: "🌊 WAN 2.7 · базовая версия",
     ImageModel.WAN_27_PRO: "🎭 WAN 2.7 Pro · выразительный стиль · персонажи",
     ImageModel.QWEN_T2I: "🟣 Qwen · реализм · детали",
@@ -504,6 +517,7 @@ NANA_BANANO_MODEL_CHOICES = (
 )
 
 _IMAGE_MODEL_ORDER: list[str] = [
+    ImageModel.NANO_BANANA_3,
     ImageModel.NANO_BANANA_PRO,
     ImageModel.NANO_BANANA_PRO_VIP,
     ImageModel.NANO_BANANA_2,

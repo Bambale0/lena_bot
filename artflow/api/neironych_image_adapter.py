@@ -187,6 +187,15 @@ async def generate_nano_banana21_image(
 
 
 async def _generate_image(payload: dict[str, Any], *, request_id: str | None, subdir: str, timeout_seconds: float | None = None) -> str:
+    urls = await _generate_images(payload, request_id=request_id, subdir=subdir,
+                                  timeout_seconds=timeout_seconds, strict_count=False)
+    return urls[0]
+
+
+async def _generate_images(
+    payload: dict[str, Any], *, request_id: str | None, subdir: str,
+    timeout_seconds: float | None = None, strict_count: bool = True,
+) -> list[str]:
     request_id = str(uuid.UUID(request_id)) if request_id else str(uuid.uuid4())
     base_url = _https_base_url()  # Fail closed before constructing bearer headers.
     api_key = str(settings.NEIRONYCH_API_KEY or "").strip()
@@ -242,18 +251,24 @@ async def _generate_image(payload: dict[str, Any], *, request_id: str | None, su
     try:
         document = response.json()
         items = document.get("data", [])
-        encoded = items[0]["b64_json"] if isinstance(items, list) and items else None
-        if not isinstance(encoded, str) or not encoded:
-            raise ValueError("missing data[0].b64_json")
-        # Reject unexpectedly large payloads before decoding into memory.
+        expected_count = payload.get("n", 1) if strict_count else 1
+        if not isinstance(items, list) or not items or (strict_count and len(items) != expected_count):
+            raise ValueError("unexpected number of provider images")
+        images = []
         max_bytes = settings.NEIRONYCH_IMAGE_MAX_BYTES
-        if len(encoded) > (max_bytes * 4 // 3 + 16):
-            raise ValueError("image exceeds configured maximum size")
-        image = base64.b64decode(encoded, validate=True)
-        if not image or len(image) > max_bytes:
-            raise ValueError("invalid or oversized image")
-        await asyncio.to_thread(_verified_image_bytes, image)
-        saved_url = save_public_file(image, subdir=f"generated/{subdir}")
+        for item in items[:expected_count]:
+            encoded = item["b64_json"]
+            if not isinstance(encoded, str) or not encoded:
+                raise ValueError("missing b64_json")
+            if len(encoded) > (max_bytes * 4 // 3 + 16):
+                raise ValueError("image exceeds configured maximum size")
+            image = base64.b64decode(encoded, validate=True)
+            if not image or len(image) > max_bytes:
+                raise ValueError("invalid or oversized image")
+            await asyncio.to_thread(_verified_image_bytes, image)
+            images.append(image)
+        # Validate the entire response before persisting any of its images.
+        saved_urls = [save_public_file(image, subdir=f"generated/{subdir}") for image in images]
     except (ValueError, KeyError, TypeError, IndexError, binascii.Error, OSError) as exc:
         logger.exception("Neironych image response/persistence error request_id=%s", request_id)
         raise NeironychImageError(
@@ -261,7 +276,7 @@ async def _generate_image(payload: dict[str, Any], *, request_id: str | None, su
             request_id=request_id,
         ) from exc
     logger.info("Neironych image completed model=%s request_id=%s", payload["model"], request_id)
-    return saved_url
+    return saved_urls
 
 async def fetch_nano_banana21_status(request_id: str, *, expected_model: str | None = None) -> dict[str, Any]:
     """Read persisted provider status by correlation UUID. A missing record is not a failure."""

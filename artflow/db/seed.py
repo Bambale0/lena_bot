@@ -342,12 +342,38 @@ async def _seed_gpt25_prices(session: AsyncSession) -> None:
     await session.commit()
 
 
+def derive_nano_banana_3_prices(rows: Iterable[ModelCost]) -> list[dict[str, Any]]:
+    by_key = {row.model_key: row for row in rows}
+    additions = []
+    for suffix in ("", "__quality=2K", "__quality=4K"):
+        key = f"nano-banana-3{suffix}"
+        source = by_key.get(f"nano-banana-2{suffix}")
+        if key in by_key:
+            continue
+        additions.append({
+            "model_key": key,
+            "display_name": "🍌 Nano Banana 3 · " + (suffix.split("=")[-1] if suffix else "1K"),
+            "gen_type": GenerationType.image,
+            "credits": float(source.credits) if source else 0,
+            "is_active": False,
+        })
+    return additions
+
+
+async def _seed_nano_banana_3_prices(session: AsyncSession) -> None:
+    rows = (await session.execute(select(ModelCost).where(ModelCost.model_key.like("nano-banana-%")))).scalars().all()
+    for values in derive_nano_banana_3_prices(rows):
+        session.add(ModelCost(**values))
+    await session.commit()
+
+
 async def run_seed() -> None:
     """Вставляет данные только если таблицы пустые."""
     async with AsyncSessionLocal() as session:
         await _seed_price_plans(session)
         await _seed_model_costs(session)
         await _seed_nano_banana_21_prices(session)
+        await _seed_nano_banana_3_prices(session)
         await _seed_gpt25_prices(session)
         await _disable_legacy_model_aliases(session)
 

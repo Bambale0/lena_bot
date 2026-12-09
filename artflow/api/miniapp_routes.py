@@ -33,6 +33,7 @@ from api import (
     neironych_gpt_image,
     neironych_image_adapter,
     neironych_nano2,
+    neironych_nano3,
     neironych_nano_pro_runtime,
     nexus_image_adapter,
     seedance25_adapter,
@@ -333,6 +334,7 @@ _FRIENDLY_MODEL_NAMES: dict[str, str] = {
     "google/nano-banana": "Nano Banana",
     "nano-banana-2": "Nano Banana 2",
     "nano-banana-2.1": "Nano Banana 2.1",
+    "nano-banana-3": "Nano Banana 3",
     "nano-banana-pro": "Nano Banana Pro",
     "nano-banana-pro-vip": "Нана Банано Про ВИП",
     "qwen/text-to-image": "Qwen",
@@ -734,7 +736,7 @@ async def _reconcile_neironych_image_generation(
         state = await neironych_image_adapter.fetch_nano_banana21_status(
             request_id, **({"expected_model": neironych_gpt_image.MODELS[gen.model]} if str(getattr(gen, "model", "")) in GPT_IMAGE_MODELS else
                 {"expected_model": "nano-banana-pro"} if str(getattr(gen, "model", "")) in NANO_PRO_MODELS else
-                {"expected_model": "nano-banana-2"} if str(getattr(gen, "model", "")) == "nano-banana-2" else
+                {"expected_model": str(gen.model)} if str(getattr(gen, "model", "")) in {"nano-banana-2", "nano-banana-3"} else
                 {"expected_model": "seedream-5.0-pro"} if str(getattr(gen, "model", "")) in SEEDREAM_5_MODELS else {}),
         )
     except Exception as exc:
@@ -754,6 +756,15 @@ async def _reconcile_neironych_image_generation(
     if provider_state == "completed":
         url = state.get("result_url")
         recovered_url = None
+        recovered_urls = []
+        if str(getattr(gen, "model", "")) == "nano-banana-3":
+            try:
+                params = repo.parse_input_params(getattr(gen, "input_params", None))
+                recovered_urls = await neironych_nano3.recover_completed(params.get(neironych_nano3.SNAPSHOT_KEY), request_id)
+                url = recovered_url = recovered_urls[0]
+            except Exception as exc:
+                logger.warning("Nano Banana 3 cached response recovery delayed gen=%s reason=%s", gen.id, type(exc).__name__)
+                return await refund_if_overdue("completed_no_media")
         if not url and str(getattr(gen, "model", "")) in ({"nano-banana-2"} | NANO_PRO_MODELS | GPT_IMAGE_MODELS):
             try:
                 params = repo.parse_input_params(getattr(gen, "input_params", None))
@@ -778,7 +789,7 @@ async def _reconcile_neironych_image_generation(
         try:
             durable_url = recovered_url or await neironych_image_adapter.mirror_verified_nano_banana21_result(url)
             finished = await repo.finish_generation(
-                session, gen.id, durable_url, result_urls=[durable_url],
+                session, gen.id, durable_url, result_urls=recovered_urls or [durable_url],
                 expected_task_id=expected_task_id,
             )
             if finished:
@@ -1805,7 +1816,7 @@ def _normalize_image_request(
     normalized_quality = quality or "basic"
     if quality_options:
         legacy_quality_aliases = {
-            "basic": "2K" if "2K" in quality_options else quality_options[0],
+            "basic": "1K" if model_key == "nano-banana-3" else "2K" if "2K" in quality_options else quality_options[0],
             "high": "4K" if "4K" in quality_options else quality_options[-1],
         }
         normalized_quality = legacy_quality_aliases.get(normalized_quality, normalized_quality)
@@ -2859,6 +2870,8 @@ async def _resolve_image_quality_prices(
         except Exception as exc:
             logger.warning("Failed to resolve quality price model=%s quality=%s: %s", model_key, quality_value, exc)
             variant = None
+        if model_key == ImageModel.NANO_BANANA_3.value and variant is None:
+            continue
         prices[quality_value] = float(getattr(variant, "credits", fallback_credits) or fallback_credits)
     return prices
 
@@ -2878,6 +2891,10 @@ async def list_image_models(
         caps: dict[str, Any] = IMAGE_CAPS.get(mc.model_key, _MJ_IMAGE_CAPS.get(mc.model_key, {}))
         quality_raw = caps.get("quality_options", [])
         quality_prices = await _resolve_image_quality_prices(session, mc.model_key, quality_raw, float(mc.credits))
+        if mc.model_key == ImageModel.NANO_BANANA_3.value:
+            if "1K" not in quality_prices:
+                continue
+            quality_raw = [option for option in quality_raw if option[0] in quality_prices]
         result.append(ModelInfo(
             key=mc.model_key,
             display_name=_friendly_model_name(mc.model_key, mc.display_name),
@@ -3174,6 +3191,7 @@ async def create_image_generation(
     if not model_cost:
         raise HTTPException(status_code=422, detail="Model not available")
     image_primary = (
+        "neironych" if model == ImageModel.NANO_BANANA_3 else
         (await get_nano21_route(session)).primary_provider
         if model == ImageModel.NANO_BANANA_21 else
         (await get_nano2_route(session)).primary_provider if model == ImageModel.NANO_BANANA_2 else
@@ -3196,16 +3214,17 @@ async def create_image_generation(
         raise PreSubmitRejection(status_code=429, detail="Too many concurrent generations")
 
     await _require_visible_trend_category(session, prompt_source, lock=True)
+    image_total = float(model_cost.credits) * (body.count if model == ImageModel.NANO_BANANA_3 else 1)
     charge = await repo.charge_image_generation(
         session,
         user_id=user.id,
         model_key=body.model,
-        amount=model_cost.credits,
+        amount=image_total,
     )
     if not charge.allowed:
         raise PreSubmitRejection(
             status_code=402,
-            detail=f"Insufficient credits: need {model_cost.credits}, have {user.credits}",
+            detail=f"Insufficient credits: need {image_total}, have {user.credits}",
         )
     charged_credits = charge.charged_credits
 
@@ -3241,7 +3260,7 @@ async def create_image_generation(
 
     image_request_id = (
         neironych_image_adapter.client_request_id_for_generation(gen.id)
-        if model in {ImageModel.NANO_BANANA_21, ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP} or model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) else None
+        if model in {ImageModel.NANO_BANANA_3, ImageModel.NANO_BANANA_21, ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP} or model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) else None
     )
 
     async def persist_kie_handoff() -> None:
@@ -3256,6 +3275,7 @@ async def create_image_generation(
 
     async def persist_neironych_submission(request_id: str, snapshot: dict) -> None:
         saved = await (repo.persist_neironych_gpt_submission if body.model in GPT_IMAGE_MODELS else repo.persist_neironych_nano_pro_submission if body.model in NANO_PRO_MODELS
+            else repo.persist_neironych_nano3_submission if body.model == ImageModel.NANO_BANANA_3.value
             else repo.persist_neironych_nano2_submission)(
             session, gen.id, task_id_for_surface(neironych_image_adapter.encode_task_id(request_id), surface), snapshot,
         )
@@ -3308,7 +3328,7 @@ async def create_image_generation(
         await repo.fail_generation_and_refund(
             session, gen.id, str(exc), refund_note="image:reference_admission_failed",
             **({"expected_task_id": task_id_for_surface(neironych_image_adapter.encode_task_id(image_request_id), surface)}
-               if image_request_id and (model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) or model in {ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP}) else {"require_missing_task_id": True}),
+               if image_request_id and (model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) or model in {ImageModel.NANO_BANANA_3, ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP}) else {"require_missing_task_id": True}),
         )
         raise HTTPException(status_code=422, detail=image_generation_user_error(exc)) from exc
     except nexus_image_adapter.NexusImageSubmissionUnknown as exc:
@@ -4788,6 +4808,8 @@ async def quote_feed_remix(
             max_refs = int(IMAGE_CAPS.get(body.model, {}).get("max_refs", FEED_REMIX_MAX_REFS) or FEED_REMIX_MAX_REFS)
             if len(image_refs) > max_refs:
                 raise HTTPException(status_code=422, detail=f"Model supports at most {max_refs} reference image(s)")
+            if body.model == ImageModel.NANO_BANANA_3.value and body.count not in IMAGE_CAPS[body.model]["counts"]:
+                raise HTTPException(status_code=422, detail="Выбери от 1 до 4 изображений")
             cost_row = await repo.resolve_image_model_cost(session, body.model, quality=quality)
             count = body.count
 
@@ -5180,11 +5202,14 @@ async def remix_feed_post(
         max_refs = int(IMAGE_CAPS.get(body.model, {}).get("max_refs", FEED_REMIX_MAX_REFS) or FEED_REMIX_MAX_REFS)
         if len(image_refs) > max_refs:
             raise HTTPException(status_code=422, detail=f"Model supports at most {max_refs} reference image(s)")
+        if body.model == ImageModel.NANO_BANANA_3.value and body.count not in IMAGE_CAPS[body.model]["counts"]:
+            raise HTTPException(status_code=422, detail="Выбери от 1 до 4 изображений")
         model_cost = await repo.resolve_image_model_cost(session, body.model, quality=normalized_quality)
 
     if not model_cost and wan_quote is None:
         raise HTTPException(status_code=422, detail="Model not available")
     image_primary = (
+        "neironych" if gen_type == "image" and body.model == ImageModel.NANO_BANANA_3.value else
         (await get_nano21_route(session)).primary_provider
         if gen_type == "image" and body.model == ImageModel.NANO_BANANA_21.value
         else (await get_nano2_route(session)).primary_provider
@@ -5299,7 +5324,7 @@ async def remix_feed_post(
     failed_user_id = user.id
     image_request_id = (
         neironych_image_adapter.client_request_id_for_generation(gen.id)
-        if gen_type == "image" and (body.model in {ImageModel.NANO_BANANA_21.value, ImageModel.NANO_BANANA_2.value, ImageModel.NANO_BANANA_PRO.value, ImageModel.NANO_BANANA_PRO_VIP.value}
+        if gen_type == "image" and (body.model in {ImageModel.NANO_BANANA_3.value, ImageModel.NANO_BANANA_21.value, ImageModel.NANO_BANANA_2.value, ImageModel.NANO_BANANA_PRO.value, ImageModel.NANO_BANANA_PRO_VIP.value}
             or body.model in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS)) else None
     )
 
@@ -5326,6 +5351,7 @@ async def remix_feed_post(
 
     async def persist_neironych_submission(request_id: str, snapshot: dict) -> None:
         saved = await (repo.persist_neironych_gpt_submission if body.model in GPT_IMAGE_MODELS else repo.persist_neironych_nano_pro_submission if body.model in NANO_PRO_MODELS
+            else repo.persist_neironych_nano3_submission if body.model == ImageModel.NANO_BANANA_3.value
             else repo.persist_neironych_nano2_submission)(
             session, gen.id, task_id_for_surface(neironych_image_adapter.encode_task_id(request_id), surface), snapshot,
         )
