@@ -70,16 +70,17 @@ async def music_menu(
     db_user: User,
 ) -> None:
     await state.set_state(MusicFSM.prompt_input)
-    await state.update_data(instrumental=False)
+    await state.update_data(instrumental=False, music_model_key=None, music_quoted_credits=None)
     model_cost = await _resolve_active_music_model(session)
+    model_key = getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
     music_cost = float(model_cost.credits) if model_cost else float(DEFAULT_MUSIC_CREDITS)
-    music_model_name = _music_model_title(getattr(model_cost, "model_key", MUSIC_MODEL_KEY))
-    await state.update_data(music_model_key=getattr(model_cost, "model_key", MUSIC_MODEL_KEY), music_model_name=music_model_name)
+    music_model_name = _music_model_title(model_key)
     screen = await render_screen(screen="music", session=session, db_user=db_user, extra={"music_cost": music_cost, "music_model_name": music_model_name})
     await call.message.answer(  # type: ignore[union-attr]
         screen.text + "\n\n🎧 <b>Есть свой трек?</b> Просто пришли сюда аудиофайл — можно сделать cover, продолжить его или добавить вокал/инструментал.",
         reply_markup=screen.reply_markup,
     )
+    await state.update_data(music_model_key=model_key, music_model_name=music_model_name, music_quoted_credits=music_cost)
     await safe_answer_callback(call)
 
 
@@ -97,10 +98,20 @@ async def music_mode(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.message(F.text == "🎵 Песня")
-async def music_entry(msg: Message, state: FSMContext):
+async def music_entry(msg: Message, state: FSMContext, session: AsyncSession):
     await state.set_state(MusicFSM.prompt_input)
-    await state.update_data(instrumental=False)
-    await msg.answer("🎵 Напиши описание трека\n\n🎧 Или пришли свой аудиофайл для Cover / Extend / Vocals / Instrumental.", reply_markup=back_to_menu_kb())
+    await state.update_data(instrumental=False, music_model_key=None, music_quoted_credits=None)
+    model_cost = await _resolve_active_music_model(session)
+    model_key = getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
+    music_cost = float(model_cost.credits) if model_cost else float(DEFAULT_MUSIC_CREDITS)
+    music_model_name = _music_model_title(model_key)
+    await msg.answer(
+        f"🎵 <b>{music_model_name}</b> · <b>{music_cost:g} 💋</b> за трек. "
+        "Напиши описание до 500 символов.\n\n"
+        "🎧 Или пришли свой аудиофайл для Cover / Extend / Vocals / Instrumental.",
+        reply_markup=back_to_menu_kb(),
+    )
+    await state.update_data(music_model_key=model_key, music_model_name=music_model_name, music_quoted_credits=music_cost)
 
 
 @router.message(MusicFSM.prompt_input, F.audio | F.voice | F.document)
@@ -244,7 +255,7 @@ async def music_prompt(msg: Message, state: FSMContext, session: AsyncSession, d
     music_cost = float(model_cost.credits) if model_cost else float(DEFAULT_MUSIC_CREDITS)
 
     selected_model_key = getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
-    if data.get("music_model_key") not in (None, selected_model_key):
+    if data.get("music_model_key") != selected_model_key or data.get("music_quoted_credits") != music_cost:
         await msg.answer(
             "Модель или цена могли измениться. Открой раздел музыки заново перед запуском.",
             reply_markup=back_to_menu_kb(back_cb="menu:music"),
