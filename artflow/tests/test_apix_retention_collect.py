@@ -14,11 +14,13 @@ from scripts.apix_retention_collect import (
 from scripts.apix_retention_plan import CUTOFF_NS, Asset, UnsafeRetention, plan_retention
 
 OLD = CUTOFF_NS - 1
-ALIASES = LocalAliases((("media.example.test", "/uploads/"),), ("/static/upload/",))
+ALIASES = LocalAliases(
+    (("media.example.test", "/uploads/"),), ("/static/upload/",), frozenset({"provider.example.test"}),
+)
 STORAGE = "results/file-one.mp4"
 LOCAL = "/static/upload/" + STORAGE
 EXPLICIT_REMOTE = "https://provider.example.test/" + STORAGE
-WORK = ObservedWork("own-old-work", OLD, True, False, None, (LOCAL,), frozenset({STORAGE}))
+WORK = ObservedWork("own-old-work", OLD, True, False, False, None, (LOCAL,), frozenset({STORAGE}))
 FILE = Asset(STORAGE, WORK.identifier, "apix", "", "", None, 11, 12, 13, 4096, 4096, OLD, OLD, 1, True, ())
 
 
@@ -49,7 +51,7 @@ def test_known_protected_edges_include_other_authorized_aliases(role):
 
 
 def test_published_work_requires_latest_audit_and_cutoff_in_both_times():
-    candidate = replace(WORK, published=True)
+    candidate = replace(WORK, published=True, ever_published=True)
     no_audit, diagnostic = run(evidence(works=(candidate,)))
     assert not no_audit.groups and diagnostic == {"unknown_latest_publication_time": 1}
     republished, _ = run(evidence(works=(replace(candidate, verified_published_ns=CUTOFF_NS),)))
@@ -89,3 +91,29 @@ def test_local_owner_and_mount_not_inferred_from_url():
     assert run(evidence(files=(foreign,)))[1] == {"unknown_or_foreign_asset_owner": 1}
     result, _ = run(evidence(files=(replace(FILE, mount_id=77),)))
     assert not result.groups
+
+
+def test_hidden_work_keeps_latest_publication_gate_and_conflicting_evidence_fails():
+    hidden_recent = replace(WORK, ever_published=True, verified_published_ns=CUTOFF_NS)
+    result, _ = run(evidence(works=(hidden_recent,)))
+    assert not result.groups
+    for work in (
+        replace(WORK, published=True),
+        replace(WORK, verified_published_ns=OLD),
+        replace(WORK, ever_published=True, verified_published_ns=OLD - 1),
+    ):
+        result, diagnostics = run(evidence(works=(work,)))
+        assert not result.groups and diagnostics == {"contradictory_publication_history": 1}
+    unknown = replace(WORK, ever_published=None)
+    assert run(evidence(works=(unknown,)))[1] == {"unknown_latest_publication_time": 1}
+
+
+def test_ambiguous_other_work_fails_graph_even_when_not_eligible():
+    unknown = replace(
+        WORK, identifier="other-new-job", terminal_success=False,
+        exact_output_urls=("https://unverified-alias.example.test/uploads/" + STORAGE,),
+    )
+    with pytest.raises(UnsafeRetention, match="ambiguous output URL"):
+        run(evidence(works=(WORK, unknown)))
+    external = replace(unknown, exact_output_urls=(EXPLICIT_REMOTE,))
+    assert run(evidence(works=(WORK, external)))[0].file_count == 1

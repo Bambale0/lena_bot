@@ -37,6 +37,8 @@ class LocalAliases:
     # Each pair is exact validated HTTPS authority and local Nginx path prefix.
     rules: tuple[tuple[str, str], ...]
     relative_prefixes: tuple[str, ...]
+    # Positive storage classification, never inferred from an unknown hostname.
+    verified_external_authorities: frozenset[str] = frozenset()
 
 
 def normalized_local_key(value: str, aliases: LocalAliases) -> str | None:
@@ -62,12 +64,28 @@ def normalized_local_key(value: str, aliases: LocalAliases) -> str | None:
     return None
 
 
+def _is_verified_external(value: str, aliases: LocalAliases) -> bool:
+    try:
+        parts = urlsplit(value)
+        authority = parts.netloc.lower()
+        return (
+            parts.scheme == "https" and bool(parts.hostname)
+            and not parts.username and not parts.password
+            and authority in aliases.verified_external_authorities
+            and all(host.lower() != authority for host, _ in aliases.rules)
+        )
+    except ValueError:
+        return False
+
+
 @dataclass(frozen=True)
 class ObservedWork:
     identifier: str
     finished_ns: int | None
     terminal_success: bool
     published: bool
+    # True/False requires authoritatively known lifetime history, not visibility.
+    ever_published: bool | None
     # Must represent the latest publication event, not creation or first use.
     verified_published_ns: int | None
     exact_output_urls: tuple[str, ...]
@@ -112,6 +130,11 @@ def collect_terminal_works(evidence: Evidence) -> tuple[Snapshot, dict[str, int]
     # Include owners of recent/nonterminal/ineligible works in the reverse map.
     for work in evidence.works:
         keys = tuple(normalized_local_key(v, evidence.aliases) for v in work.exact_output_urls)
+        if any(
+            key is None and not _is_verified_external(url, evidence.aliases)
+            for key, url in zip(keys, work.exact_output_urls, strict=True)
+        ):
+            raise UnsafeRetention("ambiguous output URL in reverse graph")
         work_keys[work.identifier] = keys
         for key in keys:
             if key is not None:
@@ -129,8 +152,17 @@ def collect_terminal_works(evidence: Evidence) -> tuple[Snapshot, dict[str, int]
         if not work.terminal_success or work.finished_ns is None:
             exclusions["unverified_terminal_completion"] += 1
             continue
-        if work.published and work.verified_published_ns is None:
+        if work.ever_published is None or (
+            work.ever_published and work.verified_published_ns is None
+        ):
             exclusions["unknown_latest_publication_time"] += 1
+            continue
+        if (
+            (work.published and not work.ever_published)
+            or (not work.ever_published and work.verified_published_ns is not None)
+            or (work.verified_published_ns is not None and work.verified_published_ns < work.finished_ns)
+        ):
+            exclusions["contradictory_publication_history"] += 1
             continue
         keys = work_keys[work.identifier]
         if not keys or any(key is None or key not in files for key in keys):
@@ -149,7 +181,7 @@ def collect_terminal_works(evidence: Evidence) -> tuple[Snapshot, dict[str, int]
         retire = (history,)
         if work.published:
             retire += (Link("own_feed", work.identifier, work.verified_published_ns, True),)
-        origin = max(work.finished_ns, work.verified_published_ns or 0) if work.published else work.finished_ns
+        origin = max(work.finished_ns, work.verified_published_ns or 0)
         assets = []
         for key in keys:
             file = files[key]

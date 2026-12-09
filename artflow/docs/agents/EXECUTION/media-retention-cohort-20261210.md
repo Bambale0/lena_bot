@@ -122,3 +122,10 @@ is higher-level evidence only, not a closed graph. First stage an actual
 authoritative collector and owned-media lease/receipt path with read shadowing;
 only then propose a separate guarded deployment, with disk preflight (~12.5 GiB
 available launch target). Do not apply a removal in that deployment.
+
+Lifetime publication state is independent of current visibility. A hidden work
+with a recent last publication remains ineligible; ambiguous or contradictory
+publication history is rejected. Unknown or unparseable output aliases fail
+the graph, including on a non-candidate work. Only an authoritative external
+storage classification permits an output to be treated as nonlocal; the
+collector never fetches it.
