@@ -6,7 +6,7 @@ import vm from "node:vm";
 const script = readFileSync(new URL("../../../landing/js/generation-parity.js", import.meta.url), "utf8");
 
 function studio(options: { credits?: number; currentPrice?: number; style?: string; title?: string } = {}) {
-  const calls: array<{ path: string; body: Record<string, unknown> | null }> = [];
+  const calls: Array<{ path: string; body: Record<string, unknown> | null }> = [];
   const fields: Record<string, string> = { title: options.title ?? "", style: options.style ?? "" };
   const ctx = {
     FormData,

@@ -4152,6 +4152,8 @@ async def create_music_generation(
     from api.music_service import create_music_task, register_miniapp_task
 
     selected_music_model = await _resolve_active_music_model(session, body.model)
+    if body.quoted_credits is not None and not getattr(selected_music_model, "is_active", False):
+        raise HTTPException(status_code=409, detail="Эта модель больше недоступна. Обновите студию.")
     selected_music_key = getattr(selected_music_model, "model_key", None) or str(body.model or MUSIC_MODEL_KEY)
     music_credits = float(getattr(selected_music_model, "credits", 0) or 0) if selected_music_model else await _resolve_music_credits(session, body.model)
 
