@@ -19,8 +19,8 @@ def test_public_trend_has_no_private_recipe_or_asset_handles():
     recipe = TrendRecipe.model_validate(SRC)
     data = recipe.public()
     assert data["slots"] == [
-        {"id": "person", "kind": "image", "title": "Своё фото", "replaceable": True},
-        {"id": "motion", "kind": "video", "title": "Движение", "replaceable": False},
+        {"id": "person", "kind": "image", "title": "Своё фото", "replaceable": True, "required": True},
+        {"id": "motion", "kind": "video", "title": "Движение", "replaceable": False, "required": True},
     ]
     assert PRIVATE_PROMPT not in str(data) and FIXED not in str(data)
 
@@ -69,3 +69,27 @@ async def test_reader_cannot_forge_or_override_fixed_asset(assets):
             TrendRecipe.model_validate(SRC), assets,
             resolve_publication_asset=never, resolve_reader_asset=never,
         )
+
+@pytest.mark.asyncio
+async def test_optional_positions_must_not_renumber_prompt_references():
+    optional_a = {"id": "extra_a", "kind": "image", "title": "Фото 2", "required": False}
+    optional_b = {"id": "extra_b", "kind": "image", "title": "Фото 3", "required": False}
+    raw = {**SRC, "slots": [*SRC["slots"], optional_a, optional_b]}
+    with pytest.raises(ValidationError):
+        TrendRecipe.model_validate({**raw, "prompt": "The missing slot @Image 2"})
+    recipe = TrendRecipe.model_validate(raw)
+
+    async def resolve_any(kind, handle):
+        return f"https://example.invalid/{kind}/{handle}"
+
+    async def resolve(assets):
+        return await assemble_authorized_recipe(
+            recipe, assets, resolve_publication_asset=resolve_any, resolve_reader_asset=resolve_any,
+        )
+
+    minimal = await resolve({"person": READER})
+    assert len(minimal["image_urls"]) == 1
+    extended = await resolve({"person": READER, "extra_a": "extra_owner_media_0123456789"})
+    assert len(extended["image_urls"]) == 2
+    with pytest.raises(ValueError):
+        await resolve({"person": READER, "extra_b": "extra_owner_media_0123456789"})
