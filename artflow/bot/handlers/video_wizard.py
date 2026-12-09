@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, InlineKeyboardButton, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -109,8 +109,19 @@ def _compact_balance(value: float) -> str:
     return f"{amount:g}"
 
 
+async def _with_happywan_entry(markup: InlineKeyboardMarkup, session: AsyncSession) -> InlineKeyboardMarkup:
+    from api.happywan_checkout import happywan_is_open
+
+    if not await happywan_is_open(session):
+        return markup
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="HappyWan · Видео", callback_data="hw:start")],
+        *markup.inline_keyboard,
+    ])
+
+
 @router.callback_query(F.data == "menu:video")
-async def open_video_wizard(call: CallbackQuery, state: FSMContext) -> None:
+async def open_video_wizard(call: CallbackQuery, state: FSMContext, session: AsyncSession) -> None:
     await state.clear()
     await safe_edit_message(
         call.message,
@@ -118,7 +129,7 @@ async def open_video_wizard(call: CallbackQuery, state: FSMContext) -> None:
         "Сначала выбери задачу — APIX сам сузит список моделей и выставит безопасные настройки. "
         "Название нейросети знать не нужно.\n\n"
         "После промпта ты увидишь итоговые параметры и точную стоимость до списания.",
-        reply_markup=_home_kb(),
+        reply_markup=await _with_happywan_entry(_home_kb(), session),
     )
     await safe_answer_callback(call)
 
@@ -190,7 +201,7 @@ async def open_advanced_video_models(call: CallbackQuery, state: FSMContext, ses
         "🧠 <b>Все видео-модели</b>\n\n"
         "Экспертный режим. Здесь можно выбрать конкретный движок вручную. "
         "После выбора APIX всё равно покажет только поддерживаемые режимы и параметры.",
-        reply_markup=video_models_kb(costs),
+        reply_markup=await _with_happywan_entry(video_models_kb(costs), session),
     )
     await safe_answer_callback(call)
 
