@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException
 
+from api import happywan_canary_access as canary_access
 from api import happywan_trend_admin as admin
 from api import happywan_trend_public as public
 from api.happywan_trend_recipe import TrendRecipe
@@ -11,9 +12,10 @@ from api.happywan_trend_recipe import TrendRecipe
 
 @pytest.mark.asyncio
 async def test_open_dark_trend_does_not_read_or_expose_recipe(monkeypatch):
-    monkeypatch.setattr(public, "happywan_is_open", AsyncMock(return_value=False))
+    monkeypatch.setattr(canary_access, "happywan_is_open", AsyncMock(return_value=False))
+    monkeypatch.setattr(canary_access, "active_canary", lambda: None)
     never = AsyncMock(side_effect=AssertionError("dark trend unexpectedly reachable"))
-    monkeypatch.setattr(public, "_get_public_trend", never)
+    monkeypatch.setattr(canary_access, "private_trend", never)
     monkeypatch.setattr(public, "load_bound_public_trend", never)
     with pytest.raises(HTTPException) as exc:
         await public.prepare_happywan_trend(50, object(), SimpleNamespace(id=8))
@@ -26,8 +28,7 @@ async def test_prepare_is_only_a_public_projection(monkeypatch):
     template = TrendRecipe.model_validate({
         "prompt": "Hidden alternate instructions", "options": {"duration": 3}, "slots": [],
     })
-    monkeypatch.setattr(public, "happywan_is_open", AsyncMock(return_value=True))
-    monkeypatch.setattr(public, "_get_public_trend", AsyncMock(return_value=object()))
+    monkeypatch.setattr(public, "authorized_trend", AsyncMock(return_value=(object(), None)))
     monkeypatch.setattr(public, "load_bound_public_trend", AsyncMock(return_value=SimpleNamespace(
         revision=2, recipe=template,
     )))

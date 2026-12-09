@@ -589,7 +589,10 @@ async def get_trend(
     session: AsyncSession = Depends(get_session),
     user: User = Depends(get_miniapp_user),
 ) -> dict[str, Any]:
-    del user
+    from api.happywan_canary_access import canary_scope_for, private_trend
+
+    if await canary_scope_for(session, user, trend_id) is not None:
+        return trend_public_payload(await private_trend(session, trend_id))
     return trend_public_payload(await _get_public_trend(session, trend_id))
 
 

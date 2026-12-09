@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Respon
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.happywan_checkout import happywan_is_open
+from api.happywan_canary_access import authorized_trend, canary_scope_for, private_trend
 from api.happywan_curated_checkout import resolve_curated_checkout
 from api.happywan_trend_quote import QuoteSnapshot, issue_quote_token
 from api.happywan_trend_recipe import SlotId
@@ -35,10 +35,8 @@ async def prepare_happywan_trend(
         response.headers["Vary"] = "Cookie, X-Telegram-Init-Data, X-Web-Auth-Token"
     # Browser open only restores the public form. It cannot measure media, ask
     # the supplier, obtain a quote or admit a job.
-    if not await happywan_is_open(session):
-        raise HTTPException(404, "Тренд HappyWan не найден.")
-    trend = await _get_public_trend(session, trend_id)
-    bound = await load_bound_public_trend(session, trend_id)
+    trend, canary = await authorized_trend(session, user, trend_id)
+    bound = await load_bound_public_trend(session, trend_id, private_canary=canary is not None)
     return {
         "trend": trend_public_payload(trend),
         "revision": bound.revision,
@@ -88,13 +86,14 @@ class CheckoutBody(BaseModel):
     )
 
 
-async def authorize_public_checkout(session, trend_id, viewer_id, submitted_owner_id, revision):
-    if viewer_id != submitted_owner_id:
+async def authorize_public_checkout(session, trend_id, user, submitted_owner_id, revision):
+    if user.id != submitted_owner_id:
         raise HTTPException(409, "Аккаунт изменился. Открой тренд заново.")
-    if not await happywan_is_open(session):
-        raise HTTPException(404, "Тренд HappyWan не найден.")
-    await _get_public_trend(session, trend_id)
-    return await load_bound_public_trend(session, trend_id, expected_revision=revision)
+    _, canary = await authorized_trend(session, user, trend_id)
+    bound = await load_bound_public_trend(
+        session, trend_id, expected_revision=revision, private_canary=canary is not None,
+    )
+    return bound, canary
 
 
 @router.post("/{trend_id}/happywan/assets", status_code=201)
@@ -103,7 +102,9 @@ async def upload_happywan_reader_asset(
     file: UploadFile = File(...),
     session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user),
 ) -> dict:
-    bound = await authorize_public_checkout(session, trend_id, user.id, owner_id, revision)
+    bound, canary = await authorize_public_checkout(session, trend_id, user, owner_id, revision)
+    if canary is not None:
+        raise HTTPException(403, "Тест разрешает только закреплённый синтетический файл.")
     slot = next((value for value in bound.recipe.slots if value.id == slot_id), None)
     if slot is None or slot.fixed_publication_asset is not None:
         raise HTTPException(422, "Этот слот нельзя заменить.")
@@ -129,8 +130,10 @@ async def quote_happywan_trend(
     trend_id: int, body: CheckoutBody, session: AsyncSession = Depends(get_session),
     user: User = Depends(get_miniapp_user),
 ) -> dict:
-    bound = await authorize_public_checkout(session, trend_id, user.id, body.owner_id, body.revision)
-    checkout = await resolve_curated_checkout(session, bound, user_id=user.id, reader_assets=body.reader_assets)
+    bound, canary = await authorize_public_checkout(session, trend_id, user, body.owner_id, body.revision)
+    checkout = await resolve_curated_checkout(
+        session, bound, user_id=user.id, reader_assets=body.reader_assets, canary=canary,
+    )
     quote = checkout.quote
     return {
         "revision": bound.revision,
@@ -206,8 +209,10 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
     previous = await _previous_receipt(session, trend_id=trend_id, viewer_id=user.id, body=body)
     if previous is not None:
         return {"task": _gen_out(previous).model_dump(mode="json"), "replayed": True}
-    bound = await authorize_public_checkout(session, trend_id, user.id, body.owner_id, body.revision)
-    checkout = await resolve_curated_checkout(session, bound, user_id=user.id, reader_assets=body.reader_assets)
+    bound, canary = await authorize_public_checkout(session, trend_id, user, body.owner_id, body.revision)
+    checkout = await resolve_curated_checkout(
+        session, bound, user_id=user.id, reader_assets=body.reader_assets, canary=canary,
+    )
     quote = checkout.quote
     try:
         intent_id = quote_token_intent(_asset_secret(), body.confirmation, QuoteSnapshot(
@@ -217,11 +222,19 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         raise HTTPException(409, "Проверь актуальные материалы и цену и подтверди запуск заново.") from exc
 
     async def recheck():
-        original_category = (await _get_public_trend(session, trend_id)).trend_category_id
-        trend = await session.get(UserPrompt, trend_id)
-        await _lock_public_trend_category(session, trend)
-        current = await load_bound_public_trend(session, trend_id, expected_revision=bound.revision, lock=True)
-        current_category = (await session.get(UserPrompt, trend_id)).trend_category_id
+        if canary is not None:
+            if await canary_scope_for(session, user, trend_id) != canary:
+                raise HTTPException(403, "Тестовый доступ HappyWan недоступен.")
+            await private_trend(session, trend_id)
+            original_category = None
+        else:
+            original_category = (await _get_public_trend(session, trend_id)).trend_category_id
+            trend = await session.get(UserPrompt, trend_id)
+            await _lock_public_trend_category(session, trend)
+        current = await load_bound_public_trend(
+            session, trend_id, expected_revision=bound.revision, lock=True, private_canary=canary is not None,
+        )
+        current_category = None if canary is not None else (await session.get(UserPrompt, trend_id)).trend_category_id
         if original_category != current_category or current.recipe != bound.recipe or any(
             handle not in current.fixed_assets or current.fixed_assets[handle].digest != digest
             for handle, digest in checkout.publication_assets.items()
@@ -235,7 +248,8 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
             "trend_id": trend_id, "revision": bound.revision, "confirmation_hash": _confirmation_hash(body),
             "publication_assets": checkout.publication_assets,
             "reader_assets": dict(body.reader_assets),
+            **({"canary_trial_id": str(canary.trial_id)} if canary is not None else {}),
         },
-        recheck_curated_grants=recheck,
+        recheck_curated_grants=recheck, canary=canary,
     )
     return {"task": _gen_out(generation).model_dump(mode="json"), "replayed": not created}

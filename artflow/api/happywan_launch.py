@@ -93,9 +93,15 @@ async def measure_owned_references(
     return tuple(video_seconds)
 
 
-def validate_happywan_tariffs(costs: Sequence[ModelCostRow]) -> dict[str, ModelCostRow]:
+def validate_happywan_tariffs(
+    costs: Sequence[ModelCostRow], *, dark_canary_only: bool = False,
+) -> dict[str, ModelCostRow]:
     rows = {row.model_key: row for row in costs}
-    if any(key not in rows or not rows[key].is_active or rows[key].gen_type != "video" for key in HAPPYWAN_TARIFF_KEYS):
+    if any(
+        key not in rows or rows[key].gen_type != "video" or
+        rows[key].is_active != (not dark_canary_only or key != HAPPYWAN_MODEL)
+        for key in HAPPYWAN_TARIFF_KEYS
+    ):
         raise ValueError("HappyWan: тариф отключён или не полностью настроен администратором.")
     for key in HAPPYWAN_TARIFF_KEYS[1:]:
         # Validate all enabled rates before probing even if only one is selected.
@@ -109,10 +115,11 @@ async def get_happywan_quote(
     user_id: int,
     recipe: dict[str, Any],
     verified_publication_media: Mapping[str, tuple[MediaKind, float]] | None = None,
+    dark_canary_only: bool = False,
 ) -> HappyWanQuote:
     """Quote against one DB snapshot with complete, explicitly enabled tariffs."""
     payload = build_happywan_payload(recipe)
-    rows = validate_happywan_tariffs(await get_model_costs(HAPPYWAN_TARIFF_KEYS))
+    rows = validate_happywan_tariffs(await get_model_costs(HAPPYWAN_TARIFF_KEYS), dark_canary_only=dark_canary_only)
     tariff_key = pricing_variant_key(HAPPYWAN_MODEL, resolution=payload["resolution"])
     lengths = (
         await measure_owned_references(payload, user_id=user_id, verified_publication_media=verified_publication_media)

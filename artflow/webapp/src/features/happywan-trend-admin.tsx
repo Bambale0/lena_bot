@@ -12,7 +12,7 @@ type Recipe = {
   options: { scenario: "text" | "reference" | "edit"; resolution: string; duration: number | null; aspect_ratio: string | null; generate_audio: boolean };
   slots: Slot[];
 };
-type Draft = { id: number; revision: number; recipe?: Recipe | null; title?: string; description?: string; preview_url?: string; category?: string };
+type Draft = { id: number; revision: number; private_canary?: boolean; recipe?: Recipe | null; title?: string; description?: string; preview_url?: string; category?: string };
 const BASE = "/admin/happywan-trends";
 const defaultRecipe = (): Recipe => ({ prompt: "", options: {
   scenario: "reference", resolution: "720p", duration: 5, aspect_ratio: "adaptive", generate_audio: true,
@@ -103,7 +103,7 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
       previous_revision: draft.revision,
       recipe: { ...recipe, options: { ...recipe.options, ...(recipe.options.scenario === "edit" ? { duration: null, aspect_ratio: null } : {}) } },
     }) });
-    setDraft(next); setNotice(`Ревизия ${next.revision} опубликована.`); onChanged();
+    setDraft(next); setNotice(next.private_canary ? `Закрытая тестовая ревизия ${next.revision} сохранена.` : `Ревизия ${next.revision} опубликована.`); onChanged();
   });
   return <details className="apix-help" onToggle={event => setEditorOpen(event.currentTarget.open)}>
     <summary>Редактор трендов HappyWan</summary>

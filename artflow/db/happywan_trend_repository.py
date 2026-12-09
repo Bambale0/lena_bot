@@ -66,10 +66,15 @@ async def _assets(
 
 async def load_bound_public_trend(
     session: AsyncSession, trend_id: int, *, expected_revision: int | None = None, lock: bool = False,
+    private_canary: bool = False,
 ) -> BoundTrend:
     """The launch recheck must use lock=True in the wallet transaction."""
     parent = await _parent(session, trend_id, lock=lock)
-    if not parent.is_public or parent.status != PromptStatus.approved:
+    visible = (
+        not parent.is_public and parent.status == PromptStatus.pending
+        if private_canary else parent.is_public and parent.status == PromptStatus.approved
+    )
+    if not visible:
         raise HTTPException(404, "Тренд HappyWan не найден.")
     row = await _latest(session, trend_id)
     if row is None:
