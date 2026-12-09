@@ -1489,7 +1489,7 @@ function App() {
           const actor = data.user.id;
           try {
             if (!data.videoModels.some(model => model.key === HAPPYWAN)) throw new Error("HappyWan сейчас недоступен.");
-            const response = await api.request<{ prompt: string; options: Record<string, unknown> }>(`/happywan/generations/${task.id}/recipe`);
+            const response = await api.requestWeb<{ prompt: string; options: Record<string, unknown> }>(`/happywan/generations/${task.id}/recipe`);
             if (latestActor.current !== actor) return;
             const options = decodeHappyWan({
               ...response.options, duration: response.options.duration ?? 5,

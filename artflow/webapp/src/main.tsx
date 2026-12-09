@@ -23,6 +23,10 @@ if (!root) throw new Error("Mini App root element is missing");
 const search = new URLSearchParams(window.location.search);
 const legacy = search.get("legacy") === "1";
 const requestedService = String(search.get("service") || "").trim().toLowerCase();
+const standaloneHappyWan = requestedService === "happywan"
+  && !search.has("tgWebAppData")
+  && !new URLSearchParams(location.hash.slice(1)).has("tgWebAppData")
+  && !window.Telegram?.WebApp?.initData;
 
 function openRequestedService(): void {
   if (requestedService !== "pinterest") return;
@@ -33,7 +37,11 @@ function openRequestedService(): void {
 
 installAdminModelVisibility();
 
-if (legacy) {
+if (standaloneHappyWan) {
+  void import("./app/HappyWanWebStudio").then(({ HappyWanWebStudio }) => {
+    createRoot(root).render(<StrictMode><HappyWanWebStudio /></StrictMode>);
+  });
+} else if (legacy) {
   void import("./main.jsx");
 } else {
   installFeedVideoStabilizer();
