@@ -18,6 +18,7 @@ from sqlalchemy import DateTime, and_, case, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 
 from api import neironych_seedance_runtime
+from api.happywan_contract import HAPPYWAN_MODEL
 from api.neironych_seedance_runtime import PRODUCT_MODELS
 from core.config import settings
 from core.neironych_video_poll_gate import (
@@ -70,9 +71,13 @@ def _eligible_video_query():
     )
     return select(Generation.id).where(
         Generation.gen_type == GenerationType.video,
-        Generation.model.in_(tuple(PRODUCT_MODELS)),
+        Generation.model.in_((*PRODUCT_MODELS, HAPPYWAN_MODEL)),
         Generation.status.in_((GenerationStatus.pending, GenerationStatus.processing)),
         or_(
+            and_(
+                Generation.model == HAPPYWAN_MODEL,
+                or_(Generation.task_id.like("happywan-ready:%"), Generation.task_id.like("web:happywan-ready:%")),
+            ),
             Generation.task_id.like("neironych:%"),
             Generation.task_id.like("web:neironych:%"),
             Generation.task_id.like("neironych-submit:%"),
@@ -919,6 +924,10 @@ async def _process_active_video(gen_id: int) -> bool:
         if gen is None or gen.status not in (GenerationStatus.pending, GenerationStatus.processing):
             return False
         task_id = str(gen.task_id or "")
+        if gen.model == HAPPYWAN_MODEL and task_id.removeprefix("web:").startswith("happywan-ready:"):
+            from api.happywan_dispatch import dispatch_ready_happywan
+
+            return await dispatch_ready_happywan(session, gen)
         params = repo.parse_input_params(gen.input_params)
         kie_marker = params.get(repo.KIE_VIDEO_SUBMISSION_KEY)
         if (

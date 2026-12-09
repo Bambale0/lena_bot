@@ -1,3 +1,5 @@
+import { HappyWanMaterials } from "@/components/happywan-materials";
+import { defaultHappyWan, HAPPYWAN } from "@/lib/happywan";
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
 import { SeedanceAudioInput } from "@/components/seedance-audio-input";
 import { Kling4Materials } from "@/components/kling4-materials";
@@ -36,6 +38,7 @@ interface GenerationScreenProps {
   onUploadVideoFile: (file: File) => void;
   onSubmit: () => void;
   onResetPreset: () => void;
+  onUploadHappyWan?: (file: File, signal: AbortSignal) => Promise<{ url: string; kind: string }>;
   onUploadKling4?: (file: File) => Promise<{ url: string; kind?: string }>;
   onUploadSeedanceAudio?: (file: File) => Promise<string>;
   onQuoteWan?: (payload: Record<string, unknown>) => Promise<{
@@ -62,6 +65,7 @@ const KLING_3_MODELS = new Set(["kling-3.0/video", "kling/v3-turbo-text-to-video
 function promptMaxLength(kind: "image" | "video" | "motion", modelKey: string | undefined): number {
   if (kind !== "video") return 4000;
   if (isKling4(modelKey || "")) return 8000;
+  if (modelKey === HAPPYWAN) return 20_000;
   if (WAN30_MODELS.has(modelKey || "")) return 4500;
   if (modelKey === SEEDANCE_25_MODEL) return 30000;
   if (modelKey && SEEDANCE_20_MODELS.has(modelKey)) return 20000;
@@ -176,6 +180,7 @@ function GenerationScreen({
   onResetPreset,
   onQuoteWan,
   onUploadKling4,
+  onUploadHappyWan,
   onUploadSeedanceAudio,
 }: GenerationScreenProps) {
   const draft = selectGenerationInputs(storedDraft);
@@ -184,6 +189,7 @@ function GenerationScreen({
   const allReferences = referenceMaterials(storedDraft);
   const [switchNotice, setSwitchNotice] = useState("");
   const [kling4Uploading, setKling4Uploading] = useState(false);
+  const [happyWanUploading, setHappyWanUploading] = useState(false);
   const [seedanceAudioUploading, setSeedanceAudioUploading] = useState(false);
   const copy = titles[kind];
   const Icon = copy.icon;
@@ -200,6 +206,8 @@ function GenerationScreen({
     (selectedModel?.key === GROK_TEXT_VIDEO_MODEL || selectedModel?.key === GROK_IMAGE_VIDEO_MODEL),
   );
   const kling4Selected = isKling4(selectedModel?.key || "");
+  const happyWanSelected = selectedModel?.key === HAPPYWAN;
+  const happyWan = draft.happywan || defaultHappyWan();
   const isWan30 = kind === "video" && WAN30_MODELS.has(selectedModel?.key || "");
   const [wanQuote, setWanQuote] = useState<{
     key: string;
@@ -266,7 +274,7 @@ function GenerationScreen({
   const baseEstimate = kind === "image" ? imageBaseCost(selectedModel, draft.quality, draft.count) : videoBaseCost(selectedModel, draft);
   const quoteReady = !isWan30 || (wanQuote?.key === wanQuoteKey && wanQuote.credits !== undefined && !wanQuote.error);
   const estimate = (isWan30 ? (quoteReady ? Number(wanQuote?.credits) : 0) : baseEstimate) * taskCount;
-  const referenceVideoPricePending = kling4Selected || !isWan30 && kind !== "image" && Boolean(
+  const referenceVideoPricePending = happyWanSelected || kling4Selected || !isWan30 && kind !== "image" && Boolean(
     draft.videoUrl || draft.audioIds.some(item => item.startsWith("__apix_seedance25:video_ref="))
     || (draft.model.startsWith("minimax-h3/") && draft.characterIds.length),
   );
@@ -280,7 +288,7 @@ function GenerationScreen({
   const missingPrompt = !draft.prompt.trim() && !draft.promptId && !selectedModel?.key.startsWith("higgsfield/genjutsu/");
   const maxPromptLength = promptMaxLength(kind, selectedModel?.key);
   const insufficientCredits = !referenceVideoPricePending && estimate > Number(user.credits || 0);
-  const mediaUploading = (!kling4Selected && (referenceUploading || videoUploading)) || kling4Uploading || seedanceAudioUploading;
+  const mediaUploading = (!happyWanSelected && !kling4Selected && (referenceUploading || videoUploading)) || kling4Uploading || happyWanUploading || seedanceAudioUploading;
   const invalidSeed = Boolean(
     selectedModel?.has_seed &&
     draft.seed != null &&
@@ -323,9 +331,13 @@ function GenerationScreen({
     });
   };
 
-  const disabled = submitting || mediaUploading || !selectedModel || missingPrompt || missingReference || missingVideo || tooManyRefs || advancedInvalid || unsupportedSettings || !quoteReady || (preserveMedia && mediaInspection.issues.length > 0);
-  const showReferenceUploader = !kling4Selected && (kind === "image" || draft.mode === "image" || kind === "motion" || (isWan30 && draft.mode === "video") || selectedModel?.key === SEEDANCE_25_MODEL || (preserveMedia && (allReferences.length > 0 || (mediaInspection.referenceInputsSupported && (selectedModel?.auto_route_by_inputs === true || modes.includes("multimodal"))))));
-  const showVideoUploader = !kling4Selected && (draft.mode === "video" || kind === "motion" || Boolean(selectedModel?.supports_video_input && !isWan30) || (preserveMedia && Boolean(draft.videoUrl)));
+  const happyWanMissingAssets = happyWan.scenario === "edit" ? happyWan.video_urls.length === 0
+    : happyWan.scenario === "reference" && happyWan.image_urls.length + happyWan.video_urls.length + happyWan.audio_urls.length === 0;
+  const disabled = submitting || mediaUploading || !selectedModel || missingPrompt || (happyWanSelected
+    ? happyWanMissingAssets
+    : missingReference || missingVideo || tooManyRefs || advancedInvalid || unsupportedSettings || !quoteReady || (preserveMedia && mediaInspection.issues.length > 0));
+  const showReferenceUploader = !happyWanSelected && !kling4Selected && (kind === "image" || draft.mode === "image" || kind === "motion" || (isWan30 && draft.mode === "video") || selectedModel?.key === SEEDANCE_25_MODEL || (preserveMedia && (allReferences.length > 0 || (mediaInspection.referenceInputsSupported && (selectedModel?.auto_route_by_inputs === true || modes.includes("multimodal"))))));
+  const showVideoUploader = !happyWanSelected && !kling4Selected && (draft.mode === "video" || kind === "motion" || Boolean(selectedModel?.supports_video_input && !isWan30) || (preserveMedia && Boolean(draft.videoUrl)));
   const remainingRefs = Math.max(0, maxRefs - draft.referenceUrls.length);
 
   const syncSelectedModel = (modelKey: string) => {
@@ -482,6 +494,11 @@ function GenerationScreen({
 
             </fieldset>
 
+            {happyWanSelected && onUploadHappyWan ? <HappyWanMaterials key={user.id}
+              onBusyChange={setHappyWanUploading} busy={happyWanUploading || submitting}
+              value={happyWan} prompt={draft.prompt} onChange={(options, prompt) =>
+                onChange({ happywan: options, ...(prompt !== undefined ? { prompt } : {}) })}
+              onUpload={onUploadHappyWan}/> : null}
             {kling4Selected && onUploadKling4 ? <Kling4Materials key={`${user.id}:${draft.model}`} onBusyChange={setKling4Uploading} model={draft.model} value={draft.kling4 || {}} onChange={kling4 => onChange({ kling4, prompt: renameKling4Mentions(draft.kling4 || {}, kling4, draft.prompt) })} onUpload={onUploadKling4} /> : null}
             {draft.model === SEEDANCE_25_MODEL && onUploadSeedanceAudio && (
               <SeedanceAudioInput audioIds={draft.audioIds} limit={maxAudioIds} disabled={submitting}
@@ -601,7 +618,7 @@ function GenerationScreen({
           </CardContent>
         </Card>
 
-        <Card className="apix-generation-card creation-output-panel min-w-0 overflow-hidden">
+        {!happyWanSelected ? (        <Card className="apix-generation-card creation-output-panel min-w-0 overflow-hidden">
           <CardHeader className="apix-generation-card-header pb-2"><CardTitle className="creation-settings-title"><SlidersHorizontal aria-hidden="true" />Параметры</CardTitle></CardHeader>
           <CardContent className="apix-generation-card-content grid min-w-0 gap-3">
             <fieldset className="grid min-w-0 gap-3" disabled={preserveMedia && mediaUploading}>
@@ -781,6 +798,7 @@ function GenerationScreen({
             </fieldset>
           </CardContent>
         </Card>
+) : null}
       </fieldset>
       </div>
 

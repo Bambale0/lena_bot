@@ -1321,6 +1321,16 @@ async def cb_genjutsu_unavailable(call: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "menu:video")
 async def cb_video_menu(call: CallbackQuery, session: AsyncSession, state: FSMContext) -> None:
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+    from api.happywan_checkout import happywan_is_open
+
+    keyboard = video_model_groups_kb()
+    if await happywan_is_open(session):
+        keyboard = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="HappyWan · Видео", callback_data="hw:start")],
+            *keyboard.inline_keyboard,
+        ])
     await state.set_state(VideoGenFSM.model_select)
     await safe_edit_message(
         call.message,  # type: ignore[arg-type]
@@ -1332,7 +1342,7 @@ async def cb_video_menu(call: CallbackQuery, session: AsyncSession, state: FSMCo
         "• <b>🕺 Управление камерой</b> — если нужно движение камеры и ракурсы\n\n"
         "⏱ Генерация обычно занимает <b>1–5 минут</b> — бот пришлёт видео, когда оно будет готово.\n\n"
         "👇 <b>Сначала выбери категорию:</b>",
-        reply_markup=video_model_groups_kb(),
+        reply_markup=keyboard,
     )
     await safe_answer_callback(call)
 

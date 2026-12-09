@@ -1753,6 +1753,7 @@ async def resolve_refunded_seedance_provider_review(
 async def begin_seedance_submission(
     session, gen_id: int, client_request_id: str, idempotency_key: str,
     payload_sha256: str, *, product_model: str, surface: str = "miniapp",
+    expected_ready_task: str | None = None,
 ) -> bool:
     """Single-use durable launch record. No caller may POST unless this commits."""
     from core.seedance_reconciliation import PRODUCT_MODELS
@@ -1763,11 +1764,18 @@ async def begin_seedance_submission(
         raise ValueError("Invalid submission identity")
     if len(payload_sha256) != 64 or any(c not in "0123456789abcdef" for c in payload_sha256):
         raise ValueError("Invalid submission fingerprint")
+    if product_model == "happywan":
+        if not expected_ready_task or not expected_ready_task.removeprefix("web:").startswith("happywan-ready:"):
+            raise ValueError("HappyWan requires a durable queue marker")
+        if expected_ready_task.startswith("web:") != (surface == "web"):
+            raise ValueError("HappyWan surface does not match the queue marker")
+    elif expected_ready_task is not None:
+        raise ValueError("Unexpected launch marker")
     gen = await _locked_seedance_generation(session, gen_id)
     params = parse_input_params(gen.input_params) if gen is not None else {}
     if (gen is None or gen.status not in (GenerationStatus.pending, GenerationStatus.processing)
             or gen.gen_type != GenerationType.video or gen.model != product_model
-            or gen.task_id or params.get(SEEDANCE_SUBMISSION_KEY)):
+            or (gen.task_id or None) != expected_ready_task or params.get(SEEDANCE_SUBMISSION_KEY)):
         await session.commit()
         return False
     params[SEEDANCE_SUBMISSION_KEY] = {
@@ -1866,6 +1874,7 @@ async def finish_generation(
     *,
     expected_task_id: str | None = None,
     queue_neironych_video_notice: bool = False,
+    happywan_billed_seconds: object = None,
 ) -> Generation | None:
     original_urls = [url for url in (result_urls or [result_url]) if url]
     clean_urls: list[str] = []
@@ -1903,6 +1912,43 @@ async def finish_generation(
         "finished_at": datetime.now(timezone.utc),
     }
     params = parse_input_params(locked.input_params)
+    if getattr(locked, "model", None) == "happywan":
+        from core.happywan_billing import HappyWanBillingError, HappyWanReserve, settle_reserve
+
+        bill = params.get("happywan_billing")
+        if not isinstance(bill, dict) or bill.get("settled") is not False:
+            raise HappyWanBillingError("HappyWan reserve is missing or already settled")
+        try:
+            reserve = HappyWanReserve(
+                Decimal(bill["rate"]), Decimal(bill["reserved_seconds"]), Decimal(bill["reserved_credits"]),
+            )
+        except (ArithmeticError, KeyError, TypeError, ValueError) as exc:
+            raise HappyWanBillingError("HappyWan reserve is invalid") from exc
+        if (
+            not all(item.is_finite() and item > 0 for item in (reserve.rate, reserve.billed_seconds, reserve.credits))
+            or reserve.credits != Decimal(str(locked.credits_spent))
+        ):
+            raise HappyWanBillingError("HappyWan reserve does not match wallet")
+        final = settle_reserve(reserve, provider_billed_seconds=happywan_billed_seconds)
+        if final.refund_credits:
+            amount = float(final.refund_credits)
+            balance = await session.scalar(
+                update(User).where(User.id == locked.user_id)
+                .values(credits=User.credits + amount).returning(User.credits),
+            )
+            if balance is None:
+                raise RuntimeError("HappyWan settlement user is missing")
+            await _insert_credit_ledger(
+                session, user_id=locked.user_id, delta=amount, balance_after=float(balance),
+                entry_type="happywan_duration_refund", source_type="generation",
+                source_id=str(gen_id), note="verified_neironych_usage",
+            )
+        params["happywan_billing"] = {
+            **bill, "settled": True, "actual_billed_seconds": str(final.billed_seconds),
+            "final_credits": str(final.final_credits), "refunded_credits": str(final.refund_credits),
+        }
+        fields["credits_spent"] = float(final.final_credits)
+        fields["input_params"] = json.dumps(params, ensure_ascii=False)
     wan_billing = params.get("wan30_billing")
     if (getattr(locked, "model", None) in {"wan/3-0-video", "wan/3-0-video-prime"}
             and isinstance(wan_billing, dict)

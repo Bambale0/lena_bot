@@ -1,0 +1,222 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+import pytest_asyncio
+from fastapi import HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+import api  # noqa: F401 - initialize existing runtime before DB imports
+from api.happywan_launch import HappyWanQuote
+from core.happywan_billing import calculate_reserve
+from db.happywan_repository import reserve_happywan
+from db.models import (
+    Base,
+    CreditLedgerEntry,
+    Generation,
+    GenerationType,
+    HappyWanIntent,
+    ModelCost,
+    User,
+)
+
+RATES = {"happywan": 4, "happywan__resolution=480p": 2, "happywan__resolution=720p": 4,
+         "happywan__resolution=1080p": 6}
+REQUEST = {"prompt": "A bird in fog", "duration": 3}
+
+
+@pytest_asyncio.fixture
+async def database():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(lambda sync: Base.metadata.create_all(
+            sync, tables=[model.__table__ for model in (User, Generation, ModelCost, CreditLedgerEntry, HappyWanIntent)],
+        ))
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as session:
+        owner = User(tg_id=70231, referral_code="happywan-test", credits=100)
+        session.add(owner)
+        session.add_all(ModelCost(model_key=key, credits=credits, gen_type=GenerationType.video,
+                                  display_name=key, is_active=True) for key, credits in RATES.items())
+        await session.commit()
+        owner_id = owner.id
+    try:
+        yield sessions, owner_id
+    finally:
+        await engine.dispose()
+
+
+def quote():
+    return HappyWanQuote(calculate_reserve(rate=4, output_seconds=3), "happywan__resolution=720p", ())
+
+
+@pytest.mark.asyncio
+async def test_reserve_and_replay_across_sessions(database):
+    sessions, owner = database
+    intent_id = str(uuid4())
+
+    async def take(recipe):
+        async with sessions() as session:
+            gen, fresh = await reserve_happywan(
+                session, user_id=owner, intent_id=intent_id, recipe=recipe, quote=quote(),
+                confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+            )
+            return gen.id, gen.task_id, fresh
+
+    gen_id, task_id, fresh = await take(REQUEST)
+    assert fresh and task_id == "web:happywan-ready:" + intent_id
+    assert await take(REQUEST) == (gen_id, task_id, False)
+    with pytest.raises(HTTPException) as conflict:
+        await take({**REQUEST, "prompt": "another request"})
+    assert conflict.value.status_code == 409
+    async with sessions() as session:
+        assert (await session.get(User, owner)).credits == 88
+        for model in (Generation, CreditLedgerEntry, HappyWanIntent):
+            assert await session.scalar(select(func.count()).select_from(model)) == 1
+
+
+@pytest.mark.asyncio
+async def test_rate_change_or_partial_book_cannot_move_money(database):
+    sessions, owner = database
+    async with sessions() as session:
+        row = await session.scalar(select(ModelCost).where(ModelCost.model_key == "happywan__resolution=1080p"))
+        row.is_active = False
+        await session.commit()
+        with pytest.raises(HTTPException) as error:
+            await reserve_happywan(
+                session, user_id=owner, intent_id=str(uuid4()), recipe=REQUEST,
+                quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+            )
+        assert error.value.status_code == 409
+        await session.rollback()
+        assert (await session.get(User, owner)).credits == 100
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+
+
+@pytest.mark.asyncio
+async def test_ready_job_has_single_paid_transition_and_exact_atomic_refund(database, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.happywan_billing import HappyWanBillingError
+    from db import repository as repo
+
+    sessions, owner = database
+    intent_id = str(uuid4())
+    key = str(uuid4())
+    monkeypatch.setattr(repo, "_publish_generation_update", AsyncMock())
+    monkeypatch.setattr(repo, "mirror_url", AsyncMock(side_effect=lambda url: url))
+    async with sessions() as session:
+        gen, _ = await reserve_happywan(
+            session, user_id=owner, intent_id=intent_id, recipe=REQUEST,
+            quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+        )
+        gen_id, ready = gen.id, gen.task_id
+        for expected in [True, False]:
+            assert await repo.begin_seedance_submission(
+                session, gen_id, key, f"apix-happywan-{gen_id}", "a" * 64,
+                product_model="happywan", surface="web", expected_ready_task=ready,
+            ) is expected
+        assert await repo.bind_seedance_submission_task(session, gen_id, key, "neironych:test-happywan")
+        task_id = "web:neironych:test-happywan"
+        with pytest.raises(HappyWanBillingError):
+            await repo.finish_generation(session, gen_id, "https://api.example/result.mp4",
+                                         expected_task_id=task_id)
+        await session.rollback()
+        settled = await repo.finish_generation(
+            session, gen_id, "https://api.example/result.mp4",
+            expected_task_id=task_id, happywan_billed_seconds="2.75",
+        )
+        assert settled.credits_spent == 11
+        assert await repo.finish_generation(
+            session, gen_id, "https://api.example/result.mp4",
+            expected_task_id=task_id, happywan_billed_seconds="2.75",
+        ) is None
+        assert (await session.get(User, owner)).credits == 89
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_uses_one_submit_and_binds_provider_identity(database, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from api import happywan_dispatch
+    from db import repository as repo
+
+    sessions, owner = database
+    monkeypatch.setattr(repo, "_publish_generation_update", AsyncMock())
+
+    async def provider(recipe, *, idempotency_key, submission_context):
+        assert recipe == REQUEST
+        assert idempotency_key.startswith("apix-happywan-")
+        await submission_context.before_submit(idempotency_key, "a" * 64)
+        return "demo-job-id"
+
+    request = AsyncMock(side_effect=provider)
+    monkeypatch.setattr(happywan_dispatch, "submit_happywan", request)
+    async with sessions() as session:
+        queued, _ = await reserve_happywan(
+            session, user_id=owner, intent_id=str(uuid4()), recipe=REQUEST,
+            quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+        )
+        gen_id = queued.id
+        assert await happywan_dispatch.dispatch_ready_happywan(session, queued)
+        bound = await repo.get_generation_by_id(session, gen_id)
+        assert bound.task_id == "web:neironych:demo-job-id"
+        assert not await happywan_dispatch.dispatch_ready_happywan(session, bound)
+        request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_intents_reserve_once():
+    import asyncio
+    import os
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    dsn = os.getenv("APIX_TEST_POSTGRES_URL")
+    if not dsn:
+        pytest.skip("APIX_TEST_POSTGRES_URL is required for the row-lock concurrency test")
+    endpoint = make_url(dsn)
+    if endpoint.host not in {"127.0.0.1", "localhost", "::1"} or endpoint.database != "apix_session_migration_test":
+        pytest.fail("Use only the dedicated local CI PostgreSQL")
+    schema = "happywan_" + uuid4().hex
+    admin = create_async_engine(dsn)
+    async with admin.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    engine = create_async_engine(dsn, connect_args={"server_settings": {"search_path": schema}})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions() as session:
+            owner = User(tg_id=70231, referral_code="happywan-concurrent", credits=100)
+            session.add(owner)
+            session.add_all(ModelCost(model_key=key, credits=credits, gen_type=GenerationType.video,
+                                      display_name=key, is_active=True) for key, credits in RATES.items())
+            await session.commit()
+            user_id = owner.id
+        intent_id = str(uuid4())
+
+        async def submit():
+            async with sessions() as session:
+                gen, fresh = await reserve_happywan(
+                    session, user_id=user_id, intent_id=intent_id, recipe=REQUEST,
+                    quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+                )
+                return gen.id, fresh
+
+        first, second = await asyncio.gather(submit(), submit())
+        assert first[0] == second[0]
+        assert sorted([first[1], second[1]]) == [False, True]
+        async with sessions() as session:
+            assert (await session.get(User, user_id)).credits == 88
+            assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1
+    finally:
+        await engine.dispose()
+        async with admin.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await admin.dispose()

@@ -21,6 +21,7 @@ PUBLIC_REVIEW_STATUS = "reconciliation_required"
 PRODUCT_MODELS = frozenset({
     "bytedance/seedance-2", "bytedance/seedance-2-5",
     "wan/3-0-video", "wan/3-0-video-prime",
+    "happywan",
 })
 
 

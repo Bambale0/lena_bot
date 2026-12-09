@@ -77,6 +77,7 @@ from bot.handlers import (
     assistant,
     balance,
     feed,
+    happywan,
     image_gen,
     marketplace,
     midjourney,
@@ -921,6 +922,7 @@ async def lifespan(app: FastAPI):
     dp.include_router(pinterest_flow.router)
     dp.include_router(feed.router)
     dp.include_router(image_gen.router)
+    dp.include_router(happywan.router)
     dp.include_router(video_gen.router)
     dp.include_router(music_gen.router)
     dp.include_router(midjourney.router)

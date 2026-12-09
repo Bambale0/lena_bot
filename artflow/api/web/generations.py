@@ -400,6 +400,31 @@ async def generation_detail(
     ).model_dump())
 
 
+@router.get("/happywan/generations/{generation_id}/recipe")
+async def happywan_generation_recipe(
+    generation_id: int,
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    from api.happywan_checkout import HappyWanInput
+    from api.miniapp_routes import _generation_prompt_hidden
+
+    if auth_error := _auth_required(user):
+        return auth_error
+    gen = await repo.get_generation_by_id(session, generation_id)
+    if gen is None or gen.user_id != user.id or gen.model != "happywan" or _generation_prompt_hidden(gen):
+        return error_response(404, "Recipe not found")
+    recipe = repo.parse_input_params(gen.input_params).get("happywan_recipe")
+    if not isinstance(recipe, dict):
+        return error_response(404, "Recipe not found")
+    try:
+        options = HappyWanInput.model_validate({key: value for key, value in recipe.items()
+                                                if key not in {"model", "prompt"}})
+    except ValueError:
+        return error_response(409, "Recipe unavailable")
+    return ok({"prompt": recipe.get("prompt", ""), "options": options.model_dump()})
+
+
 @router.post("/generations/{generation_id}/share")
 async def share_generation(
     generation_id: int,
@@ -656,6 +681,29 @@ async def topup_lava(
     if auth_error := _auth_required(user):
         return auth_error
     return await _call_miniapp(miniapp_topup_lava, body=body, session=session, user=user)
+
+
+@router.post("/happywan/assets")
+async def upload_happywan_asset(
+    file: UploadFile = File(...),
+    owner_id: int = Form(...),
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    from api.happywan_checkout import happywan_is_open
+    from api.kling4_assets import MAX_ASSET_BYTES, store_happywan_asset
+
+    if auth_error := _auth_required(user):
+        return auth_error
+    if owner_id != user.id:
+        return error_response(409, "Аккаунт изменился; выберите материалы заново")
+    if not await happywan_is_open(session):
+        return error_response(403, "HappyWan недоступен")
+    data = await file.read(MAX_ASSET_BYTES + 1)
+    try:
+        return ok(await store_happywan_asset(data, file.filename or "", user_id=user.id))
+    except ValueError as exc:
+        return error_response(422, str(exc))
 
 
 @router.post("/kling4/assets")
