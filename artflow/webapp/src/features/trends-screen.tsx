@@ -1,3 +1,4 @@
+import { HappyWanTrendAdmin } from "@/features/happywan-trend-admin";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronDown, ChevronUp, Eye, EyeOff, Film, Flame, FolderOpen, ImageIcon, Link2, LoaderCircle, Plus, RefreshCw, Repeat2, Upload, X } from "lucide-react";
 import { toast } from "sonner";
@@ -793,7 +794,7 @@ function TrendsScreen({ filter, loading, onFilterChange, onRefresh }: TrendsScre
     <header className="trend-shelves-header"><div><p>Готовые сценарии</p><h1>Тренды по категориям</h1><span>Откройте папку или сразу повторите понравившийся пример.</span></div><Button variant="outline" size="icon" disabled={loading || shelfLoading} onClick={refresh} aria-label="Обновить тренды"><RefreshCw className={loading || shelfLoading ? "animate-spin" : ""} /></Button></header>
     <details className="apix-help max-w-xl"><summary>Как повторить тренд</summary><p className="pb-2">Выберите пример, добавьте свои материалы, настройте доступные параметры и подтвердите стоимость перед запуском.</p></details>
     <div className="trend-kind-filters">{filters.map(({ value, label, icon: Icon }) => <button key={value} className={filter === value ? "active" : ""} onClick={() => onFilterChange(value)}><Icon />{label}</button>)}</div>
-    {isAdmin ? <div className="trend-admin-tools"><CategoryManager client={client} onChanged={refresh} catalog={adminCatalog} onCatalog={setAdminCatalog} /><TrendAdminForm client={client} categories={adminCatalog?.items || []} onCreated={refresh} /></div> : null}
+    {isAdmin ? <div className="trend-admin-tools"><CategoryManager client={client} onChanged={refresh} catalog={adminCatalog} onCatalog={setAdminCatalog} /><TrendAdminForm client={client} categories={adminCatalog?.items || []} onCreated={refresh} /><HappyWanTrendAdmin client={client} categories={adminCatalog?.items || []} onChanged={refresh} /></div> : null}
     {shelfLoading && !shelves.length ? <div className="trend-shelf-skeleton" aria-label="Загружаем категории"><i /><i /><i /></div> : null}
     {shelfError && !shelves.length ? <div className="trend-state" role="alert"><p>{shelfError}</p><Button onClick={() => void loadShelves(false)}>Попробовать снова</Button></div> : null}
     {!shelfLoading && !shelfError && !visibleShelves.length ? <div className="trend-state"><FolderOpen /><p>Категории пока пусты. Можно создать работу по своей идее.</p></div> : null}

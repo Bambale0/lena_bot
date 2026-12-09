@@ -1,11 +1,20 @@
-"""Read-only public HappyWan recipe preparation; P1 router not mounted yet."""
+"""Public HappyWan preparation and quote; P1 router not mounted yet."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from decimal import Decimal
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.happywan_checkout import happywan_is_open
+from api.happywan_curated_checkout import resolve_curated_checkout
+from api.happywan_trend_quote import QuoteSnapshot, issue_quote_token
+from api.happywan_trend_recipe import SlotId
+from api.kling4_assets import MAX_ASSET_BYTES, store_happywan_asset
 from api.miniapp_auth import get_miniapp_user
+from api.trend_assets import _asset_secret, sign_uploaded_asset
 from api.trends_routes import _get_public_trend
 from core.trends import trend_public_payload
 from db.happywan_trend_repository import load_bound_public_trend
@@ -32,3 +41,163 @@ async def prepare_happywan_trend(
         "requires_confirmation": True,
         "recipe": bound.recipe.public(),
     }
+
+
+class CheckoutBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    owner_id: int = Field(strict=True, gt=0)
+    revision: int = Field(strict=True, gt=0)
+    reader_assets: dict[SlotId, Annotated[str, Field(strict=True, min_length=20, max_length=4096)]] = Field(
+        default_factory=dict, max_length=70,
+    )
+
+
+async def authorize_public_checkout(session, trend_id, viewer_id, submitted_owner_id, revision):
+    if viewer_id != submitted_owner_id:
+        raise HTTPException(409, "Аккаунт изменился. Открой тренд заново.")
+    if not await happywan_is_open(session):
+        raise HTTPException(404, "Тренд HappyWan не найден.")
+    await _get_public_trend(session, trend_id)
+    return await load_bound_public_trend(session, trend_id, expected_revision=revision)
+
+
+@router.post("/{trend_id}/happywan/assets", status_code=201)
+async def upload_happywan_reader_asset(
+    trend_id: int, owner_id: int = Form(...), revision: int = Form(...), slot_id: str = Form(...),
+    file: UploadFile = File(...),
+    session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user),
+) -> dict:
+    bound = await authorize_public_checkout(session, trend_id, user.id, owner_id, revision)
+    slot = next((value for value in bound.recipe.slots if value.id == slot_id), None)
+    if slot is None or slot.fixed_publication_asset is not None:
+        raise HTTPException(422, "Этот слот нельзя заменить.")
+    data = await file.read(MAX_ASSET_BYTES + 1)
+    try:
+        # The slot must match the extension before persistent upload. The
+        # storage function probes the body, and checkout re-probes owner media.
+        from pathlib import Path
+
+        from api.kling4_assets import EXTENSIONS
+
+        if EXTENSIONS.get(Path(file.filename or "").suffix.lower()) != slot.kind:
+            raise ValueError("Wrong upload kind")
+        saved = await store_happywan_asset(data, file.filename or "", user_id=owner_id)
+    except ValueError as exc:
+        raise HTTPException(422, "Не удалось проверить файл для этого слота.") from exc
+    asset_id = sign_uploaded_asset(user_id=owner_id, kind=slot.kind, url=saved["url"], size=saved["size"])
+    return {"slot_id": slot_id, "asset_id": asset_id, "kind": slot.kind}
+
+
+@router.post("/{trend_id}/happywan/quote")
+async def quote_happywan_trend(
+    trend_id: int, body: CheckoutBody, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_miniapp_user),
+) -> dict:
+    bound = await authorize_public_checkout(session, trend_id, user.id, body.owner_id, body.revision)
+    checkout = await resolve_curated_checkout(session, bound, user_id=user.id, reader_assets=body.reader_assets)
+    quote = checkout.quote
+    return {
+        "revision": bound.revision,
+        "cost_credits": float(quote.reserve.credits),
+        "billable_seconds": float(quote.reserve.billed_seconds),
+        "reference_seconds": sum(quote.input_video_seconds),
+        "can_run": Decimal(str(user.credits or 0)) >= quote.reserve.credits,
+        "confirmation": issue_quote_token(_asset_secret(), QuoteSnapshot(
+            user.id, trend_id, bound.revision, body.reader_assets, quote.reserve.credits,
+        )),
+    }
+
+
+class ConfirmBody(CheckoutBody):
+    confirmation: str = Field(strict=True, min_length=64, max_length=160)
+
+
+def _confirmation_hash(body: ConfirmBody) -> str:
+    import hashlib
+    import json
+
+    return hashlib.sha256(json.dumps(
+        {"confirmation": body.confirmation, "slots": body.reader_assets},
+        sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+    ).encode("ascii")).hexdigest()
+
+
+async def _previous_receipt(session, *, trend_id, viewer_id, body):
+    # Return only a known same-owner job for precisely this request, including
+    # after quote expiry/archival. This path cannot admit or debit.
+    from db import repository as repo
+    from db.happywan_repository import canonical_intent
+    from db.models import Generation, HappyWanIntent
+
+    parts = body.confirmation.split(".")
+    if len(parts) != 4 or parts[0] != "apix-hw-trend-v1":
+        return None
+    try:
+        intent_id = canonical_intent(parts[2])
+    except HTTPException:
+        return None
+    intent = await session.get(HappyWanIntent, (viewer_id, intent_id))
+    if intent is None:
+        return None
+    generation = await session.get(Generation, intent.generation_id)
+    if generation is None or generation.user_id != viewer_id:
+        raise HTTPException(409, "Не удалось восстановить историю запуска.")
+    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
+    if not isinstance(receipt, dict) or (
+        receipt.get("trend_id") != trend_id or receipt.get("revision") != body.revision
+        or receipt.get("confirmation_hash") != _confirmation_hash(body)
+    ):
+        raise HTTPException(409, "Это подтверждение относится к другому запуску.")
+    return generation
+
+
+@router.post("/{trend_id}/happywan/run", status_code=202)
+async def run_happywan_trend(
+    trend_id: int, body: ConfirmBody, session: AsyncSession = Depends(get_session),
+    user: User = Depends(get_miniapp_user),
+) -> dict:
+    return await admit_happywan_trend(trend_id, body, session, user, surface="miniapp")
+
+
+async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, *, surface: str) -> dict:
+    from api.happywan_trend_quote import quote_token_intent
+    from api.miniapp_routes import MAX_CONCURRENT, _gen_out
+    from api.trends_routes import _lock_public_trend_category
+    from db.happywan_repository import reserve_happywan
+    from db.models import UserPrompt
+
+    if user.id != body.owner_id:
+        raise HTTPException(409, "Аккаунт изменился. Открой тренд заново.")
+    previous = await _previous_receipt(session, trend_id=trend_id, viewer_id=user.id, body=body)
+    if previous is not None:
+        return {"task": _gen_out(previous).model_dump(mode="json"), "replayed": True}
+    bound = await authorize_public_checkout(session, trend_id, user.id, body.owner_id, body.revision)
+    checkout = await resolve_curated_checkout(session, bound, user_id=user.id, reader_assets=body.reader_assets)
+    quote = checkout.quote
+    try:
+        intent_id = quote_token_intent(_asset_secret(), body.confirmation, QuoteSnapshot(
+            user.id, trend_id, bound.revision, body.reader_assets, quote.reserve.credits,
+        ))
+    except ValueError as exc:
+        raise HTTPException(409, "Проверь актуальные материалы и цену и подтверди запуск заново.") from exc
+
+    async def recheck():
+        current = await load_bound_public_trend(session, trend_id, expected_revision=bound.revision, lock=True)
+        trend = await session.get(UserPrompt, trend_id)
+        await _lock_public_trend_category(session, trend)
+        if current.recipe != bound.recipe or any(
+            handle not in current.fixed_assets or current.fixed_assets[handle].digest != digest
+            for handle, digest in checkout.publication_assets.items()
+        ):
+            raise HTTPException(409, "Рецепт или права на материалы изменились. Кредиты не списаны.")
+
+    generation, created = await reserve_happywan(
+        session, user_id=user.id, intent_id=intent_id, recipe=checkout.recipe, quote=quote,
+        confirmed_credits=quote.reserve.credits, surface=surface, max_active_generations=MAX_CONCURRENT,
+        curated_receipt={
+            "trend_id": trend_id, "revision": bound.revision, "confirmation_hash": _confirmation_hash(body),
+            "publication_assets": checkout.publication_assets,
+        },
+        recheck_curated_grants=recheck,
+    )
+    return {"task": _gen_out(generation).model_dump(mode="json"), "replayed": not created}

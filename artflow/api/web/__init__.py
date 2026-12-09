@@ -31,6 +31,8 @@ install_web_schema_prompt_privacy()
 install_password_rate_limit(auth)
 install_referral_reward_policy(repo)
 
+from api.web import happywan_trends
+
 router = APIRouter()
 router.include_router(health.router)
 router.include_router(auth.router)
@@ -38,6 +40,7 @@ router.include_router(landing.router)
 router.include_router(me.router)
 router.include_router(models.router)
 router.include_router(generations.router)
+router.include_router(happywan_trends.router)
 router.include_router(minimax_h3_uploads.router)
 router.include_router(seedance25_uploads.router)
 router.include_router(suno_source_audio.router)

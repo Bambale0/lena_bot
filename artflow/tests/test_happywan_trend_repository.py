@@ -67,7 +67,7 @@ async def test_publication_requires_exact_scope_rights_kind_and_revision(pg_sess
         session.add_all((target, unrelated))
         await session.flush()
         grant = HappyWanTrendAsset(
-            trend_id=unrelated.id, id=fixed, kind="video", digest="a" * 64, byte_size=10,
+            trend_id=unrelated.id, id=fixed, kind="video", digest="a" * 64, byte_size=10, media_type="video/mp4",
             rights_confirmed=True, granted_by_user_id=owner.id,
         )
         session.add(grant)
@@ -80,7 +80,7 @@ async def test_publication_requires_exact_scope_rights_kind_and_revision(pg_sess
         await session.rollback()
 
         target_grant = HappyWanTrendAsset(
-            trend_id=target_id, id=fixed, kind="video", digest="a" * 64, byte_size=10,
+            trend_id=target_id, id=fixed, kind="video", digest="a" * 64, byte_size=10, media_type="video/mp4",
             rights_confirmed=True, granted_by_user_id=owner_id,
         )
         session.add(target_grant)

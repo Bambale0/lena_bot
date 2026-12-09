@@ -17,6 +17,12 @@ from api.public_files import UPLOAD_ROOT
 # The production app already mounts /app/data as a persistent volume, separate
 # from both public upload mounts. This directory must never be mounted by nginx.
 PUBLICATION_ROOT = Path("data/happywan-trend-assets")
+_MEDIA_TYPES = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+    ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+    ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+    ".flac": "audio/flac", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +31,7 @@ class NewPublicationAsset:
     kind: MediaKind
     digest: str
     byte_size: int
+    media_type: str
 
 
 def _root() -> Path:
@@ -93,7 +100,7 @@ async def stage_new_publication_asset(
     except Exception:
         path.unlink(missing_ok=True)
         raise
-    return NewPublicationAsset(asset_id, kind, hashlib.sha256(data).hexdigest(), len(data))
+    return NewPublicationAsset(asset_id, kind, hashlib.sha256(data).hexdigest(), len(data), _MEDIA_TYPES[extension])
 
 
 async def verify_private_publication_asset(

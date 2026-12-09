@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -51,6 +52,8 @@ async def get_happywan_intent_generation(
 async def reserve_happywan(
     session: AsyncSession, *, user_id: int, intent_id: str, recipe: dict[str, Any],
     quote: HappyWanQuote, confirmed_credits: Decimal | None, surface: str, max_active_generations: int,
+    curated_receipt: dict[str, Any] | None = None,
+    recheck_curated_grants: Callable[[], Awaitable[None]] | None = None,
 ) -> tuple[Generation, bool]:
     """One user-row lock serializes confirmed intents and wallet changes.
 
@@ -74,6 +77,11 @@ async def reserve_happywan(
             raise RuntimeError("HappyWan intent lost its generation")
         await session.commit()
         return generation, False
+
+    if (curated_receipt is None) != (recheck_curated_grants is None):
+        raise ValueError("Curated admission requires its transactional publication guard")
+    if recheck_curated_grants is not None:
+        await recheck_curated_grants()
 
     price_result = await session.scalars(
         select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS))
@@ -106,9 +114,13 @@ async def reserve_happywan(
             "settled": False,
         },
     }
+    if curated_receipt is not None:
+        params["hidden_prompt"] = True
+        params["happywan_curated"] = curated_receipt
     gen = Generation(
         user_id=user_id, model=HAPPYWAN_MODEL, gen_type=GenerationType.video,
-        prompt=payload["prompt"], credits_spent=float(current.credits), status=GenerationStatus.pending,
+        prompt="Закрытый сценарий HappyWan" if curated_receipt is not None else payload["prompt"],
+        credits_spent=float(current.credits), status=GenerationStatus.pending,
         input_params=json.dumps(params, ensure_ascii=False),
         task_id=("web:" if surface == "web" else "") + READY_PREFIX + intent_id,
     )

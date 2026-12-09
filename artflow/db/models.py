@@ -1190,6 +1190,7 @@ class HappyWanTrendAsset(Base):
     kind: Mapped[str] = mapped_column(String(5), nullable=False)
     digest: Mapped[str] = mapped_column(String(64), nullable=False)
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    media_type: Mapped[str] = mapped_column(String(32), nullable=False)
     rights_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False)
     granted_by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

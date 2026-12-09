@@ -237,9 +237,13 @@ async def probe_local_media(path: Path, kind: MediaKind, *, private_publication:
     if kind == MediaKind.IMAGE:
         return await asyncio.to_thread(_probe_image, path)
     if kind == MediaKind.VIDEO:
-        return await asyncio.to_thread(_probe_video_sync, path, private_publication=private_publication)
+        if private_publication:
+            return await asyncio.to_thread(_probe_video_sync, path, private_publication=True)
+        return await asyncio.to_thread(_probe_video_sync, path)
     if kind == MediaKind.AUDIO:
-        return await asyncio.to_thread(_probe_audio_sync, path, private_publication=private_publication)
+        if private_publication:
+            return await asyncio.to_thread(_probe_audio_sync, path, private_publication=True)
+        return await asyncio.to_thread(_probe_audio_sync, path)
     return MediaProbe()
 
 

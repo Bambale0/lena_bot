@@ -154,6 +154,7 @@ export interface TrendUserField {
 
 export interface TrendItem {
   id: number;
+  studio?: "happywan-curated";
   kind: "image" | "video";
   title: string;
   description?: string;

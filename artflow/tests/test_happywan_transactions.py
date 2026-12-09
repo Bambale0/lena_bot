@@ -220,3 +220,38 @@ async def test_postgres_concurrent_intents_reserve_once():
         async with admin.begin() as conn:
             await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
         await admin.dispose()
+
+
+@pytest.mark.asyncio
+async def test_curated_grant_guard_runs_before_debit_and_private_prompt_is_sealed(database):
+    from unittest.mock import AsyncMock
+
+    from api.miniapp_routes import _gen_out
+
+    sessions, owner = database
+    snapshot = {"trend_id": 7, "revision": 3, "publication_assets": {}}
+    intent = str(uuid4())
+    async with sessions() as session:
+        arguments = {
+            "user_id": owner, "intent_id": intent, "recipe": REQUEST, "quote": quote(),
+            "confirmed_credits": Decimal("12"), "surface": "web", "max_active_generations": 4,
+            "curated_receipt": snapshot,
+        }
+        guard = AsyncMock(side_effect=HTTPException(409, "Publication rights revoked"))
+        with pytest.raises(HTTPException) as exception:
+            await reserve_happywan(session, **arguments, recheck_curated_grants=guard)
+        assert exception.value.status_code == 409
+        await session.rollback()
+        assert (await session.get(User, owner)).credits == 100
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+
+        guard.side_effect = None
+        gen, fresh = await reserve_happywan(session, **arguments, recheck_curated_grants=guard)
+        public = _gen_out(gen)
+        assert fresh and public.prompt_hidden and not public.prompt
+        assert REQUEST["prompt"] not in str(public.model_dump())
+        assert (await session.get(User, owner)).credits == 88
+        guard.side_effect = HTTPException(409, "Publication rights revoked")
+        repeated, fresh = await reserve_happywan(session, **arguments, recheck_curated_grants=guard)
+        assert not fresh and repeated.id == gen.id
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1

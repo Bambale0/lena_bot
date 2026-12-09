@@ -27,7 +27,9 @@ async def dispatch_ready_happywan(session, gen) -> bool:
     gen_id = gen.id
     user_id = gen.user_id
     surface = "web" if expected.startswith("web:") else "telegram"
-    recipe = repo.parse_input_params(gen.input_params).get("happywan_recipe")
+    params = repo.parse_input_params(gen.input_params)
+    recipe = params.get("happywan_recipe")
+    curated = params.get("happywan_curated")
     request_id = str(uuid4())
     await session.commit()
 
@@ -44,7 +46,17 @@ async def dispatch_ready_happywan(session, gen) -> bool:
     try:
         if not isinstance(recipe, dict):
             raise ValueError("HappyWan queue missing verified recipe")
-        await measure_owned_references(build_happywan_payload(recipe), user_id=user_id)
+        if curated is None:
+            await measure_owned_references(build_happywan_payload(recipe), user_id=user_id)
+        elif isinstance(curated, dict):
+            from api.happywan_curated_dispatch import prepare_curated_dispatch
+
+            recipe = await prepare_curated_dispatch(
+                session, generation_id=gen_id, user_id=user_id, recipe=recipe, receipt=curated,
+            )
+            await session.commit()
+        else:
+            raise ValueError("HappyWan queue has invalid curated provenance")
         task_id = await submit_happywan(
             recipe, idempotency_key=f"apix-happywan-{gen_id}", submission_context=context,
         )

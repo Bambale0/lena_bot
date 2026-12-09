@@ -25,6 +25,7 @@ def upgrade() -> None:
         sa.Column("kind", sa.String(5), nullable=False),
         sa.Column("digest", sa.String(64), nullable=False),
         sa.Column("byte_size", sa.Integer, nullable=False),
+        sa.Column("media_type", sa.String(32), nullable=False),
         sa.Column("rights_confirmed", sa.Boolean, nullable=False),
         sa.Column("granted_by_user_id", sa.Integer, sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),

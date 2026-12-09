@@ -1,6 +1,9 @@
 """Curated HappyWan trend editor endpoints; included by the completed P1 rollout."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -14,7 +17,14 @@ from api.miniapp_auth import get_miniapp_user
 from api.trends_routes import _require_admin, _validate_preview_url
 from core.trends import DEFAULT_TREND_CATEGORY, build_trend_tags, mirror_trend_category_tag
 from db.happywan_trend_repository import stage_publication
-from db.models import HappyWanTrendAsset, PromptCategory, PromptStatus, User, UserPrompt
+from db.models import (
+    HappyWanTrendAsset,
+    HappyWanTrendPublication,
+    PromptCategory,
+    PromptStatus,
+    User,
+    UserPrompt,
+)
 from db.session import get_session
 from db.trend_category_repository import require_existing_trend_category
 
@@ -101,7 +111,7 @@ async def upload_happywan_publication_asset(
     await _lock_draft(session, trend_id)
     session.add(HappyWanTrendAsset(
         trend_id=trend_id, id=obj.id, kind=obj.kind.value, digest=obj.digest,
-        byte_size=obj.byte_size, rights_confirmed=True, granted_by_user_id=actor_id,
+        byte_size=obj.byte_size, media_type=obj.media_type, rights_confirmed=True, granted_by_user_id=actor_id,
     ))
     await session.commit()
     return {"asset_id": obj.id, "kind": obj.kind.value}
@@ -123,3 +133,37 @@ async def publish_happywan_trend(
     trend.is_public = True
     await session.commit()
     return {"id": trend_id, "revision": revision, "publication": body.recipe.public()}
+
+
+@router.get("/{trend_id}")
+async def get_happywan_draft(
+    trend_id: int, session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user),
+) -> dict:
+    _require_admin(user)
+    trend = await session.scalar(select(UserPrompt).where(UserPrompt.id == trend_id, UserPrompt.model == HAPPYWAN_MODEL))
+    if trend is None:
+        raise HTTPException(404, "Черновик тренда HappyWan не найден.")
+    publication = await session.scalar(
+        select(HappyWanTrendPublication).where(HappyWanTrendPublication.trend_id == trend_id)
+        .order_by(HappyWanTrendPublication.revision.desc()).limit(1),
+    )
+    return {"id": trend.id, "title": trend.title, "description": trend.description, "preview_url": trend.preview_url,
+            "revision": publication.revision if publication else 0, "recipe": publication.recipe if publication else None,
+            "private": not trend.is_public}
+
+
+@router.post("/{trend_id}/assets/{asset_id}/revoke")
+async def revoke_happywan_grant(
+    trend_id: int, asset_id: UUID, session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user),
+) -> dict:
+    _require_admin(user)
+    await _lock_draft(session, trend_id)
+    row = await session.scalar(select(HappyWanTrendAsset).where(
+        HappyWanTrendAsset.trend_id == trend_id, HappyWanTrendAsset.id == str(asset_id),
+    ).with_for_update().execution_options(populate_existing=True))
+    if row is None:
+        raise HTTPException(404, "Разрешение этого тренда не найдено.")
+    if row.revoked_at is None:
+        row.revoked_at = datetime.now(timezone.utc)
+    await session.commit()
+    return {"ok": True}

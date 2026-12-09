@@ -11,6 +11,7 @@ import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt
 import { canReopenPayment, paymentFromResponse, paymentResolution, type RepeatPayment, type PaymentProvider } from "@/features/feed-repeat-payment";
 import { isPinterestServiceTrend } from "@/features/pinterest-service";
 import { openPinterestService } from "@/features/pinterest-service-runner";
+import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import type { GenerationTask, TrendItem, TrendUserField } from "@/lib/types";
 import { notifyHaptic, openExternalUrl, readStartParam, readTelegramInitData } from "@/lib/telegram";
 import { clearPendingTrendRun, parseRecoverableTrendRuns, readPendingTrendRun, savePendingTrendRun, trendRunNeedsReadOnlyRecovery, TREND_RUN_UNCERTAIN_MESSAGE, type PendingTrendRun, type RecoverableTrendRun } from "@/lib/trend-run-recovery";
@@ -161,6 +162,7 @@ function TrendRunnerPortal() {
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
   const previousBalance = useRef(balance);
   const [trend, setTrend] = useState<TrendPublic | null>(null);
+  const [curatedTrend, setCuratedTrend] = useState<TrendPublic | null>(null);
   const [phase, setPhase] = useState<RunnerPhase>("idle");
   const [error, setError] = useState("");
   const [pendingRun, setPendingRun] = useState<PendingTrendRun | null>(null);
@@ -247,7 +249,7 @@ function TrendRunnerPortal() {
 
   useLayoutEffect(() => subscribePaymentAccessRevoked(actorId => {
     if (paymentOwner.current !== actorId && previousBalance.current?.actorId !== actorId) return;
-    resetRunner(); setTrend(null); setTaskOpen(false); setSelectedTask(null);
+    resetRunner(); setTrend(null); setCuratedTrend(null); setTaskOpen(false); setSelectedTask(null);
   }), [resetRunner]);
 
   const showTrend = useCallback((next: TrendPublic) => {
@@ -257,6 +259,8 @@ function TrendRunnerPortal() {
       return;
     }
     resetRunner();
+    setCuratedTrend(next.studio === "happywan-curated" ? next : null);
+    if (next.studio === "happywan-curated") { setTrend(null); return; }
     if (isPinterestServiceTrend(next)) {
       // Pinterest is a standalone service, not a paid /trends/{id}/run.
       // Always use the standalone service with its validated quote and routes.
@@ -963,6 +967,11 @@ function TrendRunnerPortal() {
             </div>
         ) : null}
       </Sheet>
+
+      {curatedTrend ? <HappyWanCuratedTrend key={curatedTrend.id} id={curatedTrend.id} request={apiJson}
+        onClose={() => setCuratedTrend(null)} onTask={task => {
+          setCuratedTrend(null); setSelectedTask(task); setTaskOpen(true);
+        }} /> : null}
 
       <TaskDetailSheet
         task={selectedTask}

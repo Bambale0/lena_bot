@@ -102,7 +102,7 @@ async def assemble_authorized_recipe(
     required = {s.id for s in recipe.slots if s.fixed_publication_asset is None and s.required}
     if not required <= set(reader_assets) <= reader_slots:
         raise ValueError("Заполни свои обязательные слоты; фиксированные материалы заменять нельзя")
-    if any(not isinstance(handle, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{20,128}", handle)
+    if any(not isinstance(handle, str) or not re.fullmatch(r"[a-zA-Z0-9._-]{20,4096}", handle)
            for handle in reader_assets.values()):
         raise ValueError("Загрузи материалы в студии; прямые ссылки не принимаются")
     for kind in CAP:
