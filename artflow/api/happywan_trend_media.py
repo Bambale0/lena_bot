@@ -103,10 +103,8 @@ async def stage_new_publication_asset(
     return NewPublicationAsset(asset_id, kind, hashlib.sha256(data).hexdigest(), len(data), _MEDIA_TYPES[extension])
 
 
-async def verify_private_publication_asset(
-    *, trend_id: int, asset_id: str, digest: str, byte_size: int, kind: MediaKind,
-) -> tuple[Path, MediaProbe]:
-    """Used only after a current DB grant is matched to its publication and kind."""
+async def verify_private_publication_blob(*, trend_id: int, asset_id: str, digest: str, byte_size: int) -> Path:
+    """Check the immutable byte identity already tied to a current scoped DB grant."""
     path = _private_asset_path(trend_id, asset_id)
     if not (
         re.fullmatch(r"[a-f0-9]{64}", digest) and 0 < byte_size <= MAX_ASSET_BYTES
@@ -114,6 +112,13 @@ async def verify_private_publication_asset(
         and await asyncio.to_thread(_sha256_file, path) == digest
     ):
         raise ValueError("Разрешённый материал тренда недоступен.")
+    return path
+
+
+async def verify_private_publication_asset(
+    *, trend_id: int, asset_id: str, digest: str, byte_size: int, kind: MediaKind,
+) -> tuple[Path, MediaProbe]:
+    path = await verify_private_publication_blob(trend_id=trend_id, asset_id=asset_id, digest=digest, byte_size=byte_size)
     probe = await probe_local_media(path, kind, private_publication=True)
     _validate_probe(kind, probe)
     return path, probe

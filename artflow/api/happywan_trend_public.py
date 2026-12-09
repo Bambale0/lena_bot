@@ -217,10 +217,12 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         raise HTTPException(409, "Проверь актуальные материалы и цену и подтверди запуск заново.") from exc
 
     async def recheck():
-        current = await load_bound_public_trend(session, trend_id, expected_revision=bound.revision, lock=True)
+        original_category = (await _get_public_trend(session, trend_id)).trend_category_id
         trend = await session.get(UserPrompt, trend_id)
         await _lock_public_trend_category(session, trend)
-        if current.recipe != bound.recipe or any(
+        current = await load_bound_public_trend(session, trend_id, expected_revision=bound.revision, lock=True)
+        current_category = (await session.get(UserPrompt, trend_id)).trend_category_id
+        if original_category != current_category or current.recipe != bound.recipe or any(
             handle not in current.fixed_assets or current.fixed_assets[handle].digest != digest
             for handle, digest in checkout.publication_assets.items()
         ):

@@ -10,8 +10,7 @@ from starlette.responses import FileResponse
 
 from api.happywan_curated_dispatch import FETCH_PREFIX
 from api.happywan_trend_fetch import SupplierAssetScope, supplier_fetch_matches
-from api.happywan_trend_media import verify_private_publication_asset
-from api.media_gateway import MediaKind
+from api.happywan_trend_media import verify_private_publication_blob
 from api.trend_assets import _asset_secret
 from api.trends_routes import _get_public_trend
 from db import repository as repo
@@ -58,9 +57,8 @@ async def fetch_happywan_fixed_media(
         grant = bound.fixed_assets.get(asset_id)
         if grant is None or grant.digest != digest:
             raise missing
-        path, _ = await verify_private_publication_asset(
-            trend_id=scope.trend_id, asset_id=asset_id, digest=digest,
-            byte_size=grant.byte_size, kind=MediaKind(grant.kind),
+        path = await verify_private_publication_blob(
+            trend_id=scope.trend_id, asset_id=asset_id, digest=digest, byte_size=grant.byte_size,
         )
     except (HTTPException, ValueError, OSError) as exc:
         raise missing from exc

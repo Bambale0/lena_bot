@@ -51,3 +51,38 @@ test("HappyWan restored trend does not launch on open and retries the same confi
   expect(sent[0]).toEqual(sent[1]);
   expect(sent[0]).toEqual({ owner_id: 8, revision: 3, reader_assets: { own: "only-current-account-fixture" }, confirmation: "signed-confirmation-fixture" });
 });
+
+test("Telegram opens curated HappyWan without calling the legacy paid trend route", async ({ page }) => {
+  const trend = { id: 77, kind: "video", title: "Тренд движения", studio: "happywan-curated" };
+  let paidCalls = 0;
+  let opens = 0;
+  await page.addInitScript(() => {
+    const issued = new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), hash: "curated-fixture" });
+    window.Telegram = { WebApp: { initData: issued.toString(), ready() {}, expand() {}, initDataUnsafe: { user: { id: 8 } } } } as any;
+  });
+  await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({
+    contentType: "application/javascript", body: "",
+  }));
+  await page.route("**/api/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    const json = (value: unknown) => route.fulfill({ json: value });
+    if (path.endsWith("/me")) return json({ id: 8, tg_id: 8, full_name: "Тест", credits: 100, language: "ru" });
+    if (path.endsWith("/trends/runs/recoverable")) return json({ runs: [] });
+    if (path.endsWith("/trends/77")) return json(trend);
+    if (path.endsWith("/trends/77/happywan/prepare")) {
+      opens += 1;
+      expect(route.request().headers()["x-telegram-init-data"]).toContain("hash=curated-fixture");
+      return json({ revision: 1, owner_id: 8, requires_confirmation: true, trend,
+        recipe: { duration: 5, resolution: "720p", aspect_ratio: "9:16",
+          slots: [{ id: "image", kind: "image", title: "Своё фото", replaceable: true, required: true }] } });
+    }
+    if (path.endsWith("/run") || path.endsWith("/quote") || path.endsWith("/checkout")) paidCalls += 1;
+    return json([]);
+  });
+  await page.goto("/?tgWebAppData=test&startapp=trend_77");
+  const dialog = page.getByRole("dialog", { name: "Тренд движения" });
+  await expect(dialog.getByLabel("Загрузить: Своё фото")).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Проверить цену" })).toBeDisabled();
+  expect(opens).toBe(1);
+  expect(paidCalls).toBe(0);
+});

@@ -63,6 +63,18 @@ async def reserve_happywan(
     intent_id = canonical_intent(intent_id)
     payload = build_happywan_payload(recipe)
     payload_hash = _payload_hash(payload)
+    if (curated_receipt is None) != (recheck_curated_grants is None):
+        raise ValueError("Curated admission requires its transactional publication guard")
+    if recheck_curated_grants is not None:
+        # Legacy trend admissions lock the active category before touching the
+        # wallet. Match that ordering to avoid a category↔wallet deadlock. A
+        # previously committed immutable receipt remains readable after revoke.
+        previous = await get_happywan_intent_generation(session, user_id=user_id, intent_id=intent_id, recipe=recipe)
+        if previous is not None:
+            await session.commit()
+            return previous, False
+        await recheck_curated_grants()
+
     owner = await session.scalar(
         select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True),
     )
@@ -77,11 +89,6 @@ async def reserve_happywan(
             raise RuntimeError("HappyWan intent lost its generation")
         await session.commit()
         return generation, False
-
-    if (curated_receipt is None) != (recheck_curated_grants is None):
-        raise ValueError("Curated admission requires its transactional publication guard")
-    if recheck_curated_grants is not None:
-        await recheck_curated_grants()
 
     price_result = await session.scalars(
         select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS))
