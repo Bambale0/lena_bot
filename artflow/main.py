@@ -43,6 +43,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api import comet_fallback, nexus_image_adapter
 from api.comet_client import close_client, get_client
+from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
+from api.happywan_fixed_media_routes import router as happywan_fixed_media_router
+from api.happywan_trend_admin import router as happywan_trend_admin_router
+from api.happywan_trend_public import router as happywan_trend_router
 from api.kie_webhook import (
     extract_error,
     extract_result_urls,
@@ -1080,6 +1084,10 @@ UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount(settings.STATIC_UPLOAD_URL_PATH, UploadStaticFiles(directory=str(UPLOAD_ROOT)), name="static_upload")
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
+app.include_router(happywan_trend_admin_router)
+app.include_router(happywan_trend_router)
+app.include_router(happywan_fixed_media_router)
+logging.getLogger("uvicorn.access").addFilter(HideSupplierFetchAccessLog())
 app.include_router(realtime_router)
 app.include_router(web_router, prefix="/api/web")
 

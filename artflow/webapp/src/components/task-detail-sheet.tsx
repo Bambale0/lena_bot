@@ -1,3 +1,4 @@
+import { reopenCuratedHappyWan } from "@/lib/happywan-trend-nav";
 import { Copy, ExternalLink, Library, RefreshCw, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
@@ -170,6 +171,10 @@ function TaskDetailSheet({
           </dl>
         </details>
 
+        {task.curated_trend_id ? <Button type="button" variant="outline" onClick={() => {
+          onOpenChange(false);
+          reopenCuratedHappyWan(task.curated_trend_id!, task.id);
+        }}>Открыть рецепт тренда</Button> : null}
         {promptVisible ? (
           <details className="apix-help rounded-lg border border-border px-2.5">
             <summary>Промпт</summary>

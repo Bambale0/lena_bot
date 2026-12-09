@@ -186,6 +186,7 @@ def trend_public_payload(prompt: UserPrompt) -> dict[str, Any]:
         "category_emoji": category["emoji"],
         "title": prompt.title,
         "description": prompt.description,
+        **({"studio": "happywan-curated"} if getattr(prompt, "model", None) == "happywan" else {}),
         "user_photo_hint": "Загрузите одно чёткое фото. Остальные настройки тренда уже сохранены.",
         "user_fields": trend_user_fields(prompt),
         "preview_url": prompt.preview_url,

@@ -96,6 +96,7 @@ export interface GenerationTask {
   prompt?: string;
   prompt_hidden?: boolean;
   prompt_actions_allowed?: boolean;
+  curated_trend_id?: number | null;
   status: GenerationStatus;
   result_url?: string | null;
   result_urls?: string[];
@@ -154,6 +155,7 @@ export interface TrendUserField {
 
 export interface TrendItem {
   id: number;
+  studio?: "happywan-curated";
   kind: "image" | "video";
   title: string;
   description?: string;
