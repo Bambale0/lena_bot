@@ -2896,6 +2896,32 @@ async def list_image_models(
     return sorted(result, key=lambda item: (order.get(item.key, 10_000), item.display_name.lower()))
 
 
+def _happywan_catalog_card(model_costs: list[Any]) -> ModelInfo | None:
+    from api.happywan_contract import HAPPYWAN_MODEL
+    from api.happywan_launch import validate_happywan_tariffs
+
+    if not settings.NEIRONYCH_API_KEY.strip():
+        return None
+    try:
+        tariffs = validate_happywan_tariffs(model_costs)
+    except ValueError:
+        return None
+    resolutions = ["480p", "720p", "1080p"]
+    durations = [2, 5, 10, 15, 30, 45]
+    modes = ["text"]  # HappyWan's dedicated Studio owns reference/edit controls.
+    rates = {quality: float(tariffs[f"happywan__resolution={quality}"].credits)
+             for quality in resolutions}
+    return ModelInfo(
+        key=HAPPYWAN_MODEL, display_name=tariffs[HAPPYWAN_MODEL].display_name,
+        credits=rates["720p"], modes=modes, is_per_second=True, credits_per_sec=rates["720p"],
+        aspect_ratios=["adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"],
+        aspect_ratio_modes=modes, quality_options=[{"value": q, "label": q} for q in resolutions],
+        counts=[], has_quality=True, resolutions=resolutions, durations=durations, max_refs=50,
+        supports_video_input=True,
+        price_table={quality: {d: rate * d for d in durations} for quality, rate in rates.items()},
+    )
+
+
 @router.get("/models/video", response_model=list[ModelInfo])
 async def list_video_models(
     session: AsyncSession = Depends(get_session),
@@ -2941,26 +2967,8 @@ async def list_video_models(
             video_input_prices={str(k): float(v) for k, v in (caps.get("video_input_prices") or {}).items()},
             price_table=price_table,
         ))
-    if settings.NEIRONYCH_API_KEY.strip():
-        from api.happywan_contract import HAPPYWAN_MODEL
-        from api.happywan_launch import validate_happywan_tariffs
-
-        try:
-            happywan_tariffs = validate_happywan_tariffs(model_costs)
-        except ValueError:
-            happywan_tariffs = None
-        if happywan_tariffs is not None:
-            resolutions = ["480p", "720p", "1080p"]
-            base = happywan_tariffs[HAPPYWAN_MODEL]
-            rates = {quality: float(happywan_tariffs[f"happywan__resolution={quality}"].credits)
-                     for quality in resolutions}
-            result.append(ModelInfo(
-                key=HAPPYWAN_MODEL, display_name=base.display_name, credits=rates["720p"],
-                modes=["text"], is_per_second=True, credits_per_sec=rates["720p"],
-                resolutions=resolutions, durations=[2, 5, 10, 15, 30, 45], max_refs=50,
-                price_table={quality: {d: rate * d for d in (2, 5, 10, 15, 30, 45)}
-                             for quality, rate in rates.items()},
-            ))
+    if (happywan := _happywan_catalog_card(model_costs)) is not None:
+        result.append(happywan)
     order = {key: idx for idx, key in enumerate(_VIDEO_MODEL_ORDER)}
     return sorted(result, key=lambda item: (order.get(item.key, 10_000), item.display_name.lower()))
 
@@ -3027,7 +3035,10 @@ async def public_models_summary(
     """Public model summary for the landing page."""
     model_costs = await visible_model_costs(session, await repo.get_all_model_costs(session))
     public_model_costs = [mc for mc in model_costs if not _is_midjourney_model(mc.model_key)]
-    return _landing_models_payload(public_model_costs)
+    result = _landing_models_payload(public_model_costs)
+    if (happywan := _happywan_catalog_card(model_costs)) is not None:
+        result["video"].append(happywan.display_name)
+    return result
 
 
 @router.get("/public/feed/{gen_id}")

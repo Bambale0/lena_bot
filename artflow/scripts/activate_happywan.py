@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from api.happywan_contract import HAPPYWAN_MODEL
 from api.happywan_launch import HAPPYWAN_TARIFF_KEYS, get_happywan_quote, validate_happywan_tariffs
+from api.miniapp_routes import list_video_models, public_models_summary
 from api.neironych_seedance import NeironychSeedanceClient
 from core.config import settings
 from core.model_cost_admin import update_model_cost
@@ -62,7 +63,7 @@ async def catalog_check():
 
 async def change(session, *, mode):
     query = select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS)).order_by(ModelCost.id)
-    if mode == "enable":
+    if mode in {"enable", "disable"}:
         query = query.with_for_update()
     costs = (await session.execute(query)).scalars().all()
     base = approved_costs(costs)
@@ -72,6 +73,12 @@ async def change(session, *, mode):
         await update_model_cost(session, base.id, {"is_active": True})
         await session.refresh(base)
         action = "enabled"
+    if mode == "disable":
+        if previous:
+            await update_model_cost(session, base.id, {"is_active": False})
+            await session.refresh(base)
+        return {"previous": previous, "active": base.is_active,
+                "action": "disabled" if previous else "already_disabled"}
     if base.is_active:
         async def read_costs(_keys):
             return costs
@@ -88,8 +95,18 @@ async def change(session, *, mode):
 
 async def main(args):
     async with AsyncSessionLocal() as session, session.begin():
-        await catalog_check()
+        if args.mode != "disable":
+            await catalog_check()
         result = await change(session, mode=args.mode)
+        if args.mode == "enable":
+            cards = await list_video_models(session=session, user=None)
+            card = next((item for item in cards if item.key == HAPPYWAN_MODEL), None)
+            landing = await public_models_summary(session=session)
+            if (card is None or card.display_name not in landing["video"]
+                    or card.price_table.get("480p", {}).get(2) != 4
+                    or card.price_table.get("720p", {}).get(2) != 8
+                    or card.price_table.get("1080p", {}).get(2) != 12):
+                raise ValueError("HappyWan catalog failed non-admin readiness; activation rolled back")
     print(json.dumps({"model": HAPPYWAN_MODEL, "credits_per_second": [2, 4, 6],
                       "operator": args.operator, "run": args.run_id,
                       "sha": args.sha, "mode": args.mode, **result}, sort_keys=True))
@@ -97,7 +114,7 @@ async def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("preview", "enable"))
+    parser.add_argument("mode", choices=("preview", "enable", "disable"))
     parser.add_argument("--operator", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--sha", required=True)
