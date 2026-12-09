@@ -107,10 +107,12 @@ from api.miniapp_routes import (
 )
 from api.public_files import save_public_file
 from api.reference_availability import inspect_local_photo_reference
+from api.retention_owned_upload import write_observed_upload
 from api.web.deps import error_response, get_web_user_or_none, ok
 from api.web.schemas import GenerationCard
 from db import repository as repo
-from db.session import get_session
+from db.retention_observations import observation_enabled_for, observe_upload
+from db.session import AsyncSessionLocal, get_session
 
 router = APIRouter(tags=["web"])
 
@@ -530,7 +532,14 @@ async def _save_uploaded_generation_media(file: UploadFile, user) -> dict | Resp
     error, media_kind = _file_upload_error_or_kind(data, file.content_type)
     if error:
         return error_response(413 if "too large" in error.lower() else 422, error)
-    url = save_public_file(data, file.content_type, subdir="miniapp")
+    if observation_enabled_for(user.id):
+        url, receipt = await asyncio.to_thread(write_observed_upload, data, file.content_type)
+        # No client response before the receipt commits. A crash or failure
+        # can leave an unregistered file, which remains ineligible (never sweep).
+        async with AsyncSessionLocal() as receipt_session, receipt_session.begin():
+            await observe_upload(receipt_session, user.id, receipt)
+    else:
+        url = save_public_file(data, file.content_type, subdir="miniapp")
     return ok({"url": url, "kind": media_kind, "content_type": file.content_type, "size": len(data)})
 
 

@@ -50,6 +50,7 @@ from db.models import (
     WithdrawalStatus,
 )
 from db.payment_reporting import net_paid_amount_expr
+from db.retention_observations import observation_enabled_for, observe_publication
 from db.repeat_lookup import parse_input_params
 
 logger = logging.getLogger(__name__)
@@ -2885,6 +2886,8 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
         .returning(Generation.id)
     )
     updated_id = result.scalar_one_or_none()
+    if updated_id and observation_enabled_for(user_id):
+        await observe_publication(session, updated_id, user_id, published=True)
     await session.commit()
     if not updated_id:
         return None
@@ -2923,7 +2926,7 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
 
 
 async def remove_from_feed(session: AsyncSession, gen_id: int, user_id: int) -> Generation | None:
-    await session.execute(
+    command = (
         update(Generation)
         .where(
             Generation.id == gen_id,
@@ -2932,6 +2935,10 @@ async def remove_from_feed(session: AsyncSession, gen_id: int, user_id: int) -> 
         )
         .values(is_public_feed=False)
     )
+    observed = observation_enabled_for(user_id)
+    result = await session.execute(command.returning(Generation.id) if observed else command)
+    if observed and (updated_id := result.scalar_one_or_none()) is not None:
+        await observe_publication(session, updated_id, user_id, published=False)
     await session.commit()
     return await get_generation_by_id(session, gen_id)
 
