@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+
+const yes = (data: unknown) => ({ ok: true, data });
+const fixture = { id: 7, credits: 100, language: "ru" };
+
+test("cookie web portal quotes before a single confirmed native HappyWan job", async ({ page }) => {
+  const submitted: Record<string, unknown>[] = [];
+  const quotes: Record<string, unknown>[] = [];
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => {
+    expect(route.request().headers()["x-telegram-init-data"]).toBeUndefined();
+    return route.fulfill({ json: yes(fixture) });
+  });
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/happywan/assets", route => {
+    expect(route.request().postData()).toContain('name="owner_id"');
+    return route.fulfill({ json: yes({ kind: "video", url: "https://media.example/happywan/7/video.mp4" }) });
+  });
+  await page.route("**/api/web/generate/video/quote", route => {
+    quotes.push(route.request().postDataJSON());
+    return route.fulfill({ json: yes({
+      cost_credits: 14, balance_credits: 100, billable_seconds: 7,
+      output_seconds: 5, reference_seconds: 2, can_run: true,
+    }) });
+  });
+  await page.route("**/api/web/generate/video", route => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: yes({ id: 31, status: "pending" }) });
+  });
+  await page.goto("/app/?service=happywan");
+  await expect(page.getByRole("heading", { name: "Студия HappyWan" })).toBeVisible();
+  await page.getByLabel("Промпт").fill("Animate @Video 1");
+  await page.getByLabel("Режим HappyWan").selectOption("reference");
+  await page.getByLabel("Загрузить видео HappyWan").setInputFiles({
+    name: "video.mp4", mimeType: "video/mp4", buffer: Buffer.from("bounded synthetic upload fixture"),
+  });
+  await expect(page.getByText("@Video 1", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Проверить цену" }).click();
+  await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("14 кр.");
+  expect(submitted).toHaveLength(0);
+  await page.getByRole("button", { name: "Подтвердить запуск" }).click();
+  await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("31");
+  expect(submitted).toHaveLength(1);
+  expect(quotes).toHaveLength(2);
+  expect(submitted[0]).toMatchObject({
+    model: "happywan", quoted_credits: 14, happywan_owner_id: 7,
+    happywan: { scenario: "reference", video_urls: ["https://media.example/happywan/7/video.mp4"] },
+  });
+  expect(submitted[0].intent_id).toMatch(/^[a-f0-9-]{36}$/);
+});
+
+test("signed-out browser cannot reach quote and existing Telegram auth is not faked", async ({ page }) => {
+  let quote = 0;
+  await page.route("**/api/web/me", route => route.fulfill({ status: 401, json: { error: "login_required" } }));
+  await page.route("**/api/web/generate/video/quote", route => { quote += 1; return route.abort(); });
+  await page.goto("/app/?service=happywan");
+  await expect(page.getByText(/Войдите через/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Проверить цену" })).toHaveCount(0);
+  expect(quote).toBe(0);
+});

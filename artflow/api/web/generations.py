@@ -228,6 +228,8 @@ async def generate_video(
 ):
     if auth_error := _auth_required(user):
         return auth_error
+    if body.model == "happywan" and body.happywan_owner_id != user.id:
+        return error_response(409, "Аккаунт изменился; откройте студию заново")
     return await _call_miniapp(miniapp_create_video_generation, body=body, session=session, user=user, surface="web")
 
 
@@ -239,6 +241,8 @@ async def quote_video(
 ):
     if auth_error := _auth_required(user):
         return auth_error
+    if body.model == "happywan" and body.happywan_owner_id != user.id:
+        return error_response(409, "Аккаунт изменился; откройте студию заново")
     return await _call_miniapp(miniapp_quote_video_generation, body=body, session=session, user=user)
 
 

@@ -270,7 +270,7 @@ function GenerationScreen({
   const durations = listOr(selectedModel?.duration_options, selectedModel?.durations, kind === "motion" ? [] : [5, 10]);
   const resolutions = listOr(selectedModel?.resolution_options, selectedModel?.resolutions, ["720p", "1080p"]);
   const modeOptions = selectedModel?.mode_options || [];
-  const taskCount = clampTaskCount(draft.taskCount);
+  const taskCount = happyWanSelected ? 1 : clampTaskCount(draft.taskCount);
   const baseEstimate = kind === "image" ? imageBaseCost(selectedModel, draft.quality, draft.count) : videoBaseCost(selectedModel, draft);
   const quoteReady = !isWan30 || (wanQuote?.key === wanQuoteKey && wanQuote.credits !== undefined && !wanQuote.error);
   const estimate = (isWan30 ? (quoteReady ? Number(wanQuote?.credits) : 0) : baseEstimate) * taskCount;
@@ -817,7 +817,7 @@ function GenerationScreen({
                   {wanQuote?.billableSeconds} сек к оплате
                   {wanQuote?.inputSeconds ? ` · включая ${wanQuote.inputSeconds} сек исходного видео` : ""}
                 </p> : null}
-                {selectedModel?.is_per_second ? <p className="mt-1 text-[10px] text-muted-foreground">{formatCredits(selectedModel.credits_per_sec ?? selectedModel.credits)} кр./сек</p> : null}
+                {selectedModel?.is_per_second && !happyWanSelected ? <p className="mt-1 text-[10px] text-muted-foreground">{formatCredits(selectedModel.credits_per_sec ?? selectedModel.credits)} кр./сек</p> : null}
                 {taskCount > 1 ? <p className="mt-1 text-[10px] text-muted-foreground">{taskCount} задачи подряд</p> : null}
               </div>
               <Button className="apix-submit-button w-full min-[430px]:w-auto min-[430px]:min-w-[56%]" disabled={disabled} onClick={onSubmit}>
