@@ -21,7 +21,6 @@ from core.model_cost_admin import update_model_cost
 from db.models import ModelCost
 from db.session import AsyncSessionLocal
 
-
 EXPECTED_CREDITS = (4, 2, 4, 6)
 PROVIDER_ORIGIN = "https://api.xn--e1aikcel5c5a.online"
 

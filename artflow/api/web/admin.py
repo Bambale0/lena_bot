@@ -5,7 +5,6 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field, field_validator
-from core.model_cost_admin import update_model_cost
 from sqlalchemy import Date, case, cast, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +20,7 @@ from core.feed_recipe_identity_policy import (
     validate_instruction,
 )
 from core.image_recovery_policy import get_image_recovery_policy, set_image_recovery_policy
+from core.model_cost_admin import update_model_cost
 from core.provider_routing import (
     get_gpt2_route,
     get_nano2_route,

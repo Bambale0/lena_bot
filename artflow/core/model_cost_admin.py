@@ -1,5 +1,6 @@
 """Shared model-cost writer for the authenticated admin and protected ops."""
 from sqlalchemy import update
+
 from db.models import ModelCost
 
 
