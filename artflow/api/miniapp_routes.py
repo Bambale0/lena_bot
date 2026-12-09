@@ -2182,6 +2182,7 @@ class ImageGenRequest(BaseModel):
 class VideoGenRequest(BaseModel):
     model: str
     happywan: HappyWanInput | None = None
+    happywan_owner_id: int | None = Field(default=None, strict=True, gt=0)
     kling4: Kling4Input | None = None
     intent_id: str | None = None
     # Model-specific validation happens after prompt_id resolution. Keep the DTO

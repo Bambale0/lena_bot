@@ -2973,6 +2973,12 @@ async function openGenerationReview(form) {
     toast("Сначала войдите.", "info");
     return;
   }
+  if (currentModel()?.key === "happywan") {
+    // Open the existing HappyWan editor through the same-origin cookie
+    // session. The old composer must not quote or submit a different recipe.
+    location.assign("/app?service=happywan");
+    return;
+  }
   const prompt = String(new FormData(form).get("prompt") || "").trim();
   const feedRemixMode = isFeedRemixMode();
   const injections = feedRemixMode ? [] : selectedPromptInjections(form);
@@ -4879,6 +4885,10 @@ async function submitGeneration(form, { quoteOnly = false } = {}) {
     openLogin();
     toast("Сначала войдите.", "info");
     return;
+  }
+  if (currentModel()?.key === "happywan") {
+    if (!quoteOnly) location.assign("/app?service=happywan");
+    return null;
   }
   const data = new FormData(form);
   const model = currentModel();
