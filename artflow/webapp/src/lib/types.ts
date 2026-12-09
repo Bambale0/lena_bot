@@ -308,6 +308,7 @@ export interface ReferenceMaterial {
 }
 
 export interface GenerationDraft {
+  happywan?: import("./happywan").HappyWanOptions;
   kling4?: import("./kling4").Kling4Options;
   kind: "image" | "video" | "motion";
   model: string;

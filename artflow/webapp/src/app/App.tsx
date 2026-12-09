@@ -1,3 +1,4 @@
+import { decodeHappyWan, HAPPYWAN, happyWanBody } from "@/lib/happywan";
 import { isKling4, kling4Body, kling4Intent } from "@/lib/kling4";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpenText, CircleHelp, CreditCard, LoaderCircle, Settings, ShieldCheck, UserRoundCog } from "lucide-react";
@@ -758,10 +759,10 @@ function App() {
   const submitGeneration = useCallback(async (kind: "image" | "video" | "motion", confirmed?: VideoConfirmation) => {
     if (!api || !data || submitting || submissionLock.current) return;
     const sourceDraft = currentDraft[kind];
-    if (!isKling4(sourceDraft.model) && photoQueue.hasPending(kind)) return;
+    if (!isKling4(sourceDraft.model) && sourceDraft.model !== HAPPYWAN && photoQueue.hasPending(kind)) return;
     const draft = selectGenerationInputs(sourceDraft);
-    const hasSelection = !isKling4(sourceDraft.model) && sourceDraft.promptId === null && sourceDraft.referenceMaterials !== undefined;
-    if ((ux2 || hasSelection) && draft.promptId === null) {
+    const hasSelection = !isKling4(sourceDraft.model) && sourceDraft.model !== HAPPYWAN && sourceDraft.promptId === null && sourceDraft.referenceMaterials !== undefined;
+    if (draft.model !== HAPPYWAN && (ux2 || hasSelection) && draft.promptId === null) {
       if (!isKling4(draft.model) && (referenceUploadingKind === kind || videoUploadingKind === kind)) return;
       const model = (kind === "image" ? data.imageModels : data.videoModels).find(item => item.key === draft.model);
       const { issues } = inspectDraftMedia(sourceDraft, model);
@@ -770,7 +771,7 @@ function App() {
         return;
       }
     }
-    const taskCount = clampTaskCount(draft.taskCount);
+    const taskCount = draft.model === HAPPYWAN ? 1 : clampTaskCount(draft.taskCount);
     submissionLock.current = true;
     setSubmitting(true);
     const createdTasks: GenerationTask[] = [];
@@ -803,7 +804,7 @@ function App() {
         const freshIssues = inspectDraftMedia(sourceDraft, currentModel).issues;
         if (freshIssues.length) { toast.error(freshIssues[0].message); return; }
       }
-      if (ux2 && sourceDraft.promptId === null && draft.referenceUrls.length) {
+      if (draft.model !== HAPPYWAN && ux2 && sourceDraft.promptId === null && draft.referenceUrls.length) {
         checkingReferences = true;
         const controller = new AbortController();
         const timer = window.setTimeout(() => controller.abort(), REFERENCE_CHECK_TIMEOUT_MS);
@@ -851,6 +852,15 @@ function App() {
         wan_last_frame_url: draft.wanLastFrameUrl || null,
         ...kling4Body(draft),
       };
+      if (draft.model === HAPPYWAN) {
+        Object.assign(videoBody, {
+          happywan: happyWanBody(draft.happywan), mode: "text", duration: 5, aspect_ratio: null,
+          image_url: null, reference_urls: [], video_url: null, video_start: 0, video_end: null,
+          audio_ids: [], character_ids: [], seed: null, wan_reference_video_urls: [],
+          wan_reference_audio_urls: [], wan_reference_file_urls: [], wan_reference_link_urls: [],
+          wan_first_frame_url: null, wan_last_frame_url: null,
+        });
+      }
       if (draft.model === "bytedance/seedance-2-5") {
         videoBody.audio_ids = [
           ...draft.audioIds, ...(draft.seedanceControlIds || []),
@@ -878,7 +888,7 @@ function App() {
         setVideoConfirmation(null);
       }
       for (let index = 0; index < taskCount; index += 1) {
-        const intent = isKling4(draft.model) ? await kling4Intent(videoBody, data.user.id, index) : null;
+        const intent = (isKling4(draft.model) || draft.model === HAPPYWAN) ? await kling4Intent(videoBody, data.user.id, index) : null;
         const task = kind === "image"
           ? await api.createImage({
               model: draft.model,
@@ -1409,7 +1419,7 @@ function App() {
       return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="image" user={data.user} models={data.imageModels} draft={imageDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "image" || photoUploading(imageDraft)} photoUploads={ux2 && imageDraft.promptId === null ? photoQueue.controls("image") : undefined} videoUploading={videoUploadingKind === "image"} onChange={(patch) => setImageDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("image", files)} onUploadVideoFile={(file) => void uploadVideoFile("image", file)} onSubmit={() => void submitGeneration("image")} onResetPreset={() => resetPreset("image")} />;
     }
     if (activeTab === "video") {
-      return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="video" user={data.user} models={data.videoModels} draft={videoDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "video" || photoUploading(videoDraft)} photoUploads={ux2 && videoDraft.promptId === null ? photoQueue.controls("video") : undefined} videoUploading={videoUploadingKind === "video"} onChange={(patch) => setVideoDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("video", files)} onUploadVideoFile={(file) => void uploadVideoFile("video", file)} onUploadKling4={file => api!.uploadKling4Asset(file, data.user.id)}
+      return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="video" user={data.user} models={data.videoModels} draft={videoDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "video" || photoUploading(videoDraft)} photoUploads={ux2 && videoDraft.promptId === null ? photoQueue.controls("video") : undefined} videoUploading={videoUploadingKind === "video"} onChange={(patch) => setVideoDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("video", files)} onUploadVideoFile={(file) => void uploadVideoFile("video", file)} onUploadKling4={file => api!.uploadKling4Asset(file, data.user.id)} onUploadHappyWan={(file, signal) => api!.uploadHappyWanAsset(file, data.user.id, signal)}
         onUploadSeedanceAudio={async file => {
           if (latestActor.current !== data.user.id) throw new Error("Аккаунт изменился. Выберите аудио заново.");
           const audioId = await api!.uploadSeedanceAudio(file);
@@ -1471,9 +1481,29 @@ function App() {
         if (!model) { toast.info("Сейчас нет доступной модели видео по фото."); return; }
         setVideoDraft(current => appendReferenceUrls({ ...switchDraftModel(current, model), mode: "image" }, [url]));
         setTaskOpen(false); setActiveTab("video"); toast.info("Фото добавлено. Опишите движение и проверьте материалы перед запуском.");
-      } : undefined} onReuse={lilac || selectedTask?.model === "bytedance/seedance-2-5" ? async task => {
+      } : undefined} onReuse={lilac || selectedTask?.model === HAPPYWAN || selectedTask?.model === "bytedance/seedance-2-5" ? async task => {
         if (photoQueue.hasPending()) { toast.info("Дождитесь завершения загрузки фото."); return; }
         if (!task.prompt || task.prompt_hidden || task.prompt_actions_allowed === false) return;
+        if (task.model === HAPPYWAN && api) {
+          if (videoUploadingKind || referenceUploadingKind || submitting) return;
+          const actor = data.user.id;
+          try {
+            if (!data.videoModels.some(model => model.key === HAPPYWAN)) throw new Error("HappyWan сейчас недоступен.");
+            const response = await api.request<{ prompt: string; options: Record<string, unknown> }>(`/happywan/generations/${task.id}/recipe`);
+            if (latestActor.current !== actor) return;
+            const options = decodeHappyWan({
+              ...response.options, duration: response.options.duration ?? 5,
+              aspect_ratio: response.options.aspect_ratio ?? "adaptive",
+            });
+            if (!options || typeof response.prompt !== "string") throw new Error("Рецепт недоступен.");
+            setVideoDraft({ ...emptyDraft("video"), model: HAPPYWAN, prompt: response.prompt, happywan: options });
+            setTaskOpen(false); setActiveTab("video");
+            toast.info("Настройки восстановлены. Запуск нужно подтвердить отдельно.");
+          } catch (error) {
+            if (latestActor.current === actor) toast.error(error instanceof Error ? error.message : "Не удалось восстановить рецепт.");
+          }
+          return;
+        }
         if (task.model === "bytedance/seedance-2-5" && api) {
           if (videoUploadingKind || referenceUploadingKind || submitting) return;
           const actor = data.user.id;
@@ -1518,8 +1548,8 @@ function App() {
       }>
         {videoConfirmation && <div className="grid gap-2 text-sm">
           <p>Видеореференсы: {videoConfirmation.quote.reference_seconds} сек</p>
-          <p>Результат: {videoConfirmation.quote.output_seconds} сек</p>
-          <p>К оплате: <strong>{videoConfirmation.quote.cost_credits} 💋 за задачу</strong></p>
+          <p>Результат: {videoConfirmation.quote.output_seconds == null ? "длительность исходного видео" : `${videoConfirmation.quote.output_seconds} сек`}</p>
+          <p>{videoConfirmation.quote.is_reserve ? "Максимальный резерв (остаток вернётся)" : "К оплате"}: <strong>{videoConfirmation.quote.cost_credits} 💋 за задачу</strong></p>
           <p>Баланс: {videoConfirmation.quote.balance_credits} 💋</p>
           {videoConfirmation.quote.balance_credits < videoConfirmation.quote.cost_credits * videoConfirmation.count && <p>Не хватает: {Math.max(0, videoConfirmation.quote.cost_credits * videoConfirmation.count - videoConfirmation.quote.balance_credits)} 💋</p>}
           {videoQuoteRefreshing && <p role="status">Обновляем стоимость. Запуск нужно подтвердить отдельно.</p>}

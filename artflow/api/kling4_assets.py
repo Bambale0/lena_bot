@@ -30,11 +30,21 @@ EXTENSIONS = {
 
 
 async def store_kling4_asset(data: bytes, filename: str, *, user_id: int) -> dict:
+    return await _store_owned_video_asset(data, filename, user_id=user_id, area="kling4")
+
+
+async def store_happywan_asset(data: bytes, filename: str, *, user_id: int) -> dict:
+    return await _store_owned_video_asset(data, filename, user_id=user_id, area="happywan")
+
+
+async def _store_owned_video_asset(data: bytes, filename: str, *, user_id: int, area: str) -> dict:
+    if type(user_id) is not int or user_id < 1:
+        raise ValueError("Аккаунт владельца материала не подтверждён.")
     suffix = Path(filename).suffix.lower()
     kind = EXTENSIONS.get(suffix)
     if not kind or not data or len(data) > MAX_ASSET_BYTES:
         raise ValueError("Поддерживаются фото, видео и аудио до 100 МБ (лимит APIX)")
-    name = f"kling4/{int(user_id)}/{secrets.token_hex(24)}{suffix}"
+    name = f"{area}/{user_id}/{secrets.token_hex(24)}{suffix}"
     path = get_static_upload_directory() / name
     path.parent.mkdir(parents=True, exist_ok=True)
     try:

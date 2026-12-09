@@ -1,3 +1,4 @@
+import { decodeHappyWan, HAPPYWAN } from "./happywan.ts";
 import { isKling4 } from "./kling4.ts";
 import type { Kling4Options, Kling4Element } from "./kling4";
 import { referenceMaterials, selectGenerationInputs } from "./reference-selection.ts";
@@ -132,9 +133,11 @@ function decodeDraft(raw: unknown, kind: DraftKind, modern = false, uploads = fa
   }
   const kling4 = kind === "video" && isKling4(d.model as string) && d.kling4 !== undefined ? decodeKling4(d.kling4) : undefined;
   if (kling4 === null) return null;
+  const happywan = kind === "video" && d.model === HAPPYWAN ? decodeHappyWan(d.happywan) : undefined;
   // Explicit allowlist: never spread untrusted storage or accidentally persist auth/quotes.
   return {
     ...(kling4 ? { kling4 } : {}),
+    ...(happywan ? { happywan } : {}),
     kind, model: d.model as string, prompt: d.prompt as string, promptId: null, sourceTitle: "",
     aspectRatio: d.aspectRatio as string, quality: d.quality as string,
     count: d.count as number, taskCount: d.taskCount as number, mode: d.mode as string,

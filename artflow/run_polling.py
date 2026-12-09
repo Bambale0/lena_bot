@@ -19,6 +19,7 @@ from api.comet_client import close_client, get_client
 from bot.handlers import (
     admin,
     balance,
+    happywan,
     image_gen,
     marketplace,
     payment,
@@ -120,6 +121,7 @@ async def main() -> None:
     # Routers
     dp.include_router(start.router)
     dp.include_router(image_gen.router)
+    dp.include_router(happywan.router)
     dp.include_router(video_gen.router)
     dp.include_router(balance.router)
     dp.include_router(payment.router)

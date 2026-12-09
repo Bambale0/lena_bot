@@ -167,3 +167,56 @@ async def test_worker_uses_one_submit_and_binds_provider_identity(database, monk
         assert bound.task_id == "web:neironych:demo-job-id"
         assert not await happywan_dispatch.dispatch_ready_happywan(session, bound)
         request.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_postgres_concurrent_intents_reserve_once():
+    import asyncio
+    import os
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+
+    dsn = os.getenv("APIX_TEST_POSTGRES_URL")
+    if not dsn:
+        pytest.skip("APIX_TEST_POSTGRES_URL is required for the row-lock concurrency test")
+    endpoint = make_url(dsn)
+    if endpoint.host not in {"127.0.0.1", "localhost", "::1"} or endpoint.database != "apix_session_migration_test":
+        pytest.fail("Use only the dedicated local CI PostgreSQL")
+    schema = "happywan_" + uuid4().hex
+    admin = create_async_engine(dsn)
+    async with admin.begin() as conn:
+        await conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+    engine = create_async_engine(dsn, connect_args={"server_settings": {"search_path": schema}})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        async with sessions() as session:
+            owner = User(tg_id=70231, referral_code="happywan-concurrent", credits=100)
+            session.add(owner)
+            session.add_all(ModelCost(model_key=key, credits=credits, gen_type=GenerationType.video,
+                                      display_name=key, is_active=True) for key, credits in RATES.items())
+            await session.commit()
+            user_id = owner.id
+        intent_id = str(uuid4())
+
+        async def submit():
+            async with sessions() as session:
+                gen, fresh = await reserve_happywan(
+                    session, user_id=user_id, intent_id=intent_id, recipe=REQUEST,
+                    quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+                )
+                return gen.id, fresh
+
+        first, second = await asyncio.gather(submit(), submit())
+        assert first[0] == second[0]
+        assert sorted([first[1], second[1]]) == [False, True]
+        async with sessions() as session:
+            assert (await session.get(User, user_id)).credits == 88
+            assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1
+    finally:
+        await engine.dispose()
+        async with admin.begin() as conn:
+            await conn.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        await admin.dispose()

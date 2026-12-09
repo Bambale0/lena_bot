@@ -337,7 +337,8 @@ export class MiniAppApi {
     cost_credits: number;
     balance_credits: number;
     can_run: boolean;
-    output_seconds: number;
+    output_seconds: number | null;
+    is_reserve?: boolean;
     reference_seconds: number;
     billable_seconds: number;
     rate_credits_per_second?: number | null;
@@ -366,6 +367,20 @@ export class MiniAppApi {
     if (!response.ok) throw await readApiError(response);
     const payload = asRecord(await response.json());
     return payload.data || payload;
+  }
+
+  async uploadHappyWanAsset(file: File, ownerId: number, signal: AbortSignal): Promise<{ url: string; kind: string }> {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("owner_id", String(ownerId));
+    const response = await fetch("/api/web/happywan/assets", {
+      method: "POST", body: form, signal, headers: { "X-Telegram-Init-Data": this.currentInitData() },
+    });
+    if (!response.ok) throw await readApiError(response);
+    const payload = asRecord(await response.json());
+    const data = asRecord(payload.data || payload);
+    if (typeof data.url !== "string" || typeof data.kind !== "string") throw new Error("Сервер не подтвердил загрузку.");
+    return { url: data.url, kind: data.kind };
   }
 
   async uploadKling4Asset(file: File, ownerId: number): Promise<{ url: string; kind?: string }> {

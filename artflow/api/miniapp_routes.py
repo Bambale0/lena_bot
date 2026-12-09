@@ -2939,6 +2939,26 @@ async def list_video_models(
             video_input_prices={str(k): float(v) for k, v in (caps.get("video_input_prices") or {}).items()},
             price_table=price_table,
         ))
+    if settings.NEIRONYCH_API_KEY.strip():
+        from api.happywan_contract import HAPPYWAN_MODEL
+        from api.happywan_launch import validate_happywan_tariffs
+
+        try:
+            happywan_tariffs = validate_happywan_tariffs(model_costs)
+        except ValueError:
+            happywan_tariffs = None
+        if happywan_tariffs is not None:
+            resolutions = ["480p", "720p", "1080p"]
+            base = happywan_tariffs[HAPPYWAN_MODEL]
+            rates = {quality: float(happywan_tariffs[f"happywan__resolution={quality}"].credits)
+                     for quality in resolutions}
+            result.append(ModelInfo(
+                key=HAPPYWAN_MODEL, display_name=base.display_name, credits=rates["720p"],
+                modes=["text"], is_per_second=True, credits_per_sec=rates["720p"],
+                resolutions=resolutions, durations=[2, 5, 10, 15, 30, 45], max_refs=50,
+                price_table={quality: {d: rate * d for d in (2, 5, 10, 15, 30, 45)}
+                             for quality, rate in rates.items()},
+            ))
     order = {key: idx for idx, key in enumerate(_VIDEO_MODEL_ORDER)}
     return sorted(result, key=lambda item: (order.get(item.key, 10_000), item.display_name.lower()))
 

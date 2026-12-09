@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from api.happywan_contract import HAPPYWAN_MODEL
-from api.happywan_launch import get_happywan_quote
+from api.happywan_launch import HAPPYWAN_TARIFF_KEYS, get_happywan_quote, validate_happywan_tariffs
 from core.config import settings
 from db.happywan_repository import get_happywan_intent_generation, reserve_happywan
 from db.models import ModelCost
@@ -34,6 +34,8 @@ class HappyWanInput(BaseModel):
 
 
 def require_input(body) -> HappyWanInput:
+    if body.prompt_id is not None:
+        raise HTTPException(422, "HappyWan: для трендов пока нет проверенного переноса материалов.")
     if body.happywan is None:
         raise HTTPException(422, "HappyWan: заполни параметры HappyWan.")
     if (
@@ -44,6 +46,17 @@ def require_input(body) -> HappyWanInput:
     ):
         raise HTTPException(422, "HappyWan: передай материалы только в параметрах HappyWan.")
     return body.happywan
+
+
+async def happywan_is_open(session) -> bool:
+    if not settings.NEIRONYCH_API_KEY.strip():
+        return False
+    rows = await session.scalars(select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS)))
+    try:
+        validate_happywan_tariffs(list(rows))
+    except ValueError:
+        return False
+    return True
 
 
 async def prepare_happywan(body, prompt: str, session, user):
