@@ -96,6 +96,8 @@ def _run_case(
     # operation gateway cannot count inbound reference-video seconds; bypass
     # that route here to smoke the actual customer checkout and recovery.
     is_wan = contract_id in {"video.wan30", "video.wan30.prime"}
+    is_nano3 = contract_id == "image.nano3"
+    uses_studio = is_wan or is_nano3
     if is_wan:
         params["model"] = (
             "wan/3-0-video-prime" if contract_id.endswith(".prime")
@@ -117,15 +119,17 @@ def _run_case(
             raise RuntimeError("Wan smoke balance is insufficient; no provider job submitted")
         params["quoted_credits"] = float(amount)
         launch_path = "/api/v1/generate/video"
+    elif is_nano3:
+        launch_path = "/api/v1/generate/image"
     else:
         launch_path = f"/api/v1/provider-operations/{contract_id}"
     response = client.post(
         base_url + launch_path,
-        json=params if is_wan else {"params": params},
+        json=params if uses_studio else {"params": params},
     )
     response.raise_for_status()
     accepted = response.json()
-    generation_id = accepted.get("id" if is_wan else "generation_id")
+    generation_id = accepted.get("id" if uses_studio else "generation_id")
     if accepted.get("status") == "done":
         return {**accepted, "status": "completed"}
     if accepted.get("status") in {"completed", "failed", "cancelled"} or not generation_id:
@@ -135,7 +139,7 @@ def _run_case(
     while time.monotonic() < deadline:
         time.sleep(poll_interval)
         status_path = (
-            f"/api/v1/generations/{generation_id}" if is_wan
+            f"/api/v1/generations/{generation_id}" if uses_studio
             else f"/api/v1/provider-operations/generations/{generation_id}"
         )
         status_response = client.get(base_url + status_path)

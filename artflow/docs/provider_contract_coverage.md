@@ -5,8 +5,8 @@
 - Contracts: **102**
 - Contract-valid: **102/102**
 - User-surfaced: **102/102**
-- Live-smoke declared: **99/102**
-- Product-ready: **101/102**
+- Live-smoke declared: **100/102**
+- Product-ready: **102/102**
 
 | Contract | Provider model / operation | Modes | User surfaces | Contract | Smoke | Product |
 |---|---|---|---|---:|---:|---:|
@@ -21,7 +21,7 @@
 | `image.nano.legacy` | `google/nano-banana` | text | TG, Mini App, API | ✅ | ✅ | ✅ |
 | `image.nano2` | `nano-banana-2` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
 | `image.nano21` | `nano-banana-2.1` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
-| `image.nano3` | `nano-banana-3` | text, image | TG, Mini App, API | ✅ | ❌ | ❌ |
+| `image.nano3` | `nano-banana-3` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
 | `image.nano2.lite` | `nano-banana-2-lite` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
 | `image.nano.pro` | `nano-banana-pro` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
 | `image.nano.pro.vip` | `nano-banana-pro-vip` | text, image | TG, Mini App, API | ✅ | ✅ | ✅ |
