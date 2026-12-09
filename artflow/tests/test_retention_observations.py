@@ -1,6 +1,7 @@
 import importlib
 import os
 from io import BytesIO
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from urllib.parse import urlsplit
 
@@ -14,7 +15,9 @@ from starlette.datastructures import Headers, UploadFile
 
 from api import public_files
 from api.retention_owned_upload import write_observed_upload
+from api.web import feed as web_feed
 from api.web import generations
+from bot.handlers import feed as bot_feed
 from core.config import settings
 from db import repository
 from db import retention_observations as observations
@@ -66,7 +69,12 @@ async def test_off_or_other_owner_observations_touch_no_db(monkeypatch):
     monkeypatch.setattr(settings, "MEDIA_RETENTION_OBSERVATION_ENABLED", True)
     await observations.observe_publication(sess, 40, 100, published=True)
     assert not (await observations.shadow_owner_summary(sess, 100))["enabled"]
+    monkeypatch.setattr(settings, "MEDIA_RETENTION_OBSERVATION_OWNER_ID", 0)
+    assert observations.observation_runtime_status() == "invalid_owner_scope"
+    await observations.observe_publication(sess, 40, MAIN_OWNER, published=True)
+    await repository.observe_orm_feed_publication(sess, 40, MAIN_OWNER)
     sess.execute.assert_not_awaited()
+    sess.flush.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -135,6 +143,25 @@ async def test_native_pg_new_transactions_only(monkeypatch, tmp_path):
                 await session.rollback()
         async with sessions() as session:
             assert (await session.execute(sa.text("SELECT is_public_feed FROM generations WHERE id = 42"))).scalar_one()
+        # Both bypass routes perform their real audit wrapper against native PG
+        # without sending Telegram messages or making provider/public requests.
+        fixture_generation = SimpleNamespace(
+            id=42, user_id=MAIN_OWNER, gen_type="video", status="done",
+            result_url="https://media.example.test/fixture.mp4", result_urls=None, source_feed_gen_id=None,
+        )
+        user = SimpleNamespace(id=MAIN_OWNER)
+        with monkeypatch.context() as routes:
+            routes.setattr(repository, "get_generation_by_id", AsyncMock(return_value=fixture_generation))
+            routes.setattr(web_feed, "mirror_url", AsyncMock(return_value=fixture_generation.result_url))
+            routes.setattr(public_files, "mirror_url", AsyncMock(return_value=fixture_generation.result_url))
+            routes.setattr(bot_feed, "safe_answer_callback", AsyncMock())
+            async with sessions() as session:
+                routes.setattr(session, "refresh", AsyncMock())
+                await web_feed.publish_own_generation_to_feed(42, session, user)
+            async with sessions() as session:
+                await bot_feed.cb_publish_generation(SimpleNamespace(data="feed:publish:42", message=None), session, user)
+        async with sessions() as session:
+            assert (await observations.shadow_owner_summary(session, MAIN_OWNER))["events"] == 6
         file = UploadFile(BytesIO(png()), filename="fixture.png", headers=Headers({"content-type": "image/png"}))
         await generations.upload_media(file, type("FixtureOwner", (), {"id": MAIN_OWNER})())
         async with sessions() as session:

@@ -232,6 +232,7 @@ async def publish_own_generation_to_feed(
     generation.is_public_feed = True
     generation.result_url = clean_urls[0]
     generation.result_urls = json.dumps(clean_urls, ensure_ascii=False)
+    await repo.observe_orm_feed_publication(session, generation.id, user.id)
     await session.commit()
     await session.refresh(generation)
 

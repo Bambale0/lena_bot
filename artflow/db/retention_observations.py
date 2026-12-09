@@ -49,9 +49,18 @@ class UploadReceipt:
     ctime_ns: int
 
 
+def observation_runtime_status() -> str:
+    """No personal values in operational status; no public endpoint."""
+    if not settings.MEDIA_RETENTION_OBSERVATION_ENABLED:
+        return "disabled"
+    if settings.MEDIA_RETENTION_OBSERVATION_OWNER_ID <= 0:
+        return "invalid_owner_scope"
+    return "scoped"
+
+
 def observation_enabled_for(owner_id: int) -> bool:
     return (
-        settings.MEDIA_RETENTION_OBSERVATION_ENABLED
+        observation_runtime_status() == "scoped"
         and owner_id > 0
         and owner_id == settings.MEDIA_RETENTION_OBSERVATION_OWNER_ID
     )

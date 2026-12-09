@@ -11,11 +11,14 @@ audit rows is not decided by this PR.
 Both conditions must match: default-off observation flag is set **and** the
 authenticated internal owner is the separately approved ID (default 0, nobody).
 This runtime switch is not modified here. Other users take the unchanged path.
-The flag is not an entitlement to delete or mark items removed.
+The flag is not an entitlement to delete or mark items removed. Invalid or missing owner scope disables capture; internal status reports only a state label, without IDs.
 
 - New publication and withdrawal are observed behind the existing owner check
   and in the transaction that sets the public flag, including every successful
-  re-publish. Existing mirroring still follows existing transaction boundaries.
+  re-publish through the normal owner-authorized repository, web feed route and
+  legacy Telegram library route. Existing mirroring still follows existing
+  transaction boundaries. The reviewed legacy maintenance script is not part
+  of online event capture and must never be treated as evidence of coverage.
   Observed-first and observed-latest are not lifetime-first/latest outside a
   gap-free verified capture window; historic unknown stays unknown. A withdrawal
   with no earlier event never fabricates a publication. The owner-scoped

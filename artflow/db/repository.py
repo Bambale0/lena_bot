@@ -2867,6 +2867,25 @@ def _own_or_empty_feed_source_clause(user_id: int):
     )
 
 
+async def observe_orm_feed_publication(session: AsyncSession, generation_id: int, owner_id: int) -> None:
+    """Co-commit an already authorized legacy ORM visibility update."""
+    if not observation_enabled_for(owner_id):
+        return
+    await session.flush()
+    locked_id = (await session.execute(
+        select(Generation.id)
+        .where(
+            Generation.id == generation_id,
+            Generation.user_id == owner_id,
+            Generation.is_public_feed.is_(True),
+        )
+        .with_for_update()
+    )).scalar_one_or_none()
+    if locked_id is None:
+        raise RuntimeError("observation could not verify active publication")
+    await observe_publication(session, generation_id, owner_id, published=True)
+
+
 async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Generation | None:
     result = await session.execute(
         update(Generation)
