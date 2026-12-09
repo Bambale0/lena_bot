@@ -20,6 +20,7 @@ from core.feed_recipe_identity_policy import (
     validate_instruction,
 )
 from core.image_recovery_policy import get_image_recovery_policy, set_image_recovery_policy
+from core.model_cost_admin import update_model_cost
 from core.provider_routing import (
     get_gpt2_route,
     get_nano2_route,
@@ -1037,8 +1038,7 @@ async def admin_update_model_cost(
     values = body.model_dump(exclude_unset=True)
     if not values:
         return error_response(422, "No changes")
-    result = await session.execute(update(ModelCost).where(ModelCost.id == model_id).values(**values).returning(ModelCost))
-    item = result.scalar_one_or_none()
+    item = await update_model_cost(session, model_id, values)
     await session.commit()
     if not item:
         return error_response(404, "Model cost not found")
