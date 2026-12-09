@@ -3,7 +3,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.music_service import create_music_task, register_miniapp_task, register_task
+from api.music_service import (
+    build_music_generation_payload,
+    create_music_task,
+    register_miniapp_task,
+    register_task,
+)
 from api.suno_source_audio import create_source_audio_generation, upload_source_audio
 from bot.keyboards.main_menu import back_to_menu_kb
 from bot.states import MusicFSM
@@ -238,37 +243,59 @@ async def music_prompt(msg: Message, state: FSMContext, session: AsyncSession, d
     model_cost = await _resolve_active_music_model(session)
     music_cost = float(model_cost.credits) if model_cost else float(DEFAULT_MUSIC_CREDITS)
 
-    if db_user.credits < music_cost:
+    selected_model_key = getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
+    if data.get("music_model_key") not in (None, selected_model_key):
         await msg.answer(
-            f"😔 Недостаточно 💋 для музыки.\nНужно: <b>{music_cost:g}</b>, у тебя: <b>{db_user.credits:g}</b>",
-            reply_markup=back_to_menu_kb(),
+            "Модель или цена могли измениться. Открой раздел музыки заново перед запуском.",
+            reply_markup=back_to_menu_kb(back_cb="menu:music"),
         )
-        await state.clear()
         return
 
-    ok = await repo.spend_credits(session, db_user.id, music_cost)
-    if not ok:
+    prompt = str(msg.text or "").strip()
+    if not prompt:
+        await msg.answer("Напиши описание трека.")
+        return
+    try:
+        build_music_generation_payload(prompt, data.get("instrumental", False), model_key=selected_model_key)
+    except ValueError:
         await msg.answer(
-            "😔 Не удалось списать 💋 для генерации. Попробуй ещё раз.",
-            reply_markup=back_to_menu_kb(),
+            f"В простом режиме Suno максимум 500 символов. Сейчас: {len(prompt)}. "
+            "Сократи описание и отправь ещё раз.",
+            reply_markup=back_to_menu_kb(back_cb="menu:music"),
         )
-        await state.clear()
         return
 
-    selected_model_key = data.get("music_model_key") or getattr(model_cost, "model_key", MUSIC_MODEL_KEY)
+    async def report_shortfall(available: float) -> None:
+        missing = max(0.0, music_cost - available)
+        if missing:
+            detail = (f"Нужно <b>{music_cost:g}</b>, доступно <b>{available:g}</b>, "
+                      f"не хватает <b>{missing:g}</b>. Пополни баланс и отправь запрос ещё раз.")
+        else:
+            detail = "Не удалось подтвердить списание. Генерация не запущена. Отправь запрос ещё раз."
+        await msg.answer(detail, reply_markup=back_to_menu_kb(back_cb="menu:music"))
+
+    available = float(db_user.credits or 0)
+    if available < music_cost:
+        await report_shortfall(available)
+        return
+    if not await repo.spend_credits(session, db_user.id, music_cost):
+        await session.refresh(db_user, attribute_names=["credits"])
+        await report_shortfall(float(db_user.credits or 0))
+        return
+
     gen = await repo.create_generation(
         session,
         db_user.id,
         selected_model_key,
         GenerationType.music,
-        msg.text,
+        prompt,
         music_cost,
     )
 
     await msg.answer("⏳ Генерирую...", reply_markup=back_to_menu_kb())
 
     try:
-        task_id = await create_music_task(msg.text, data.get("instrumental", False), model_key=selected_model_key)
+        task_id = await create_music_task(prompt, data.get("instrumental", False), model_key=selected_model_key)
         register_task(task_id, msg.from_user.id)  # type: ignore[union-attr]
         register_miniapp_task(task_id, gen.id)
         await repo.update_generation_task(session, gen.id, task_id)
