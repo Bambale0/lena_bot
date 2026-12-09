@@ -44,6 +44,7 @@ from api.feed_reference_requirements import (
     reader_photo_shortfall_message,
     required_feed_reader_photos,
 )
+from api.happywan_checkout import HappyWanInput
 from api.image_errors import (
     ImagePromptTooLong,
     ImageReferenceUnavailable,
@@ -813,6 +814,8 @@ async def _reconcile_neironych_video_generation(
     session: AsyncSession, gen, *, task_id: str, stored_task_id: str,
 ):
     """Single-provider, single-poller settlement: no repeated paid submits."""
+    from core.happywan_billing import HappyWanBillingError
+
     async with neironych_video_poll_guard(task_id) as acquired:
         if not acquired:
             # Another process/request owns the same video status/download.
@@ -829,10 +832,17 @@ async def _reconcile_neironych_video_generation(
         try:
             # Bound status GET and media download for both background and
             # on-demand (history) callers. A timed-out GET never refunds.
-            result_url = await asyncio.wait_for(
-                video_service.get_poll_fn("neironych")(task_id),
-                timeout=settings.NEIRONYCH_VIDEO_RECONCILE_TIMEOUT_SECONDS,
-            )
+            happywan_usage = None
+            if gen.model == "happywan":
+                result_url, happywan_usage = await asyncio.wait_for(
+                    video_service.neironych_seedance_runtime.poll_happywan_video(task_id),
+                    timeout=settings.NEIRONYCH_VIDEO_RECONCILE_TIMEOUT_SECONDS,
+                )
+            else:
+                result_url = await asyncio.wait_for(
+                    video_service.get_poll_fn("neironych")(task_id),
+                    timeout=settings.NEIRONYCH_VIDEO_RECONCILE_TIMEOUT_SECONDS,
+                )
         except video_service.neironych_seedance_runtime.NeironychVideoReconciliationRequired as exc:
             if exc.request_id != video_service.neironych_seedance_runtime.decode_task_id(task_id):
                 logger.error("Neironych mismatched review identity gen=%s", gen.id)
@@ -863,6 +873,9 @@ async def _reconcile_neironych_video_generation(
                 await _deliver_pending_neironych_video_notice(session, gen.id)
             logger.info("Neironych confirmed failure gen=%s refunded=%s", gen.id, refunded)
             return await repo.get_generation_by_id(session, gen.id)
+        except HappyWanBillingError:
+            await repo.mark_neironych_video_reconciliation(session, gen.id, expected_task_id=stored_task_id)
+            return await repo.get_generation_by_id(session, gen.id)
         except Exception as exc:
             logger.warning(
                 "Neironych video poll deferred gen=%s provider_task=%s error=%s",
@@ -887,11 +900,20 @@ async def _reconcile_neironych_video_generation(
         # Once the first done-commit succeeds, feed royalties and linked
         # image-session state must finish even if Redis ownership is lost.
         protect_neironych_video_poll_settlement()
-        finished = await repo.finish_generation(
-            session, gen.id, result_url,
-            expected_task_id=stored_task_id,
-            queue_neironych_video_notice=not is_web_task_id(stored_task_id),
-        )
+        generation_id = gen.id
+        try:
+            finished = await repo.finish_generation(
+                session, generation_id, result_url,
+                expected_task_id=stored_task_id,
+                queue_neironych_video_notice=not is_web_task_id(stored_task_id),
+                **({"happywan_billed_seconds": happywan_usage} if gen.model == "happywan" else {}),
+            )
+        except HappyWanBillingError:
+            await session.rollback()
+            await repo.mark_neironych_video_reconciliation(
+                session, generation_id, expected_task_id=stored_task_id,
+            )
+            return await repo.get_generation_by_id(session, generation_id)
         if finished and gen.image_session_id:
             await repo.update_image_session_last_result(
                 session, gen.image_session_id, result_url, gen.id
@@ -910,6 +932,9 @@ async def _reconcile_generation_status(session: AsyncSession, gen):
     age = now - created_at
 
     stored_task_id = (gen.task_id or '').strip()
+    if gen.model == "happywan" and stored_task_id.removeprefix("web:").startswith("happywan-ready:"):
+        # Customer status/history is read-only. Only the worker may submit this job.
+        return gen
     if stored_task_id.startswith(("neironych-submit:", "web:neironych-submit:")):
         gen = await recover_submission_identity(session, gen)
         stored_task_id = (gen.task_id or "").strip()
@@ -2156,6 +2181,7 @@ class ImageGenRequest(BaseModel):
 
 class VideoGenRequest(BaseModel):
     model: str
+    happywan: HappyWanInput | None = None
     kling4: Kling4Input | None = None
     intent_id: str | None = None
     # Model-specific validation happens after prompt_id resolution. Keep the DTO
@@ -3515,6 +3541,11 @@ async def quote_video_generation(
     user: User = Depends(get_miniapp_user),
 ) -> dict[str, Any]:
     """Read-only tariff quote after the same normalization and media probe as launch."""
+    if body.model == "happywan":
+        from api.happywan_checkout import happywan_quote_response
+
+        prompt, _ = await _video_prompt_and_source(body, session)
+        return await happywan_quote_response(body, prompt, session, user)
     if body.model in KLING4_MODELS:
         await require_kling4_access(session, user)
         from api.kling4_checkout import quote_kling4, quote_response
@@ -3594,6 +3625,18 @@ async def create_video_generation(
     Returns immediately with `status: pending`.
     Poll `GET /api/v1/generations/{id}` until done.
     """
+    if body.model == "happywan":
+        from api.happywan_checkout import create_happywan_job
+
+        prompt, prompt_source = await _video_prompt_and_source(body, session)
+
+        async def guard():
+            await _require_visible_trend_category(session, prompt_source, lock=True)
+
+        gen = await create_happywan_job(
+            body, prompt, session, user, surface=surface, max_active=MAX_CONCURRENT, admission_guard=guard,
+        )
+        return _gen_out(gen)
     if body.model in KLING4_MODELS:
         await require_kling4_access(session, user)
         from api.kling4_checkout import create_kling4_generation

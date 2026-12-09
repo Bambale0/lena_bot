@@ -279,7 +279,8 @@ async def lookup_submission(
     client = _client()
     try:
         return await client.lookup_submission(
-            client_request_id, model=PRODUCT_MODELS[product_model], idempotency_key=idempotency_key,
+            client_request_id, model="happywan" if product_model == "happywan" else PRODUCT_MODELS[product_model],
+            idempotency_key=idempotency_key,
         )
     finally:
         await client.aclose()
@@ -305,25 +306,52 @@ async def poll_product_video(request_id: str) -> str | None:
                 raise NeironychVideoReconciliationRequired(request_id)
             return None
 
-        handle = tempfile.NamedTemporaryFile(
-            prefix="apix-neironych-seedance-",
-            suffix=".mp4",
-            delete=False,
-        )
-        path = Path(handle.name)
-        handle.close()
-        try:
-            await client.download_content_to(
-                request_id,
-                path,
-                max_bytes=settings.NEIRONYCH_MAX_VIDEO_BYTES,
+        return await _download_product_video(client, request_id)
+    finally:
+        await client.aclose()
+
+
+
+async def _download_product_video(client: NeironychSeedanceClient, request_id: str) -> str:
+    handle = tempfile.NamedTemporaryFile(prefix="apix-neironych-video-", suffix=".mp4", delete=False)
+    path = Path(handle.name)
+    handle.close()
+    try:
+        await client.download_content_to(request_id, path, max_bytes=settings.NEIRONYCH_MAX_VIDEO_BYTES)
+        return save_public_file(path.read_bytes(), "video/mp4", subdir="provider-results")
+    finally:
+        path.unlink(missing_ok=True)
+
+
+async def poll_happywan_video(task_id: str) -> tuple[str | None, object]:
+    from api.neironych_seedance import _status_source
+    from core.happywan_billing import HappyWanBillingError
+
+    request_id = decode_task_id(task_id)
+    client = _client()
+    try:
+        status = await client.get_video(request_id)
+        if status.failed:
+            raise NeironychVideoTaskFailed(
+                request_id, status.error or "HappyWan: генерация не удалась", state=status.status,
             )
-            return save_public_file(
-                path.read_bytes(),
-                "video/mp4",
-                subdir="provider-results",
-            )
-        finally:
-            path.unlink(missing_ok=True)
+        if not status.done:
+            if status.status == "reconciliation_required" or status.error == "submission_outcome_unknown":
+                raise NeironychVideoReconciliationRequired(request_id)
+            return None, None
+        source = _status_source(status.payload)
+        usage = source.get("usage")
+        if not isinstance(usage, dict):
+            usage = status.payload.get("usage")
+        if not isinstance(usage, dict) or usage.get("billed_seconds") is None:
+            raise HappyWanBillingError("HappyWan final billed seconds missing")
+        # Do not coerce copied data through float: malformed bools/precision must
+        # stay distinguishable so the wallet cannot settle an estimated amount.
+        amount = usage["billed_seconds"]
+        result = await _download_product_video(client, request_id)
+        from api.wan30_settlement import probe_wan30_output_seconds
+
+        await probe_wan30_output_seconds(result)
+        return result, amount
     finally:
         await client.aclose()

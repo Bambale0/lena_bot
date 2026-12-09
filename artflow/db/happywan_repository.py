@@ -28,6 +28,26 @@ def canonical_intent(value: str) -> str:
         raise HTTPException(422, "HappyWan: нужен корректный ID запуска.") from exc
 
 
+def _payload_hash(payload: dict) -> str:
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(),
+    ).hexdigest()
+
+
+async def get_happywan_intent_generation(
+    session, *, user_id: int, intent_id: str, recipe: dict[str, Any],
+) -> Generation | None:
+    intent = await session.get(HappyWanIntent, (user_id, canonical_intent(intent_id)))
+    if intent is None:
+        return None
+    if intent.payload_hash != _payload_hash(build_happywan_payload(recipe)):
+        raise HTTPException(409, "HappyWan: ID запуска уже использован для другого запроса.")
+    gen = await session.get(Generation, intent.generation_id)
+    if gen is None or gen.user_id != user_id:
+        raise RuntimeError("HappyWan intent lost its generation")
+    return gen
+
+
 async def reserve_happywan(
     session: AsyncSession, *, user_id: int, intent_id: str, recipe: dict[str, Any],
     quote: HappyWanQuote, confirmed_credits: Decimal | None, surface: str, max_active_generations: int,
@@ -39,9 +59,7 @@ async def reserve_happywan(
     """
     intent_id = canonical_intent(intent_id)
     payload = build_happywan_payload(recipe)
-    payload_hash = hashlib.sha256(
-        json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(),
-    ).hexdigest()
+    payload_hash = _payload_hash(payload)
     owner = await session.scalar(
         select(User).where(User.id == user_id).with_for_update().execution_options(populate_existing=True),
     )

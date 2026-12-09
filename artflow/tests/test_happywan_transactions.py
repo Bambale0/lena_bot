@@ -94,3 +94,76 @@ async def test_rate_change_or_partial_book_cannot_move_money(database):
         await session.rollback()
         assert (await session.get(User, owner)).credits == 100
         assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+
+
+@pytest.mark.asyncio
+async def test_ready_job_has_single_paid_transition_and_exact_atomic_refund(database, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from core.happywan_billing import HappyWanBillingError
+    from db import repository as repo
+
+    sessions, owner = database
+    intent_id = str(uuid4())
+    key = str(uuid4())
+    monkeypatch.setattr(repo, "_publish_generation_update", AsyncMock())
+    monkeypatch.setattr(repo, "mirror_url", AsyncMock(side_effect=lambda url: url))
+    async with sessions() as session:
+        gen, _ = await reserve_happywan(
+            session, user_id=owner, intent_id=intent_id, recipe=REQUEST,
+            quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+        )
+        gen_id, ready = gen.id, gen.task_id
+        for expected in [True, False]:
+            assert await repo.begin_seedance_submission(
+                session, gen_id, key, f"apix-happywan-{gen_id}", "a" * 64,
+                product_model="happywan", surface="web", expected_ready_task=ready,
+            ) is expected
+        assert await repo.bind_seedance_submission_task(session, gen_id, key, "neironych:test-happywan")
+        task_id = "web:neironych:test-happywan"
+        with pytest.raises(HappyWanBillingError):
+            await repo.finish_generation(session, gen_id, "https://api.example/result.mp4",
+                                         expected_task_id=task_id)
+        await session.rollback()
+        settled = await repo.finish_generation(
+            session, gen_id, "https://api.example/result.mp4",
+            expected_task_id=task_id, happywan_billed_seconds="2.75",
+        )
+        assert settled.credits_spent == 11
+        assert await repo.finish_generation(
+            session, gen_id, "https://api.example/result.mp4",
+            expected_task_id=task_id, happywan_billed_seconds="2.75",
+        ) is None
+        assert (await session.get(User, owner)).credits == 89
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 2
+
+
+@pytest.mark.asyncio
+async def test_worker_uses_one_submit_and_binds_provider_identity(database, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from api import happywan_dispatch
+    from db import repository as repo
+
+    sessions, owner = database
+    monkeypatch.setattr(repo, "_publish_generation_update", AsyncMock())
+
+    async def provider(recipe, *, idempotency_key, submission_context):
+        assert recipe == REQUEST
+        assert idempotency_key.startswith("apix-happywan-")
+        await submission_context.before_submit(idempotency_key, "a" * 64)
+        return "demo-job-id"
+
+    request = AsyncMock(side_effect=provider)
+    monkeypatch.setattr(happywan_dispatch, "submit_happywan", request)
+    async with sessions() as session:
+        queued, _ = await reserve_happywan(
+            session, user_id=owner, intent_id=str(uuid4()), recipe=REQUEST,
+            quote=quote(), confirmed_credits=Decimal("12"), surface="web", max_active_generations=4,
+        )
+        gen_id = queued.id
+        assert await happywan_dispatch.dispatch_ready_happywan(session, queued)
+        bound = await repo.get_generation_by_id(session, gen_id)
+        assert bound.task_id == "web:neironych:demo-job-id"
+        assert not await happywan_dispatch.dispatch_ready_happywan(session, bound)
+        request.assert_awaited_once()
