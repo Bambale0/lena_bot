@@ -14,7 +14,7 @@ from core.happywan_billing import HappyWanReserve, calculate_reserve
 from core.model_pricing import pricing_variant_key
 
 _RESOLUTIONS = ("480p", "720p", "1080p")
-_TARIFF_KEYS = (HAPPYWAN_MODEL,) + tuple(
+HAPPYWAN_TARIFF_KEYS = (HAPPYWAN_MODEL,) + tuple(
     pricing_variant_key(HAPPYWAN_MODEL, resolution=value) for value in _RESOLUTIONS
 )
 _OWNED_MEDIA_PREFIX = "happywan"
@@ -80,6 +80,16 @@ async def measure_owned_references(payload: dict[str, Any], *, user_id: int) -> 
     return tuple(video_seconds)
 
 
+def validate_happywan_tariffs(costs: Sequence[ModelCostRow]) -> dict[str, ModelCostRow]:
+    rows = {row.model_key: row for row in costs}
+    if any(key not in rows or not rows[key].is_active or rows[key].gen_type != "video" for key in HAPPYWAN_TARIFF_KEYS):
+        raise ValueError("HappyWan: тариф отключён или не полностью настроен администратором.")
+    for key in HAPPYWAN_TARIFF_KEYS[1:]:
+        # Validate all enabled rates before probing even if only one is selected.
+        calculate_reserve(rate=rows[key].credits, output_seconds=2)
+    return rows
+
+
 async def get_happywan_quote(
     *,
     get_model_costs: Callable[[Sequence[str]], Awaitable[Sequence[ModelCostRow]]],
@@ -88,12 +98,7 @@ async def get_happywan_quote(
 ) -> HappyWanQuote:
     """Quote against one DB snapshot with complete, explicitly enabled tariffs."""
     payload = build_happywan_payload(recipe)
-    rows = {row.model_key: row for row in await get_model_costs(_TARIFF_KEYS)}
-    if any(key not in rows or not rows[key].is_active or rows[key].gen_type != "video" for key in _TARIFF_KEYS):
-        raise ValueError("HappyWan: тариф отключён или не полностью настроен администратором.")
-    for key in _TARIFF_KEYS[1:]:
-        # Validate all enabled rates before probing even if only one is selected.
-        calculate_reserve(rate=rows[key].credits, output_seconds=2)
+    rows = validate_happywan_tariffs(await get_model_costs(HAPPYWAN_TARIFF_KEYS))
     tariff_key = pricing_variant_key(HAPPYWAN_MODEL, resolution=payload["resolution"])
     lengths = await measure_owned_references(payload, user_id=user_id)
     reserve = calculate_reserve(

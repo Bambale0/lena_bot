@@ -1154,6 +1154,16 @@ class Kling4Intent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class HappyWanIntent(Base):
+    """Owner-scoped identity for one paid HappyWan job across restarts."""
+    __tablename__ = "happywan_intents"
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), primary_key=True)
+    intent_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    generation_id: Mapped[int] = mapped_column(Integer, ForeignKey("generations.id"), nullable=False, unique=True)
+    payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class WanRoutingSetting(Base):
     __tablename__ = "wan_routing_settings"
     __table_args__ = (
