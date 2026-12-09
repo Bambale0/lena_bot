@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     MUSIC_RECONCILE_MIN_AGE_SECONDS: int = Field(default=180, ge=60, le=3600)
 
     # Neironych API — Seedance 2.0/2.5 production provider + admin lab
+    HAPPYWAN_CANARY_SCOPE: str = ""  # Optional short-lived, explicitly provisioned one-shot QA account.
     NEIRONYCH_API_KEY: str = ""
     NEIRONYCH_API_BASE_URL: str = "https://api.xn--e1aikcel5c5a.online"
     # Verified with this partner's GET /v1/models on 2026-10-23.

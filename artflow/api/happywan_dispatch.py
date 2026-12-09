@@ -13,6 +13,7 @@ from api.neironych_seedance import (
     NeironychSubmissionUnknown,
 )
 from api.neironych_seedance_runtime import SubmissionContext, encode_task_id
+from core.happywan_canary import active_canary
 from core.seedance_reconciliation import handle_submission_unknown, persist_submission_result
 from db import repository as repo
 from db.happywan_repository import READY_PREFIX
@@ -57,8 +58,13 @@ async def dispatch_ready_happywan(session, gen) -> bool:
             await session.commit()
         else:
             raise ValueError("HappyWan queue has invalid curated provenance")
+        trial = curated.get("canary_trial_id") if isinstance(curated, dict) else None
+        scope = active_canary() if trial is not None else None
+        if trial is not None and (scope is None or str(scope.trial_id) != trial):
+            raise ValueError("HappyWan synthetic run is no longer authorized")
         task_id = await submit_happywan(
             recipe, idempotency_key=f"apix-happywan-{gen_id}", submission_context=context,
+            **({"canary": scope} if scope is not None else {}),
         )
     except NeironychSubmissionUnknown:
         await handle_submission_unknown(session, gen_id, context)

@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
+from api.happywan_canary_dispatch import require_canary_trial
 from api.happywan_contract import build_happywan_payload
 from api.happywan_curated_checkout import CURATED_PLACEHOLDER
 from api.happywan_launch import measure_owned_references
@@ -32,8 +33,14 @@ def build_supplier_asset_url(scope: SupplierAssetScope) -> str:
 async def prepare_curated_dispatch(session, *, generation_id: int, user_id: int, recipe: dict, receipt: dict) -> dict:
     try:
         trend_id, revision = receipt["trend_id"], receipt["revision"]
-        await _get_public_trend(session, trend_id)
-        bound = await load_bound_public_trend(session, trend_id, expected_revision=revision)
+        canary = "canary_trial_id" in receipt
+        if canary:
+            await require_canary_trial(
+                session, generation_id=generation_id, owner_id=user_id, receipt=receipt, dispatching=True,
+            )
+        else:
+            await _get_public_trend(session, trend_id)
+        bound = await load_bound_public_trend(session, trend_id, expected_revision=revision, private_canary=canary)
         if not isinstance(receipt.get("publication_assets"), dict):
             raise ValueError("Missing HappyWan fixed publication sources")
         grants = receipt["publication_assets"]

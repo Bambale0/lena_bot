@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import FileResponse
 
+from api.happywan_canary_dispatch import require_canary_trial
 from api.happywan_curated_dispatch import FETCH_PREFIX
 from api.happywan_trend_fetch import SupplierAssetScope, supplier_fetch_matches
 from api.happywan_trend_media import verify_private_publication_blob
@@ -52,8 +53,16 @@ async def fetch_happywan_fixed_media(
     if not supplier_fetch_matches(_asset_secret(), scope, cap):
         raise missing
     try:
-        await _get_public_trend(session, scope.trend_id)
-        bound = await load_bound_public_trend(session, scope.trend_id, expected_revision=scope.revision)
+        canary = "canary_trial_id" in receipt
+        if canary:
+            await require_canary_trial(
+                session, generation_id=generation_id, owner_id=generation.user_id, receipt=receipt, dispatching=False,
+            )
+        else:
+            await _get_public_trend(session, scope.trend_id)
+        bound = await load_bound_public_trend(
+            session, scope.trend_id, expected_revision=scope.revision, private_canary=canary,
+        )
         grant = bound.fixed_assets.get(asset_id)
         if grant is None or grant.digest != digest:
             raise missing

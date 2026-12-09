@@ -15,6 +15,7 @@ from api.happywan_trend_media import MAX_ASSET_BYTES, stage_new_publication_asse
 from api.happywan_trend_recipe import TrendRecipe
 from api.miniapp_auth import get_miniapp_user
 from api.trends_routes import _require_admin, _validate_preview_url
+from core.happywan_canary import active_canary
 from core.trends import (
     DEFAULT_TREND_CATEGORY,
     build_trend_tags,
@@ -128,16 +129,22 @@ async def publish_happywan_trend(
     user: User = Depends(get_miniapp_user),
 ) -> dict:
     _require_admin(user)
-    if not await happywan_is_open(session):
-        raise HTTPException(403, "Публикация HappyWan пока не открыта. Черновик сохранён.")
+    public = await happywan_is_open(session)
+    if not public:
+        scope = active_canary()
+        if scope is None or scope.trend_id != trend_id:
+            raise HTTPException(403, "Публикация HappyWan пока не открыта. Черновик сохранён.")
     trend = await _lock_draft(session, trend_id)
+    if not public and (trend.is_public or trend.status != PromptStatus.pending):
+        raise HTTPException(409, "Тестовый сценарий должен оставаться неопубликованным.")
     revision = await stage_publication(
         session, trend_id, actor_id=user.id, recipe=body.recipe, expected_previous_revision=body.previous_revision,
     )
-    trend.status = PromptStatus.approved
-    trend.is_public = True
+    if public:
+        trend.status = PromptStatus.approved
+        trend.is_public = True
     await session.commit()
-    return {"id": trend_id, "revision": revision, "publication": body.recipe.public()}
+    return {"id": trend_id, "revision": revision, "publication": body.recipe.public(), "private_canary": not public}
 
 
 @router.get("/{trend_id}")
