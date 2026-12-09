@@ -7,7 +7,7 @@ on:
         required: true
       mode:
         type: choice
-        options: [preview, enable]
+        options: [preview, enable, disable]
         default: preview
 
 permissions:
@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -Eeuo pipefail
-          [[ "$MODE" == preview || "$MODE" == enable ]]
+          [[ "$MODE" == preview || "$MODE" == enable || "$MODE" == disable ]]
           : "${DEPLOY_HOST:?}" "${DEPLOY_KEY:?}" "${DEPLOY_KNOWN_HOSTS:?}"
           curl -fsS --max-time 10 "$DEPLOY_PUBLIC_HEALTH_URL" | jq -e '.status == "ok"' >/dev/null
           install -d -m 700 "$HOME/.ssh"
