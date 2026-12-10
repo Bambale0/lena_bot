@@ -263,3 +263,82 @@ async def test_telegram_webhook_does_not_ack_while_same_update_is_processing(mon
 
     assert duplicate.status_code == 503
     assert first.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_telegram_inflight_retry_acks_only_after_original_completes(monkeypatch, caplog) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+    duplicate_claimed = asyncio.Event()
+    dispatch_count = 0
+
+    class BlockingDispatcher:
+        async def feed_update(self, bot, update) -> None:
+            nonlocal dispatch_count
+            dispatch_count += 1
+            started.set()
+            await release.wait()
+
+    claim_real = main._claim_telegram_update
+
+    async def observing_claim(update_id):
+        outcome = await claim_real(update_id)
+        if outcome[0] == "processing":
+            duplicate_claimed.set()
+        return outcome
+
+    monkeypatch.setattr(main, "dp", BlockingDispatcher())
+    monkeypatch.setattr(main, "bot", object())
+    monkeypatch.setattr(main, "redis_client", None)
+    monkeypatch.setattr(main, "_claim_telegram_update", observing_claim)
+    main._recent_telegram_updates.clear()
+    main._processing_telegram_updates.clear()
+    caplog.set_level("INFO", logger=main.logger.name)
+    update = {
+        "update_id": 987659,
+        "message": {
+            "message_id": 11,
+            "date": 1779638390,
+            "chat": {"id": 123, "type": "private", "first_name": "Test"},
+            "from": {"id": 123, "is_bot": False, "first_name": "Test"},
+            "text": "/start opaque-invitation",
+            "entities": [{"type": "bot_command", "offset": 0, "length": 6}],
+        },
+    }
+    headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        original = asyncio.create_task(client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update))
+        await asyncio.wait_for(started.wait(), timeout=5)
+        duplicate = asyncio.create_task(client.post(main.settings.WEBHOOK_PATH, headers=headers, json=update))
+        await asyncio.wait_for(duplicate_claimed.wait(), timeout=5)
+        release.set()
+        first_response, retry_response = await asyncio.wait_for(asyncio.gather(original, duplicate), timeout=5)
+
+    assert first_response.status_code == retry_response.status_code == 200
+    assert dispatch_count == 1
+    assert "kind=start_deep_link" in caplog.text
+    assert "opaque-invitation" not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("marker", "completed"), [(b"done", True), ("1", True), (b"processing:holder", False), (None, False)])
+async def test_duplicate_completion_uses_only_definitive_redis_marker(monkeypatch, marker, completed) -> None:
+    from unittest.mock import AsyncMock
+
+    client = AsyncMock()
+    client.get.return_value = marker
+    monkeypatch.setattr(main, "redis_client", client)
+    assert await main._telegram_duplicate_completed(987660) is completed
+    client.get.assert_awaited_once_with(f"telegram:update:{main.settings.BOT_USERNAME}:987660")
+    client.set.assert_not_awaited()
+    client.eval.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_duplicate_completion_remains_retryable_if_redis_fails(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    client = AsyncMock()
+    client.get.side_effect = TimeoutError
+    monkeypatch.setattr(main, "redis_client", client)
+    assert not await main._telegram_duplicate_completed(987661)

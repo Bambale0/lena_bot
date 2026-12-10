@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import logging
 import mimetypes
@@ -10,7 +11,8 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.miniapp_routes import (
@@ -110,6 +112,7 @@ from api.reference_availability import inspect_local_photo_reference
 from api.web.deps import error_response, get_web_user_or_none, ok
 from api.web.schemas import GenerationCard
 from db import repository as repo
+from db.models import Generation, GenerationStatus, GenerationType
 from db.session import get_session
 
 router = APIRouter(tags=["web"])
@@ -685,6 +688,49 @@ async def topup_lava(
     if auth_error := _auth_required(user):
         return auth_error
     return await _call_miniapp(miniapp_topup_lava, body=body, session=session, user=user)
+
+
+class HappyWanPhotoImport(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    owner_id: int = Field(gt=0)
+    result_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/happywan/generations/{generation_id}/import-photo")
+async def import_happywan_owned_photo(
+    generation_id: int,
+    body: HappyWanPhotoImport,
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    from api.happywan_checkout import happywan_is_open
+    from api.happywan_owned_photo import read_owned_photo, single_result_url, store_imported_photo
+
+    if auth_error := _auth_required(user):
+        return auth_error
+    if body.owner_id != user.id:
+        return error_response(409, "Аккаунт изменился; откройте результат заново")
+    if not await happywan_is_open(session):
+        return error_response(403, "HappyWan недоступен")
+    unavailable = "Не удалось добавить это фото. Загрузите его в студии HappyWan."
+    lookup = select(Generation.result_url, Generation.result_urls).where(
+        Generation.id == generation_id,
+        Generation.user_id == user.id,
+        Generation.gen_type == GenerationType.image,
+        Generation.status == GenerationStatus.done,
+    )
+    row = (await session.execute(lookup)).one_or_none()
+    source = single_result_url(row[0], row[1]) if row is not None else None
+    if not source or hashlib.sha256(source.encode()).hexdigest() != body.result_digest:
+        return error_response(404, unavailable)
+    try:
+        data, filename = await asyncio.to_thread(read_owned_photo, source)
+        if (await session.execute(lookup)).one_or_none() != row:
+            return error_response(404, unavailable)
+        asset = await asyncio.to_thread(store_imported_photo, data, filename, user_id=user.id, generation_id=generation_id)
+    except (OSError, ValueError):
+        return error_response(422, unavailable)
+    return ok({"url": asset["url"], "kind": asset["kind"]})
 
 
 @router.post("/happywan/assets")

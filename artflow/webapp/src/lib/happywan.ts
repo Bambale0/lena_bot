@@ -16,6 +16,14 @@ export interface HappyWanOptions {
   audio_urls: string[];
 }
 
+export function singleHappyWanPhoto(task: {
+  gen_type: string; status: string; result_url?: string | null; result_urls?: string[];
+}): string | undefined {
+  if (task.gen_type !== "image" || !["done", "completed"].includes(task.status)) return;
+  const urls = new Set([task.result_url, ...(task.result_urls || [])].filter(Boolean));
+  if (urls.size === 1) return [...urls][0] || undefined;
+}
+
 export function defaultHappyWan(): HappyWanOptions {
   return {
     scenario: "text", duration: 5, resolution: "720p", aspect_ratio: "adaptive",

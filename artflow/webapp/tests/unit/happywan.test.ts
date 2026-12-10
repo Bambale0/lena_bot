@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeHappyWan, defaultHappyWan, happyWanBody } from "../../src/lib/happywan.ts";
+import { decodeHappyWan, defaultHappyWan, happyWanBody, singleHappyWanPhoto } from "../../src/lib/happywan.ts";
 
 test("text never forwards parked refs unlike PRO", () => {
   const options = { ...defaultHappyWan(), image_urls: ["https://media.example/first.jpg"] };
@@ -21,4 +21,13 @@ test("restored drafts reject bad options or injected URLs and discard unknown fi
   assert.equal(decodeHappyWan({ ...options, duration: 46 }), undefined);
   assert.equal(decodeHappyWan({ ...options, image_urls: ["javascript:alert(1)"] }), undefined);
   assert.deepEqual(decodeHappyWan({ ...options, model: "alien", billing: 0 }), options);
+});
+
+test("owner photo shortcut requires precisely one completed image result", () => {
+  const url = "https://apix.example/static/result.png";
+  const photo = { status: "done", gen_type: "image", result_url: url, result_urls: [url] };
+  assert.equal(singleHappyWanPhoto(photo), url);
+  assert.equal(singleHappyWanPhoto({ ...photo, result_urls: [url, "https://apix.example/static/second.png"] }), undefined);
+  assert.equal(singleHappyWanPhoto({ ...photo, gen_type: "video" }), undefined);
+  assert.equal(singleHappyWanPhoto({ ...photo, status: "pending" }), undefined);
 });
