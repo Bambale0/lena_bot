@@ -153,7 +153,11 @@ async def choose_video_scenario(call: CallbackQuery, state: FSMContext, session:
     costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
     by_key = {item.model_key: item for item in costs if item.model_key in VIDEO_CAPS}
     recommended = [by_key[key] for key in scenario["recommended"] if key in by_key]
-    if not recommended:
+    from bot.handlers.happywan import with_photo_entry
+
+    photo_markup = (await with_photo_entry(InlineKeyboardMarkup(inline_keyboard=[]), call, session)
+                    if scenario_key == "image" else None)
+    if not recommended and not (photo_markup and photo_markup.inline_keyboard):
         await safe_answer_callback(call, "Подходящие модели временно недоступны", show_alert=True)
         return
 
@@ -167,6 +171,8 @@ async def choose_video_scenario(call: CallbackQuery, state: FSMContext, session:
     )
 
     builder = InlineKeyboardBuilder()
+    if photo_markup and photo_markup.inline_keyboard:
+        builder.row(*photo_markup.inline_keyboard[0])
     badges = ["⭐ Рекомендуем", "💎 Качество", "⚡ Альтернатива"]
     for index, model in enumerate(recommended[:3]):
         label = badges[index] if index < len(badges) else "Вариант"
@@ -230,6 +236,10 @@ async def show_scenario_models(call: CallbackQuery, state: FSMContext, session: 
     markup = video_models_kb(compatible)
     markup.inline_keyboard[-1] = [InlineKeyboardButton(
         text="← Назад", callback_data=f"vid_wizard:scenario:{scenario_key}")]
+    if scenario_key == "image":
+        from bot.handlers.happywan import with_photo_entry
+
+        markup = await with_photo_entry(markup, call, session)
     await safe_edit_message(call.message, f"{scenario['title']}\n\nВыбери совместимую модель:", reply_markup=markup)
     await safe_answer_callback(call)
 
