@@ -1354,11 +1354,16 @@ async def cb_video_group(call: CallbackQuery, session: AsyncSession, state: FSMC
     await state.set_state(VideoGenFSM.model_select)
     await state.update_data(video_model_menu=call.data, wizard_review_enabled=True, wizard_scenario="advanced")
     model_costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
+    markup = video_models_kb(model_costs, group_key)
+    if group_key == "i2v":
+        from bot.handlers.happywan import with_photo_entry
+
+        markup = await with_photo_entry(markup, call, session)
     await safe_edit_message(
         call.message,  # type: ignore[arg-type]
         f"🎬 <b>{VIDEO_GROUP_TITLES.get(group_key, 'Модели')}</b>\n\n"
         "Выбери модель внутри этой категории:",
-        reply_markup=video_models_kb(model_costs, group_key),
+        reply_markup=markup,
     )
     await safe_answer_callback(call)
 
@@ -1472,12 +1477,16 @@ async def handle_gemini_omni_character(message: Message, state: FSMContext) -> N
 async def cb_video_model(
     call: CallbackQuery, session: AsyncSession, state: FSMContext, db_user: User
 ) -> None:
+    state_data = await state.get_data()
+    if state_data.get("feed_use_model") == "happywan":
+        await state.clear()
+        await call.answer("Открой повтор заново через HappyWan.", show_alert=True)
+        return
     model_key = call.data.split(":")[1]  # type: ignore[union-attr]
     if is_kling4_key(model_key):
         from bot.handlers.kling4 import start_kling4
         await start_kling4(call, state, session, db_user, model_key)
         return
-    state_data = await state.get_data()
     caps = VIDEO_CAPS.get(model_key, {})
     if state_data.get("feed_force_reference"):
         required_kind = "video" if state_data.get("feed_use_needs_video_reference", True) else "image"
@@ -2570,7 +2579,7 @@ async def handle_feed_repeat_edit(
 
 
 @router.callback_query(VideoGenFSM.params_select, F.data == "vpar_back")
-async def cb_vpar_back(call: CallbackQuery, state: FSMContext, session: AsyncSession) -> None:
+async def cb_vpar_back(call: CallbackQuery, state: FSMContext, session: AsyncSession, db_user: User | None = None) -> None:
     data = await state.get_data()
     model_key = data["model_key"]
     caps = VIDEO_CAPS.get(model_key, {})
@@ -2581,10 +2590,17 @@ async def cb_vpar_back(call: CallbackQuery, state: FSMContext, session: AsyncSes
     if data.get("feed_force_reference"):
         model_costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
         await state.set_state(VideoGenFSM.model_select)
+        happywan_source = data.get("feed_use_model") == "happywan"
+        markup = feed_video_models_kb(model_costs, original_model="happywan" if happywan_source else None)
+        if db_user is not None and happywan_source:
+            from bot.handlers.happywan import with_repeat_entry
+
+            gen = await repo.get_public_feed_generation(session, data["feed_use_gen_id"])
+            markup = await with_repeat_entry(markup, call, session, db_user, gen)
         await call.message.edit_text(  # type: ignore[union-attr]
             "🎬 <b>Повторить видео</b>\n\n"
             "Выбери модель для повтора по твоему фото/референсу:",
-            reply_markup=feed_video_models_kb(model_costs),
+            reply_markup=markup,
         )
         await call.answer()
         return
@@ -3760,6 +3776,15 @@ async def cb_regen_video(
     prev = await repo.get_generation_by_id(session, gen_id)
     if not prev or prev.user_id != db_user.id or not prev.prompt:
         await call.answer("Генерация не найдена", show_alert=True)
+        return
+
+    if prev.model == "happywan":
+        if confirmation_token is not None:
+            await call.answer("Подтверди цену заново в HappyWan.", show_alert=True)
+            return
+        from bot.handlers.happywan import repeat_owned_generation
+
+        await repeat_owned_generation(call, session, state, prev, db_user)
         return
 
     from bot.handlers.genjutsu_replace import restore_result
