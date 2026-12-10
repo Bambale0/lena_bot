@@ -543,3 +543,46 @@ test("new Wan Prime draft quotes native-compatible defaults and retains explicit
   await page.getByRole("button", { name: "adaptive", exact: true }).click();
   await expect.poll(() => quotes.at(-1)?.aspect_ratio).toBe("adaptive");
 });
+
+for (const available of [true, false]) {
+test(available ? "owner photo opens an unquoted HappyWan draft" : "unavailable HappyWan photo reports the error in the standard skin", async ({ page }) => {
+  const calls: string[] = [];
+  const original = "https://example.test/completed.png";
+  const assetUrl = "https://example.test/owned-happywan-material.png";
+  const task = { id: 740, model: "nano-banana-2", gen_type: "image", status: "done",
+    prompt: "fixture", result_url: original, result_urls: [original] };
+  await page.route("https://example.test/**", route => route.fulfill({ status: 204 }));
+  await page.route("**/api/v1/models/video", route => route.fulfill({ json: [...videoModels, {
+    key: "happywan", display_name: "HappyWan", credits: 4, modes: ["text"], resolutions: ["720p"],
+  }] }));
+  await page.route("**/api/v1/generations/740", route => route.fulfill({ json: task }));
+  await page.route("**/api/v1/history?**", route => route.fulfill({ json: [task] }));
+  await page.route(/\/api\/(v1|web)\/(generate\/video|quote\/video|video\/quote)/, route => {
+    calls.push("paid-or-quote");
+    return route.abort();
+  });
+  await page.route("**/api/web/happywan/generations/740/import-photo", route => {
+    calls.push("import");
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({ owner_id: 1, result_digest: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    return available
+      ? route.fulfill({ json: { data: { kind: "image", url: assetUrl } } })
+      : route.fulfill({ status: 422, json: { detail: "Фото недоступно. Загрузите его в студии HappyWan." } });
+  });
+  await page.goto("/?tgWebAppData=test&task=740");
+  const dialog = page.getByRole("dialog", { name: /Задача #740/ });
+  await expect(dialog.getByRole("button", { name: "Оживить фото в HappyWan" })).toBeVisible();
+  expect(calls).toEqual([]);
+  await dialog.getByRole("button", { name: "Оживить фото в HappyWan" }).click();
+  if (!available) {
+    await expect(dialog.getByRole("alert")).toContainText("Фото недоступно");
+    expect(calls).toEqual(["import"]);
+    return;
+  }
+  await expect(dialog).toBeHidden();
+  const studio = page.getByRole("region", { name: "Студия HappyWan" });
+  await expect(studio.getByLabel("Режим HappyWan")).toHaveValue("reference");
+  await expect(studio.getByText("@Image 1", { exact: true })).toBeVisible();
+  expect(calls).toEqual(["import"]);
+});
+}

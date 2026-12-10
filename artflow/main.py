@@ -492,6 +492,39 @@ async def _claim_telegram_update(update_id: int) -> tuple[str, str | None]:
     return _claim_telegram_update_memory(update_id)
 
 
+async def _telegram_duplicate_completed(update_id: int) -> bool:
+    # Let the original handler finish without creating a second claim. One
+    # read-only probe, bounded separately from the webhook lease/handler.
+    await asyncio.sleep(0.20)
+    if _recent_telegram_updates.get(update_id, 0) > time.monotonic():
+        return True
+    if redis_client is None:
+        return False
+    try:
+        key = f"telegram:update:{settings.BOT_USERNAME}:{update_id}"
+        value = await asyncio.wait_for(redis_client.get(key), timeout=0.10)
+    except Exception:
+        return False
+    return value in ("done", b"done", "1", b"1")
+
+
+def _telegram_receipt_kind(update: Update) -> str:
+    if update.pre_checkout_query is not None:
+        return "pre_checkout"
+    if update.callback_query is not None:
+        return "callback"
+    message = update.message
+    if message is None:
+        return "other"
+    if message.successful_payment is not None:
+        return "payment"
+    if message.text and any(e.type == "bot_command" and e.offset == 0 for e in message.entities or ()):
+        parts = message.text.split(maxsplit=1)
+        if parts and parts[0].partition("@")[0].lower() == "/start":
+            return "start_deep_link" if len(parts) == 2 else "start_plain"
+    return "message"
+
+
 async def _complete_telegram_update(update_id: int, token: str) -> bool:
     if token.startswith("memory:"):
         current = _processing_telegram_updates.get(update_id)
@@ -1225,13 +1258,18 @@ async def telegram_webhook(
     body = await request.json()
     update = Update.model_validate(body)
     claim_state, claim_token = await _claim_telegram_update(update.update_id)
+    kind = _telegram_receipt_kind(update)
     if claim_state == "done":
-        logger.info("Ignoring completed duplicate Telegram update_id=%s", update.update_id)
+        logger.info("Telegram webhook duplicate_completed kind=%s update_id=%s", kind, update.update_id)
         return {"ok": True}
     if claim_state == "processing":
-        logger.info("Telegram update already processing update_id=%s", update.update_id)
+        if await _telegram_duplicate_completed(update.update_id):
+            logger.info("Telegram webhook concurrent_duplicate_completed kind=%s update_id=%s", kind, update.update_id)
+            return {"ok": True}
+        logger.info("Telegram webhook retry_inflight kind=%s update_id=%s", kind, update.update_id)
         raise HTTPException(status_code=503, detail="Telegram update is still processing")
     if not claim_token:
+        logger.warning("Telegram webhook retry_claim kind=%s update_id=%s", kind, update.update_id)
         raise HTTPException(status_code=503, detail="Telegram update could not be claimed")
 
     try:
@@ -1239,7 +1277,8 @@ async def telegram_webhook(
     except Exception as exc:
         await _release_telegram_update(update.update_id, claim_token)
         logger.warning(
-            "Telegram webhook will request redelivery update_id=%s error_type=%s",
+            "Telegram webhook retry_handler kind=%s update_id=%s error_type=%s",
+            kind,
             update.update_id,
             type(exc).__name__,
         )
@@ -1249,10 +1288,7 @@ async def telegram_webhook(
         ) from exc
 
     if not await _complete_telegram_update(update.update_id, claim_token):
-        logger.warning(
-            "Telegram webhook processing lease expired before acknowledgement update_id=%s",
-            update.update_id,
-        )
+        logger.warning("Telegram webhook retry_lease kind=%s update_id=%s", kind, update.update_id)
         raise HTTPException(
             status_code=503,
             detail="Telegram update processing lease expired",

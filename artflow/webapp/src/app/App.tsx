@@ -1,4 +1,4 @@
-import { decodeHappyWan, HAPPYWAN, happyWanBody } from "@/lib/happywan";
+import { decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, singleHappyWanPhoto } from "@/lib/happywan";
 import { isKling4, kling4Body, kling4Intent } from "@/lib/kling4";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpenText, CircleHelp, CreditCard, LoaderCircle, Settings, ShieldCheck, UserRoundCog } from "lucide-react";
@@ -224,6 +224,8 @@ function App() {
   latestActor.current = mode === "live" ? data?.user.id ?? null : null;
 
   const [selectedTask, setSelectedTask] = useState<GenerationTask | null>(null);
+  const latestSelectedTask = useRef(selectedTask);
+  latestSelectedTask.current = selectedTask;
   const [taskOpen, setTaskOpen] = useState(false);
   const [taskBusy, setTaskBusy] = useState(false);
   const [balanceOpen, setBalanceOpen] = useState(false);
@@ -1474,6 +1476,32 @@ function App() {
       <TaskDetailSheet confirmPublicActions={lilac} task={selectedTask} open={taskOpen} busy={taskBusy} onOpenChange={setTaskOpen} onRefresh={(task) => void refreshTask(task)} onShare={(task) => void toggleTaskShare(task)} onToggleLibrary={(task) => void toggleTaskLibrary(task)}
       onDownload={lilac && api ? async (task, signal) => { const file = await api.downloadGeneration(task.id, signal); if (!signal.aborted && latestActor.current === data.user.id) saveDownload(file); } : undefined}
       onCopyLink={lilac && api ? async (task, signal) => { if (!task.is_public_feed) throw new Error("Сначала опубликуйте работу явно."); const result = await api.request<{ link: string }>(`/feed/${task.id}/link`, {}, signal); const link = safeExternalUrl(result.link); if (!link) throw new Error("Сервер не вернул ссылку на работу."); if (!signal.aborted && latestActor.current === data.user.id) await navigator.clipboard.writeText(link); } : undefined}
+      onAnimateHappyWan={api && data.videoModels.some(model => model.key === HAPPYWAN) ? async (task, signal) => {
+        const owner = data.user.id;
+        const initial = latestGenerationContext.current.drafts.video;
+        const source = singleHappyWanPhoto(task);
+        if (!source || latestActor.current !== owner) throw new Error("Этот результат недоступен.");
+        const happyWanInput = initial.model === HAPPYWAN && initial.happywan
+          && JSON.stringify(happyWanBody(initial.happywan)) !== JSON.stringify(happyWanBody(defaultHappyWan()));
+        if (latestOperations.current || photoQueue.hasPending() || initial.promptId !== null || hasDraftInput(initial) || happyWanInput) {
+          throw new Error("Сначала завершите текущую работу в видеоредакторе. Черновик сохранён.");
+        }
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
+        const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+        const stillCurrent = () => !signal.aborted && latestActor.current === owner
+          && latestSelectedTask.current?.id === task.id && singleHappyWanPhoto(latestSelectedTask.current) === source
+          && latestGenerationContext.current.drafts.video === initial && !latestOperations.current && !photoQueue.hasPending();
+        if (!stillCurrent()) throw new Error("Результат или черновик изменился. Откройте фото снова.");
+        const asset = await api.requestWeb<{ url: string; kind: string }>(`/happywan/generations/${task.id}/import-photo`, {
+          method: "POST", body: JSON.stringify({ owner_id: owner, result_digest: digest }),
+        }, signal);
+        if (!stillCurrent()) throw new Error("Результат или черновик изменился. Откройте фото снова.");
+        const url = safeExternalUrl(asset.url);
+        if (asset.kind !== "image" || !url.startsWith("https://")) throw new Error("Не удалось добавить фото.");
+        setVideoDraft({ ...emptyDraft("video"), model: HAPPYWAN,
+          happywan: { ...defaultHappyWan(), scenario: "reference", image_urls: [url] } });
+        setTaskOpen(false); setActiveTab("video");
+      } : undefined}
       onAnimate={lilac ? url => {
         if (photoQueue.hasPending() || videoUploadingKind || referenceUploadingKind || submitting) { toast.info("Дождитесь завершения текущей операции."); return; }
         if (videoDraft.promptId !== null) { toast.info("Сначала сбросьте шаблон в видеоредакторе. Ваш черновик сохранён."); return; }

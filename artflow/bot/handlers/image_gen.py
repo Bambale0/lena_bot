@@ -3872,6 +3872,7 @@ async def cb_image_session_new(
 
 
 @router.callback_query(F.data.startswith("img_session:animate:"))
+@router.callback_query(F.data.startswith("img_session:animate-grok:"))
 async def cb_image_session_animate(
     call: CallbackQuery,
     session: AsyncSession,
@@ -3891,6 +3892,26 @@ async def cb_image_session_animate(
         gen = await repo.get_generation_by_id(session, gen_id)
         if gen and gen.user_id == db_user.id:
             result_url = gen.result_url
+            if (call.data.startswith("img_session:animate:") and result_url and
+                    getattr(gen, "gen_type", None) == GenerationType.image and getattr(gen, "status", None) == GenerationStatus.done and
+                    getattr(getattr(call.message, "chat", None), "type", None) == "private"):
+                from bot.handlers.happywan import happywan_is_open
+
+                if await happywan_is_open(session):
+                    markup = InlineKeyboardMarkup(inline_keyboard=[
+                        [InlineKeyboardButton(text="HappyWan · Оживить фото", callback_data=f"hw:animate:{gen_id}")],
+                        [InlineKeyboardButton(text="Grok Animate", callback_data=f"img_session:animate-grok:{gen_id}")],
+                    ])
+                    await safe_edit_message(call.message, "Выбери модель, чтобы оживить готовое фото:", reply_markup=markup)
+                    await safe_answer_callback(call)
+                    return
+
+    if call.data.startswith("img_session:animate-grok:") and (
+        not result_url or not gen_id or getattr(gen, "gen_type", None) != GenerationType.image
+        or getattr(gen, "status", None) != GenerationStatus.done
+    ):
+        await call.answer("Готовое фото больше недоступно.", show_alert=True)
+        return
 
     if not result_url:
         image_session, _ = await _resolve_image_session(session, db_user, state)
