@@ -8,7 +8,7 @@ from typing import Any, Awaitable, Callable, Sequence
 
 import aiohttp
 from aiogram import Bot
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError
 from aiogram.types import BufferedInputFile, InputMediaPhoto, Message, URLInputFile
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -141,6 +141,11 @@ def fallback_document_caption(caption: str | None) -> str:
     return (base + suffix).strip()
 
 
+def _raise_if_terminal_forbidden(exc: Exception, *, stop_on_forbidden: bool) -> None:
+    if stop_on_forbidden and isinstance(exc, TelegramForbiddenError):
+        raise exc
+
+
 async def _send_with_downloaded_payload(
     *,
     send_photo: Callable[[Any], Awaitable[Any]],
@@ -149,6 +154,7 @@ async def _send_with_downloaded_payload(
     generation_id: int | str,
     caption: str | None,
     log_prefix: str,
+    stop_on_forbidden: bool = False,
 ) -> ImageDeliveryResult:
     data = await download_image_bytes(result_url)
     if data:
@@ -165,9 +171,11 @@ async def _send_with_downloaded_payload(
                 )
                 return ImageDeliveryResult(delivered=True, mode="document")
             except Exception as doc_exc:
+                _raise_if_terminal_forbidden(doc_exc, stop_on_forbidden=stop_on_forbidden)
                 logger.warning("%s document-upload failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, doc_exc)
                 return ImageDeliveryResult(delivered=False, mode=None)
         except Exception as exc:
+            _raise_if_terminal_forbidden(exc, stop_on_forbidden=stop_on_forbidden)
             logger.warning("%s unexpected photo-upload error gen=%s url=%s error=%s", log_prefix, generation_id, result_url, exc)
             try:
                 await send_document(
@@ -176,6 +184,7 @@ async def _send_with_downloaded_payload(
                 )
                 return ImageDeliveryResult(delivered=True, mode="document")
             except Exception as doc_exc:
+                _raise_if_terminal_forbidden(doc_exc, stop_on_forbidden=stop_on_forbidden)
                 logger.warning("%s document-upload failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, doc_exc)
     return ImageDeliveryResult(delivered=False, mode=None)
 
@@ -229,6 +238,7 @@ async def send_image_group_to_chat(
     generation_prefix: int | str,
     caption: str | None = None,
     log_prefix: str = "telegram-image-group",
+    stop_on_forbidden: bool = False,
 ) -> ImageDeliveryResult:
     media = await _prepare_media_group_items(result_urls=result_urls, generation_prefix=generation_prefix, caption=caption)
     if not media:
@@ -237,6 +247,7 @@ async def send_image_group_to_chat(
         await bot.send_media_group(chat_id=chat_id, media=media)
         return ImageDeliveryResult(delivered=True, mode="media_group")
     except Exception as exc:
+        _raise_if_terminal_forbidden(exc, stop_on_forbidden=stop_on_forbidden)
         logger.warning("%s media-group failed gen=%s error=%s", log_prefix, generation_prefix, exc)
         return ImageDeliveryResult(delivered=False, mode=None)
 
@@ -279,6 +290,7 @@ async def send_original_document_to_chat(
     caption: str | None = None,
     reply_markup: Any = None,
     log_prefix: str = "telegram-original",
+    stop_on_forbidden: bool = False,
 ) -> bool:
     data = await download_image_bytes(result_url)
     ext = _result_extension(result_url)
@@ -292,6 +304,7 @@ async def send_original_document_to_chat(
             )
             return True
         except Exception as exc:
+            _raise_if_terminal_forbidden(exc, stop_on_forbidden=stop_on_forbidden)
             logger.warning("%s document-upload failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, exc)
     try:
         await bot.send_document(
@@ -302,6 +315,7 @@ async def send_original_document_to_chat(
         )
         return True
     except Exception as exc:
+        _raise_if_terminal_forbidden(exc, stop_on_forbidden=stop_on_forbidden)
         logger.warning("%s remote-document failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, exc)
         return False
 
@@ -374,6 +388,7 @@ async def send_image_to_chat(
     caption: str | None = None,
     reply_markup: Any = None,
     log_prefix: str = "telegram-image",
+    stop_on_forbidden: bool = False,
 ) -> ImageDeliveryResult:
     async def _photo(media: Any) -> Any:
         return await bot.send_photo(chat_id=chat_id, photo=media, caption=caption, reply_markup=reply_markup)
@@ -388,6 +403,7 @@ async def send_image_to_chat(
         generation_id=generation_id,
         caption=caption,
         log_prefix=log_prefix,
+        stop_on_forbidden=stop_on_forbidden,
     )
     if preload_result.delivered:
         return preload_result
@@ -408,9 +424,11 @@ async def send_image_to_chat(
                 )
                 return ImageDeliveryResult(delivered=True, mode="document")
             except Exception as doc_exc:
+                _raise_if_terminal_forbidden(doc_exc, stop_on_forbidden=stop_on_forbidden)
                 logger.warning("%s remote-document failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, doc_exc)
         return ImageDeliveryResult(delivered=False, mode=None)
     except Exception as exc:
+        _raise_if_terminal_forbidden(exc, stop_on_forbidden=stop_on_forbidden)
         logger.warning("%s remote-photo unexpected error gen=%s url=%s error=%s", log_prefix, generation_id, result_url, exc)
         data = await download_image_bytes(result_url)
         if data:
@@ -423,5 +441,6 @@ async def send_image_to_chat(
                 )
                 return ImageDeliveryResult(delivered=True, mode="document")
             except Exception as doc_exc:
+                _raise_if_terminal_forbidden(doc_exc, stop_on_forbidden=stop_on_forbidden)
                 logger.warning("%s remote-document failed gen=%s url=%s error=%s", log_prefix, generation_id, result_url, doc_exc)
         return ImageDeliveryResult(delivered=False, mode=None)

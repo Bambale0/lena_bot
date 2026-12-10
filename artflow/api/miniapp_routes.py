@@ -1463,6 +1463,7 @@ async def _notify_direct_image_result_in_bot(
                 generation_prefix=gen.id,
                 caption=caption,
                 log_prefix="miniapp-direct-image-group",
+                stop_on_forbidden=True,
             )
             if group_delivery.delivered:
                 deliveries = [group_delivery]
@@ -1475,6 +1476,7 @@ async def _notify_direct_image_result_in_bot(
                         generation_id=f"{gen.id}_{idx + 1}",
                         caption=caption if idx == 0 else None,
                         log_prefix="miniapp-direct-image-result",
+                        stop_on_forbidden=True,
                     )
                     deliveries.append(delivery)
                     if not delivery.delivered:
@@ -1487,6 +1489,7 @@ async def _notify_direct_image_result_in_bot(
                 generation_id=f"{gen.id}_1",
                 caption=caption,
                 log_prefix="miniapp-direct-image-result",
+                stop_on_forbidden=True,
             )
             deliveries = [delivery]
             if not delivery.delivered:
@@ -1511,6 +1514,7 @@ async def _notify_direct_image_result_in_bot(
                 generation_id=f"{gen.id}_{idx + 1}",
                 caption=(f"Исходник {idx + 1}/{len(result_urls)}" if len(result_urls) > 1 else "Исходник"),
                 log_prefix="miniapp-direct-source-document",
+                stop_on_forbidden=True,
             )
             if not sent:
                 original_delivery_ok = False
@@ -1537,7 +1541,11 @@ async def _notify_direct_image_result_in_bot(
                 allow_copy_prompt=prompt_actions_allowed,
             ),
         )
-    except (TelegramBadRequest, TelegramForbiddenError) as exc:
+    except TelegramForbiddenError:
+        # Keep the canonical result in the Mini App; sending a second format
+        # to a blocked chat cannot help and is not a storage failure.
+        logger.info("Mini App direct result delivery blocked gen=%s", getattr(gen, "id", None))
+    except TelegramBadRequest as exc:
         logger.warning("Failed to notify miniapp direct result user=%s gen=%s: %s", tg_id, getattr(gen, "id", None), exc)
     except Exception as exc:
         logger.warning("Unexpected miniapp direct result notify error user=%s gen=%s: %s", tg_id, getattr(gen, "id", None), exc)
