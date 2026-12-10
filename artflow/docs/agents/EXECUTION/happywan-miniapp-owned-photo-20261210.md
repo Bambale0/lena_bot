@@ -33,3 +33,7 @@ disabled model, pending/non-image, foreign/result absent, symlink, remote URL,
 unsupported bytes and oversize -> no writes/provider/wallet; private/auth checks
 and output-only generic errors; Chromium synthetic route asserts no import or
 quote before click and no paid request even after import. Legacy picker unchanged.
+
+The imported material is an opaque, unlisted URL in the existing upload
+namespace, not an authenticated file download. It never publishes to Feed.
+Regular HappyWan quote and admission must still validate asset ownership.

@@ -125,7 +125,7 @@ function TaskDetailSheet({
       }
     >
       <div className="grid gap-2.5">
-        {(onDownload || onCopyLink) && <div className="grid gap-2"><div className="flex flex-wrap gap-2">{onDownload && canPublish && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onDownload, "Файл подготовлен к скачиванию")}>{resultBusy ? "Подготавливаем…" : "Скачать файл"}</Button>}{onCopyLink && task.is_public_feed && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onCopyLink, "Ссылка скопирована")}>Скопировать ссылку на работу</Button>}</div>{resultError && <p role="alert" className="text-sm text-destructive">{resultError}</p>}</div>}
+        {(onDownload || onCopyLink) && <div className="grid gap-2"><div className="flex flex-wrap gap-2">{onDownload && canPublish && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onDownload, "Файл подготовлен к скачиванию")}>{resultBusy ? "Подготавливаем…" : "Скачать файл"}</Button>}{onCopyLink && task.is_public_feed && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onCopyLink, "Ссылка скопирована")}>Скопировать ссылку на работу</Button>}</div></div>}
         {confirmPublicActions && outputs.length > 1 && <div className="lilac-output-list"><p>Результатов: {outputs.length}. Открывайте оригиналы отдельно.</p>{outputs.map((url, index) => <Button key={url} variant="outline" onClick={() => openExternalUrl(url)}>Оригинал {index + 1}</Button>)}</div>}
         {media ? (
           <div className="overflow-hidden rounded-xl border border-border bg-muted">
@@ -161,6 +161,7 @@ function TaskDetailSheet({
         {onReuse && promptVisible && ["image", "video"].includes(task.gen_type) && <Button variant="outline" disabled={busy} onClick={() => onReuse(task)}>Использовать задание в редакторе</Button>}
         {onAnimate && original && task.gen_type === "image" && !isPendingTask(task) && <Button variant="outline" disabled={busy} onClick={() => onAnimate(original)}>Создать видео из результата</Button>}
         {onAnimateHappyWan && singleHappyWanPhoto(task) && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onAnimateHappyWan, "Фото добавлено в HappyWan")}>Оживить фото в HappyWan</Button>}
+        {resultError && <p role="alert" className="text-sm text-destructive">{resultError}</p>}
 
         <details className="apix-help rounded-lg border border-border px-2.5">
           <summary>Технические данные</summary>
