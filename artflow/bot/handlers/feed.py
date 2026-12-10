@@ -408,6 +408,22 @@ async def cb_feed_use(
 ) -> None:
     gen_id = int(call.data.split(":")[2])
     gen = await repo.get_public_feed_generation(session, gen_id)
+    if gen is not None and gen.model == "happywan":
+        from aiogram.types import InlineKeyboardMarkup
+
+        from bot.handlers.happywan import with_repeat_entry
+
+        await state.clear()
+        empty = InlineKeyboardMarkup(inline_keyboard=[])
+        markup = await with_repeat_entry(empty, call, session, db_user, gen)
+        if markup is empty:
+            await call.answer("Рецепт HappyWan для повтора недоступен.", show_alert=True)
+            return
+        await call.message.answer(
+            "🎬 Повторить в HappyWan. Перед запуском проверь материалы и цену.", reply_markup=markup,
+        )
+        await safe_answer_callback(call)
+        return
     if not gen or not gen.prompt:
         await call.answer("Генерация не найдена", show_alert=True)
         return
@@ -445,17 +461,9 @@ async def cb_feed_use(
             source_feed_gen_id=gen_id,
             feed_force_reference=True,
         )
-        from bot.handlers.happywan import with_repeat_entry
-
         markup = (feed_video_models_kb(
             model_costs, require_video=needs_video, original_model=gen.model, allow_text_only=not needs_photo,
-        ) if has_recipe or gen.model == "happywan" else feed_video_models_kb(model_costs))
-        before = markup
-        markup = await with_repeat_entry(markup, call, session, db_user, gen)
-        if gen.model == "happywan" and markup is before:
-            await call.message.answer("Рецепт HappyWan для повтора не открыт. Исходные материалы защищены.")
-            await safe_answer_callback(call)
-            return
+        ) if has_recipe else feed_video_models_kb(model_costs))
         await call.message.answer(  # type: ignore[union-attr]
             "🎬 <b>Повторить видео</b>\n\n"
             f"Выбери модель автора. Для повтора нужно фото: {max(1, required_photos or 0)}. Повтор выполнится с исходным промптом "

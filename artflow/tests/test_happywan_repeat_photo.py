@@ -8,7 +8,7 @@ from aiogram.enums import ChatType
 from aiogram.types import CallbackQuery, Chat, InlineKeyboardMarkup, Message, Update, User
 
 from api.happywan_checkout import HappyWanInput
-from bot.handlers import happywan, image_gen, video_gen, video_wizard
+from bot.handlers import feed, happywan, image_gen, video_gen, video_wizard
 from db.models import GenerationStatus, GenerationType
 
 TG_USER = User(id=33, is_bot=False, first_name="Synthetic")
@@ -211,3 +211,27 @@ async def test_owner_curated_history_repeat_reopens_valid_studio_without_native_
     )
     state.clear.assert_not_awaited()
     job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorized", (True, False))
+async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, authorized):
+    call = AsyncMock()
+    call.data = "feed:use:42"
+    call.message.chat.type = ChatType.PRIVATE
+    state = AsyncMock()
+    source = SimpleNamespace(model="happywan", id=42)
+    monkeypatch.setattr(feed.repo, "get_public_feed_generation", AsyncMock(return_value=source))
+    monkeypatch.setattr(feed, "safe_answer_callback", AsyncMock())
+    monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
+    monkeypatch.setattr(happywan, "own_repeat_recipe", lambda *args: authorized)
+    monkeypatch.setattr(happywan, "_curated_repeat_url", AsyncMock(return_value=None))
+    await feed.cb_feed_use(call, object(), SimpleNamespace(id=1), state)
+    state.clear.assert_awaited_once()
+    state.set_state.assert_not_awaited()
+    state.update_data.assert_not_awaited()
+    if authorized:
+        assert buttons(call.message.answer.await_args.kwargs["reply_markup"]) == ["hw:feed:42"]
+    else:
+        call.message.answer.assert_not_awaited()
+        call.answer.assert_awaited_once()

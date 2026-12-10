@@ -1477,12 +1477,16 @@ async def handle_gemini_omni_character(message: Message, state: FSMContext) -> N
 async def cb_video_model(
     call: CallbackQuery, session: AsyncSession, state: FSMContext, db_user: User
 ) -> None:
+    state_data = await state.get_data()
+    if state_data.get("feed_use_model") == "happywan":
+        await state.clear()
+        await call.answer("Открой повтор заново через HappyWan.", show_alert=True)
+        return
     model_key = call.data.split(":")[1]  # type: ignore[union-attr]
     if is_kling4_key(model_key):
         from bot.handlers.kling4 import start_kling4
         await start_kling4(call, state, session, db_user, model_key)
         return
-    state_data = await state.get_data()
     caps = VIDEO_CAPS.get(model_key, {})
     if state_data.get("feed_force_reference"):
         required_kind = "video" if state_data.get("feed_use_needs_video_reference", True) else "image"
