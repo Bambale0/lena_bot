@@ -50,8 +50,8 @@ from db.models import (
     WithdrawalStatus,
 )
 from db.payment_reporting import net_paid_amount_expr
-from db.retention_observations import observation_enabled_for, observe_publication
 from db.repeat_lookup import parse_input_params
+from db.retention_observations import observation_enabled_for, observe_publication
 
 logger = logging.getLogger(__name__)
 
