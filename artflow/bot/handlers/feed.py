@@ -445,6 +445,12 @@ async def cb_feed_use(
             source_feed_gen_id=gen_id,
             feed_force_reference=True,
         )
+        from bot.handlers.happywan import with_repeat_entry
+
+        markup = (feed_video_models_kb(
+            model_costs, require_video=needs_video, original_model=gen.model, allow_text_only=not needs_photo,
+        ) if has_recipe else feed_video_models_kb(model_costs))
+        markup = await with_repeat_entry(markup, call, session, db_user, gen)
         await call.message.answer(  # type: ignore[union-attr]
             "🎬 <b>Повторить видео</b>\n\n"
             f"Выбери модель автора. Для повтора нужно фото: {max(1, required_photos or 0)}. Повтор выполнится с исходным промптом "
@@ -455,9 +461,7 @@ async def cb_feed_use(
             else f"Выбери видео-модель. Для повтора нужно фото: {max(1, required_photos or 0)}. Повтор использует исходный видео-референс автора."
             if has_recipe
             else "Выбери видео-модель и добавь своё фото для редактирования опубликованного ролика.",
-            reply_markup=feed_video_models_kb(
-                model_costs, require_video=needs_video, original_model=gen.model, allow_text_only=not needs_photo,
-            ) if has_recipe else feed_video_models_kb(model_costs),
+            reply_markup=markup,
         )
         await safe_answer_callback(call)
         return

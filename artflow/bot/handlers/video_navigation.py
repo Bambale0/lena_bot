@@ -20,7 +20,7 @@ router = Router(name="video_navigation")
 
 
 @router.callback_query(StateFilter(VideoGenFSM), F.data == "vid_nav:models")
-async def back_to_models(call: CallbackQuery, state: FSMContext, session: AsyncSession) -> None:
+async def back_to_models(call: CallbackQuery, state: FSMContext, session: AsyncSession, db_user: User | None = None) -> None:
     from bot.handlers import video_gen, video_wizard
 
     data = await state.get_data()
@@ -36,10 +36,16 @@ async def back_to_models(call: CallbackQuery, state: FSMContext, session: AsyncS
         await state.set_data(repeat_data)
         await state.set_state(VideoGenFSM.model_select)
         costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
+        markup = feed_video_models_kb(costs)
+        if db_user is not None and repeat_data.get("feed_use_model") == "happywan":
+            from bot.handlers.happywan import with_repeat_entry
+
+            gen = await repo.get_public_feed_generation(session, repeat_data["feed_use_gen_id"])
+            markup = await with_repeat_entry(markup, call, session, db_user, gen)
         await safe_edit_message(
             call.message,
             "🎬 <b>Повторить видео</b>\n\nВыбери модель для повтора по твоему фото:",
-            reply_markup=feed_video_models_kb(costs),
+            reply_markup=markup,
         )
         await safe_answer_callback(call)
         return
@@ -221,7 +227,7 @@ async def back_in_video(
         # Seedance 2.5 enters its multimodal collector directly, with no
         # intermediate mode picker. Old Telegram messages may still carry
         # vid_nav:back, so route those callbacks as well.
-        await back_to_models(call, state, session)
+        await back_to_models(call, state, session, db_user)
         return
     if current == VideoGenFSM.generating.state:
         await safe_answer_callback(call, "Генерация уже запущена", show_alert=True)
@@ -248,7 +254,7 @@ async def back_in_video(
         if await show_references(call, state, session):
             return
     if data.get("feed_force_reference") or data.get("wizard_mode") or len(VIDEO_CAPS.get(key, {}).get("modes", [])) < 2:
-        await back_to_models(call, state, session)
+        await back_to_models(call, state, session, db_user)
         return
     await state.set_state(VideoGenFSM.mode_select)
     await safe_edit_message(

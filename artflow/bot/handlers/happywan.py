@@ -1,7 +1,10 @@
 """HappyWan composer in Telegram, backed by the common APIX quote and queue."""
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
+import stat
 from io import BytesIO
 from uuid import uuid4
 
@@ -20,6 +23,9 @@ from api.happywan_checkout import (
     happywan_quote_response,
 )
 from api.kling4_assets import MAX_ASSET_BYTES, store_happywan_asset
+from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
+from db import repository as repo
+from db.models import GenerationStatus, GenerationType
 
 router = Router(name="happywan")
 logger = logging.getLogger(__name__)
@@ -41,13 +47,19 @@ def _keyboard() -> InlineKeyboardMarkup:
     ])
 
 
-async def _start(target: Message, session, state: FSMContext) -> None:
+async def _start(
+    target: Message, session, state: FSMContext, *,
+    draft: HappyWanInput | None = None, prompt_text: str = "",
+) -> None:
     if not await happywan_is_open(session):
         await target.answer("HappyWan пока недоступен.")
         return
     await state.clear()
     await state.set_state(HappyWanFSM.compose)
-    await state.set_data({"draft": HappyWanInput(duration=5).model_dump(), "intent": str(uuid4())})
+    await state.set_data({
+        "draft": (draft or HappyWanInput(duration=5)).model_dump(),
+        "intent": str(uuid4()), "prompt": prompt_text,
+    })
     await _show(target, await state.get_data())
 
 
@@ -79,6 +91,147 @@ async def start_happywan_callback(call: CallbackQuery, session, state: FSMContex
         await _start(call.message, session, state)
 
 
+def add_entry(markup: InlineKeyboardMarkup, button: InlineKeyboardButton) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[button], *markup.inline_keyboard])
+
+
+async def with_photo_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, session) -> InlineKeyboardMarkup:
+    if getattr(getattr(call.message, "chat", None), "type", None) != ChatType.PRIVATE:
+        return markup
+    if not await happywan_is_open(session):
+        return markup
+    return add_entry(markup, InlineKeyboardButton(text="HappyWan · Оживить фото", callback_data="hw:photo"))
+
+
+@router.callback_query(F.data == "hw:photo", F.message.chat.type == ChatType.PRIVATE)
+async def start_happywan_photo(call: CallbackQuery, session, state: FSMContext) -> None:
+    await call.answer()
+    if isinstance(call.message, Message):
+        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5))
+
+
+def _read_own_photo(url: str) -> tuple[bytes, str]:
+    path = local_upload_path_from_url(url)
+    if path is None or path.resolve() != path.absolute() or not path.resolve().is_relative_to(UPLOAD_ROOT.resolve()):
+        raise ValueError("not a local original image")
+    if path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+        raise ValueError("unsupported image format")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as source:
+        metadata = os.fstat(source.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or not 0 < metadata.st_size <= MAX_ASSET_BYTES:
+            raise ValueError("unsupported image size")
+        data = source.read(MAX_ASSET_BYTES + 1)
+        if not data or len(data) != metadata.st_size:
+            raise ValueError("image changed while reading")
+    return data, path.name
+
+
+@router.callback_query(F.data.startswith("hw:animate:"), F.message.chat.type == ChatType.PRIVATE)
+async def animate_own_photo(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+    if not isinstance(call.message, Message):
+        await call.answer()
+        return
+    raw = (call.data or "").rsplit(":", 1)[-1]
+    if not raw.isascii() or not raw.isdigit() or not 0 < int(raw) <= 2147483647:
+        await call.answer("Кнопка устарела.", show_alert=True)
+        return
+    gen = await repo.get_generation_by_id(session, int(raw))
+    if (gen is None or gen.user_id != db_user.id or gen.gen_type != GenerationType.image
+            or gen.status != GenerationStatus.done or not gen.result_url):
+        await call.answer("Готовое фото не найдено.", show_alert=True)
+        return
+    if not await happywan_is_open(session):
+        await call.answer("HappyWan пока недоступен.", show_alert=True)
+        return
+    await call.answer()
+    try:
+        data, filename = await asyncio.to_thread(_read_own_photo, gen.result_url)
+        asset = await store_happywan_asset(data, filename, user_id=db_user.id)
+        if asset["kind"] != "image":
+            raise ValueError("wrong asset kind")
+    except (HTTPException, OSError, ValueError):
+        await call.message.answer("Не удалось перенести исходное фото. Загрузи его в HappyWan заново; ничего не списано.")
+        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5))
+        return
+    await _start(call.message, session, state, draft=HappyWanInput(
+        scenario="reference", duration=5, image_urls=[asset["url"]],
+    ))
+
+
+def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | None:
+    from api.miniapp_routes import _generation_prompt_hidden
+
+    if (generation is None or generation.user_id != owner_id or generation.model != "happywan"
+            or generation.status != GenerationStatus.done or _generation_prompt_hidden(generation)):
+        return None
+    recipe = repo.parse_input_params(generation.input_params).get("happywan_recipe")
+    if not isinstance(recipe, dict) or recipe.get("model") != "happywan":
+        return None
+    prompt_text = recipe.get("prompt")
+    if not isinstance(prompt_text, str) or not prompt_text.strip():
+        return None
+    try:
+        draft = HappyWanInput.model_validate({k: v for k, v in recipe.items() if k not in {"model", "prompt"}})
+    except ValueError:
+        return None
+    return draft, prompt_text
+
+
+async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContext, generation, owner_id: int) -> None:
+    recipe = own_repeat_recipe(generation, owner_id)
+    if (not recipe or not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE):
+        await call.answer("Рецепт HappyWan недоступен.", show_alert=True)
+        return
+    await call.answer()
+    draft, prompt_text = recipe
+    await _start(call.message, session, state, draft=draft, prompt_text=prompt_text)
+
+
+async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, session, db_user, generation):
+    """Offer only native owned replay or a live curated public recipe."""
+    if (generation is None or generation.model != "happywan"
+            or getattr(getattr(call.message, "chat", None), "type", None) != ChatType.PRIVATE
+            or not await happywan_is_open(session)):
+        return markup
+    if own_repeat_recipe(generation, db_user.id):
+        return add_entry(markup, InlineKeyboardButton(
+            text="HappyWan · Повторить", callback_data=f"hw:feed:{generation.id}",
+        ))
+    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
+    trend_id = receipt.get("trend_id") if isinstance(receipt, dict) else None
+    if type(trend_id) is not int or not 0 < trend_id <= 2147483647:
+        return markup
+    from api.happywan_canary_access import authorized_trend
+    from core.config import settings
+    from db.happywan_trend_repository import load_bound_public_trend
+
+    try:
+        _, canary = await authorized_trend(session, db_user, trend_id)
+        if canary is not None:
+            return markup
+        await load_bound_public_trend(session, trend_id)
+    except HTTPException:
+        return markup
+    base = settings.WEB_PUBLIC_URL.rstrip("/")
+    if not base.startswith("https://"):
+        return markup
+    url = f"{base}/app?service=happywan&trend={trend_id}"
+    if generation.user_id == db_user.id:
+        url += f"&from_generation={generation.id}"
+    return add_entry(markup, InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url))
+
+
+@router.callback_query(F.data.startswith("hw:feed:"), F.message.chat.type == ChatType.PRIVATE)
+async def repeat_public_own_happywan(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+    raw = (call.data or "").rsplit(":", 1)[-1]
+    if not raw.isascii() or not raw.isdigit() or not 0 < int(raw) <= 2147483647:
+        await call.answer("Кнопка устарела.", show_alert=True)
+        return
+    gen = await repo.get_public_feed_generation(session, int(raw))
+    await repeat_owned_generation(call, session, state, gen, db_user.id)
+
+
 def _body(data: dict, *, confirmed: float | None = None):
     from api.miniapp_routes import VideoGenRequest
 
@@ -100,7 +253,7 @@ async def _update(state: FSMContext, **changes) -> None:
 
 
 @router.callback_query(HappyWanFSM.compose, F.data.startswith("hw:"))
-async def action(call: CallbackQuery, session, user, state: FSMContext) -> None:
+async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
     await call.answer()
     if not isinstance(call.message, Message):
         return
@@ -121,7 +274,7 @@ async def action(call: CallbackQuery, session, user, state: FSMContext) -> None:
     elif choice == "hw:quote":
         try:
             body = _body(data)
-            quote = await happywan_quote_response(body, body.prompt, session, user)
+            quote = await happywan_quote_response(body, body.prompt, session, db_user)
         except (HTTPException, ValueError) as exc:
             await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None)
             return
@@ -145,7 +298,7 @@ async def action(call: CallbackQuery, session, user, state: FSMContext) -> None:
 
             body = _body(data, confirmed=data["quote"])
             gen = await create_happywan_job(
-                body, body.prompt, session, user, surface="telegram", max_active=MAX_CONCURRENT,
+                body, body.prompt, session, db_user, surface="telegram", max_active=MAX_CONCURRENT,
             )
         except (HTTPException, ValueError) as exc:
             await session.rollback()
@@ -187,7 +340,7 @@ async def prompt(message: Message, state: FSMContext) -> None:
 
 
 @router.message(HappyWanFSM.compose, F.photo | F.video | F.audio | F.document | F.voice)
-async def upload(message: Message, state: FSMContext, session, user, bot: Bot) -> None:
+async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot) -> None:
     if not await happywan_is_open(session):
         await message.answer("HappyWan пока недоступен.")
         return
@@ -221,7 +374,7 @@ async def upload(message: Message, state: FSMContext, session, user, bot: Bot) -
         # shared web upload. Do not retry or charge if Telegram rejects size.
         out = BytesIO()
         await bot.download(media, destination=out, timeout=60)
-        asset = await store_happywan_asset(out.getvalue(), filename, user_id=user.id)
+        asset = await store_happywan_asset(out.getvalue(), filename, user_id=db_user.id)
         if asset["kind"] != kind:
             raise ValueError("Тип файла отличается от выбранного.")
     except Exception as exc:
