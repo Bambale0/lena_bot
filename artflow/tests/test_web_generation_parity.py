@@ -60,7 +60,7 @@ def test_public_site_billing_keeps_tribute_usd_provider_parity():
 
 def test_public_site_uses_current_cached_runtime_release():
     expected = "prototype-premium.js?v=20261203_audio_references"
-    expected_parity = "generation-parity.js?v=20261203_audio_references"
+    expected_parity = "generation-parity.js?v=20261209_suno_preflight"
     pages = sorted((ROOT / "landing").glob("*.html"))
     referenced = [path for path in pages if "prototype-premium.js?v=" in path.read_text()]
     assert referenced
