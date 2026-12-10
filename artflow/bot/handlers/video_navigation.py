@@ -36,8 +36,9 @@ async def back_to_models(call: CallbackQuery, state: FSMContext, session: AsyncS
         await state.set_data(repeat_data)
         await state.set_state(VideoGenFSM.model_select)
         costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
-        markup = feed_video_models_kb(costs)
-        if db_user is not None and repeat_data.get("feed_use_model") == "happywan":
+        happywan_source = repeat_data.get("feed_use_model") == "happywan"
+        markup = feed_video_models_kb(costs, original_model="happywan" if happywan_source else None)
+        if db_user is not None and happywan_source:
             from bot.handlers.happywan import with_repeat_entry
 
             gen = await repo.get_public_feed_generation(session, repeat_data["feed_use_gen_id"])

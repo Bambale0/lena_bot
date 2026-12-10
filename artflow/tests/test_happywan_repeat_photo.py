@@ -183,3 +183,31 @@ async def test_public_repeat_exposes_only_bound_curated_trend_without_other_owne
     bound.assert_awaited_once_with(session, 25)
     bound.side_effect = HTTPException(404, "not published")
     assert await happywan.with_repeat_entry(original, call, session, DB_USER, gen) is original
+
+
+@pytest.mark.asyncio
+async def test_owner_curated_history_repeat_reopens_valid_studio_without_native_launch(monkeypatch):
+    from api import happywan_canary_access
+    from core.config import settings
+    from db import happywan_trend_repository
+
+    monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
+    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
+    monkeypatch.setattr(happywan_canary_access, "authorized_trend", AsyncMock(return_value=(object(), None)))
+    monkeypatch.setattr(happywan_trend_repository, "load_bound_public_trend", AsyncMock())
+    gen = SimpleNamespace(
+        id=91, user_id=7, model="happywan", status=GenerationStatus.done, prompt="hidden fixture",
+        input_params={"hidden_prompt": True, "happywan_curated": {"trend_id": 25}},
+    )
+    monkeypatch.setattr(happywan.repo, "get_generation_by_id", AsyncMock(return_value=gen))
+    sent = AsyncMock()
+    monkeypatch.setattr(Message, "answer", sent)
+    monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
+    job, state = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(happywan, "create_happywan_job", job)
+    await video_gen.cb_regen_video(callback("regen:video:91"), object(), state, DB_USER, AsyncMock())
+    assert sent.await_args.kwargs["reply_markup"].inline_keyboard[0][0].url == (
+        "https://example.test/app?service=happywan&trend=25&from_generation=91"
+    )
+    state.clear.assert_not_awaited()
+    job.assert_not_awaited()

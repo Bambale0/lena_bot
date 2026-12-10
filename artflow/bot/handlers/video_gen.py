@@ -2586,8 +2586,9 @@ async def cb_vpar_back(call: CallbackQuery, state: FSMContext, session: AsyncSes
     if data.get("feed_force_reference"):
         model_costs = await visible_model_costs(session, await repo.get_all_model_costs(session), SimpleNamespace(tg_id=call.from_user.id))
         await state.set_state(VideoGenFSM.model_select)
-        markup = feed_video_models_kb(model_costs)
-        if db_user is not None and data.get("feed_use_model") == "happywan":
+        happywan_source = data.get("feed_use_model") == "happywan"
+        markup = feed_video_models_kb(model_costs, original_model="happywan" if happywan_source else None)
+        if db_user is not None and happywan_source:
             from bot.handlers.happywan import with_repeat_entry
 
             gen = await repo.get_public_feed_generation(session, data["feed_use_gen_id"])
@@ -3779,7 +3780,7 @@ async def cb_regen_video(
             return
         from bot.handlers.happywan import repeat_owned_generation
 
-        await repeat_owned_generation(call, session, state, prev, db_user.id)
+        await repeat_owned_generation(call, session, state, prev, db_user)
         return
 
     from bot.handlers.genjutsu_replace import restore_result

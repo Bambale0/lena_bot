@@ -178,14 +178,53 @@ def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | 
     return draft, prompt_text
 
 
-async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContext, generation, owner_id: int) -> None:
-    recipe = own_repeat_recipe(generation, owner_id)
-    if (not recipe or not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE):
+async def _curated_repeat_url(session, db_user, generation) -> str | None:
+    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
+    trend_id = receipt.get("trend_id") if isinstance(receipt, dict) else None
+    if type(trend_id) is not int or not 0 < trend_id <= 2147483647:
+        return None
+    from api.happywan_canary_access import authorized_trend
+    from core.config import settings
+    from db.happywan_trend_repository import load_bound_public_trend
+
+    try:
+        _, canary = await authorized_trend(session, db_user, trend_id)
+        if canary is not None:
+            return None
+        await load_bound_public_trend(session, trend_id)
+    except HTTPException:
+        return None
+    base = settings.WEB_PUBLIC_URL.rstrip("/")
+    if not base.startswith("https://"):
+        return None
+    url = f"{base}/app?service=happywan&trend={trend_id}"
+    if generation.user_id == db_user.id:
+        url += f"&from_generation={generation.id}"
+    return url
+
+
+async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContext, generation, db_user) -> None:
+    if (generation is None or generation.user_id != db_user.id
+            or generation.model != "happywan" or generation.status != GenerationStatus.done
+            or not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE):
         await call.answer("Рецепт HappyWan недоступен.", show_alert=True)
         return
-    await call.answer()
-    draft, prompt_text = recipe
-    await _start(call.message, session, state, draft=draft, prompt_text=prompt_text)
+    recipe = own_repeat_recipe(generation, db_user.id)
+    if recipe:
+        await call.answer()
+        draft, prompt_text = recipe
+        await _start(call.message, session, state, draft=draft, prompt_text=prompt_text)
+        return
+    if await happywan_is_open(session) and (url := await _curated_repeat_url(session, db_user, generation)):
+        await call.answer()
+        await call.message.answer(
+            "Продолжи в студии HappyWan. Сначала проверь материалы и цену, затем отдельно подтверди запуск.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url),
+            ]]),
+        )
+        return
+    await call.answer("Рецепт HappyWan недоступен.", show_alert=True)
 
 
 async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, session, db_user, generation):
@@ -198,28 +237,9 @@ async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, s
         return add_entry(markup, InlineKeyboardButton(
             text="HappyWan · Повторить", callback_data=f"hw:feed:{generation.id}",
         ))
-    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
-    trend_id = receipt.get("trend_id") if isinstance(receipt, dict) else None
-    if type(trend_id) is not int or not 0 < trend_id <= 2147483647:
-        return markup
-    from api.happywan_canary_access import authorized_trend
-    from core.config import settings
-    from db.happywan_trend_repository import load_bound_public_trend
-
-    try:
-        _, canary = await authorized_trend(session, db_user, trend_id)
-        if canary is not None:
-            return markup
-        await load_bound_public_trend(session, trend_id)
-    except HTTPException:
-        return markup
-    base = settings.WEB_PUBLIC_URL.rstrip("/")
-    if not base.startswith("https://"):
-        return markup
-    url = f"{base}/app?service=happywan&trend={trend_id}"
-    if generation.user_id == db_user.id:
-        url += f"&from_generation={generation.id}"
-    return add_entry(markup, InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url))
+    if url := await _curated_repeat_url(session, db_user, generation):
+        return add_entry(markup, InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url))
+    return markup
 
 
 @router.callback_query(F.data.startswith("hw:feed:"), F.message.chat.type == ChatType.PRIVATE)
@@ -229,7 +249,7 @@ async def repeat_public_own_happywan(call: CallbackQuery, session, db_user, stat
         await call.answer("Кнопка устарела.", show_alert=True)
         return
     gen = await repo.get_public_feed_generation(session, int(raw))
-    await repeat_owned_generation(call, session, state, gen, db_user.id)
+    await repeat_owned_generation(call, session, state, gen, db_user)
 
 
 def _body(data: dict, *, confirmed: float | None = None):

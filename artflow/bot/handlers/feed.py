@@ -449,8 +449,13 @@ async def cb_feed_use(
 
         markup = (feed_video_models_kb(
             model_costs, require_video=needs_video, original_model=gen.model, allow_text_only=not needs_photo,
-        ) if has_recipe else feed_video_models_kb(model_costs))
+        ) if has_recipe or gen.model == "happywan" else feed_video_models_kb(model_costs))
+        before = markup
         markup = await with_repeat_entry(markup, call, session, db_user, gen)
+        if gen.model == "happywan" and markup is before:
+            await call.message.answer("Рецепт HappyWan для повтора не открыт. Исходные материалы защищены.")
+            await safe_answer_callback(call)
+            return
         await call.message.answer(  # type: ignore[union-attr]
             "🎬 <b>Повторить видео</b>\n\n"
             f"Выбери модель автора. Для повтора нужно фото: {max(1, required_photos or 0)}. Повтор выполнится с исходным промптом "
