@@ -1,3 +1,4 @@
+import { singleHappyWanPhoto } from "@/lib/happywan";
 import { reopenCuratedHappyWan } from "@/lib/happywan-trend-nav";
 import { Copy, ExternalLink, Library, RefreshCw, Share2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -28,6 +29,7 @@ interface TaskDetailSheetProps {
   onShare: (task: GenerationTask) => void;
   onToggleLibrary: (task: GenerationTask) => void;
   onReuse?: (task: GenerationTask) => void;
+  onAnimateHappyWan?: (task: GenerationTask, signal: AbortSignal) => Promise<void>;
   onAnimate?: (url: string) => void;
   onDownload?: (task: GenerationTask, signal: AbortSignal) => Promise<void>;
   onCopyLink?: (task: GenerationTask, signal: AbortSignal) => Promise<void>;
@@ -51,6 +53,7 @@ function TaskDetailSheet({
   onToggleLibrary,
   onReuse,
   onAnimate,
+  onAnimateHappyWan,
   onDownload,
   onCopyLink,
 }: TaskDetailSheetProps) {
@@ -157,6 +160,7 @@ function TaskDetailSheet({
         {task.error ? <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-2.5 text-xs text-destructive">{task.error}</div> : null}
         {onReuse && promptVisible && ["image", "video"].includes(task.gen_type) && <Button variant="outline" disabled={busy} onClick={() => onReuse(task)}>Использовать задание в редакторе</Button>}
         {onAnimate && original && task.gen_type === "image" && !isPendingTask(task) && <Button variant="outline" disabled={busy} onClick={() => onAnimate(original)}>Создать видео из результата</Button>}
+        {onAnimateHappyWan && singleHappyWanPhoto(task) && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onAnimateHappyWan, "Фото добавлено в HappyWan")}>Оживить фото в HappyWan</Button>}
 
         <details className="apix-help rounded-lg border border-border px-2.5">
           <summary>Технические данные</summary>
