@@ -7,8 +7,10 @@ from urllib.parse import urlsplit
 
 import pytest
 import sqlalchemy as sa
+from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from PIL import Image
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from starlette.datastructures import Headers, UploadFile
@@ -23,6 +25,14 @@ from db import repository
 from db import retention_observations as observations
 
 MAIN_OWNER = 7
+
+
+def test_single_current_alembic_head_is_retention_observations():
+    config = Config()
+    config.set_main_option("script_location", "db/migrations")
+    scripts = ScriptDirectory.from_config(config)
+    assert scripts.get_heads() == ["063_retention_observations"]
+    assert scripts.get_revision("063_retention_observations").down_revision == "062_happywan_canary_uses"
 
 
 def png() -> bytes:
