@@ -51,6 +51,7 @@ from db.models import (
 )
 from db.payment_reporting import net_paid_amount_expr
 from db.repeat_lookup import parse_input_params
+from db.retention_observations import observation_enabled_for, observe_publication
 
 logger = logging.getLogger(__name__)
 
@@ -2866,6 +2867,25 @@ def _own_or_empty_feed_source_clause(user_id: int):
     )
 
 
+async def observe_orm_feed_publication(session: AsyncSession, generation_id: int, owner_id: int) -> None:
+    """Co-commit an already authorized legacy ORM visibility update."""
+    if not observation_enabled_for(owner_id):
+        return
+    await session.flush()
+    locked_id = (await session.execute(
+        select(Generation.id)
+        .where(
+            Generation.id == generation_id,
+            Generation.user_id == owner_id,
+            Generation.is_public_feed.is_(True),
+        )
+        .with_for_update()
+    )).scalar_one_or_none()
+    if locked_id is None:
+        raise RuntimeError("observation could not verify active publication")
+    await observe_publication(session, generation_id, owner_id, published=True)
+
+
 async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Generation | None:
     result = await session.execute(
         update(Generation)
@@ -2885,6 +2905,8 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
         .returning(Generation.id)
     )
     updated_id = result.scalar_one_or_none()
+    if updated_id and observation_enabled_for(user_id):
+        await observe_publication(session, updated_id, user_id, published=True)
     await session.commit()
     if not updated_id:
         return None
@@ -2923,7 +2945,7 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
 
 
 async def remove_from_feed(session: AsyncSession, gen_id: int, user_id: int) -> Generation | None:
-    await session.execute(
+    command = (
         update(Generation)
         .where(
             Generation.id == gen_id,
@@ -2932,6 +2954,10 @@ async def remove_from_feed(session: AsyncSession, gen_id: int, user_id: int) -> 
         )
         .values(is_public_feed=False)
     )
+    observed = observation_enabled_for(user_id)
+    result = await session.execute(command.returning(Generation.id) if observed else command)
+    if observed and (updated_id := result.scalar_one_or_none()) is not None:
+        await observe_publication(session, updated_id, user_id, published=False)
     await session.commit()
     return await get_generation_by_id(session, gen_id)
 

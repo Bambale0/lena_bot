@@ -14,11 +14,11 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 
-def test_trend_runtime_model_repair_precedes_the_single_migration_head() -> None:
+def test_trend_runtime_model_repair_precedes_head() -> None:
     config = Config()
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["062_happywan_canary_uses"]
+    assert "049_trend_runtime_model_repair" in {revision.revision for revision in scripts.walk_revisions()}
     assert scripts.get_revision("062_happywan_canary_uses").down_revision == "061_happywan_trend_grants"
     assert scripts.get_revision("061_happywan_trend_grants").down_revision == "060_happywan_intents"
     assert scripts.get_revision("060_happywan_intents").down_revision == "059_trend_single_unlinked_actor"

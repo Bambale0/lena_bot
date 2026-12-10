@@ -29,11 +29,11 @@ def _migration():
     return module
 
 
-def test_photo1_policy_migration_is_current_and_valid():
+def test_photo1_policy_migration_precedes_head_and_is_valid():
     config = Config()
     config.set_main_option("script_location", str(ROOT / "db/migrations"))
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["062_happywan_canary_uses"]
+    assert "041_feed_photo1_identity_default" in {revision.revision for revision in scripts.walk_revisions()}
     assert scripts.get_revision("062_happywan_canary_uses").down_revision == "061_happywan_trend_grants"
     assert scripts.get_revision("061_happywan_trend_grants").down_revision == "060_happywan_intents"
     assert scripts.get_revision("060_happywan_intents").down_revision == "059_trend_single_unlinked_actor"

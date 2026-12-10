@@ -725,6 +725,7 @@ async def cb_publish_generation(call: CallbackQuery, session: AsyncSession, db_u
     gen.is_prompt_library = True
     gen.result_url = new_result_url
     gen.result_urls = json.dumps(clean_urls, ensure_ascii=False)
+    await repo.observe_orm_feed_publication(session, gen.id, db_user.id)
     await session.commit()
 
     if bot and call.message:

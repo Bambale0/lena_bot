@@ -145,6 +145,8 @@ class Settings(BaseSettings):
     STATIC_UPLOAD_URL_PATH: str = "/static/upload"
     STATIC_UPLOAD_PUBLIC_BASE_URL: str = ""
     STATIC_UPLOAD_PUBLIC_URL_PATH: str = ""
+    MEDIA_RETENTION_OBSERVATION_ENABLED: bool = False
+    MEDIA_RETENTION_OBSERVATION_OWNER_ID: int = 0
 
     # CryptoBot
     CRYPTOBOT_TOKEN: str = ""
