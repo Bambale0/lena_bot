@@ -81,6 +81,18 @@ async def test_missing_static_upload_returns_placeholder() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("filename", ["missing.MP4", "missing.webm", "missing.mp3", "missing.bin"])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+async def test_missing_non_image_upload_returns_uncacheable_404(method, filename) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.request(method, f"/static/upload/{filename}")
+
+    assert response.status_code == 404
+    assert "no-store" in response.headers["cache-control"]
+    assert response.headers.get("content-type") != "image/png"
+
+
+@pytest.mark.asyncio
 async def test_miniapp_rejects_sensitive_spa_fallback_paths() -> None:
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         dotfile_response = await client.get("/app/.env")
