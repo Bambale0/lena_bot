@@ -24,6 +24,8 @@ const slotData = {
 export function HappyWanMaterials({value, prompt, busy, onBusyChange, onChange, onUpload}: Props) {
   const transfer = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState("");
+  // Keep the text being edited separate from the last duration valid for quoting.
+  const [durationDraft, setDurationDraft] = useState<string | null>(null);
   useEffect(() => () => {
     transfer.current?.abort();
     onBusyChange(false);
@@ -97,10 +99,17 @@ export function HappyWanMaterials({value, prompt, busy, onBusyChange, onChange, 
       </label>
       {value.scenario !== "edit" ? <div className="grid grid-cols-2 gap-2">
         <label className="grid gap-1 text-xs">Длительность, сек
-          <Input type="number" min={2} max={45} value={value.duration} onChange={event => {
-            const seconds = Number(event.target.value);
-            if (Number.isInteger(seconds) && seconds >= 2 && seconds <= 45) onChange({ ...value, duration: seconds });
-          }}/>
+          <Input type="number" inputMode="numeric" min={2} max={45}
+            value={durationDraft ?? value.duration}
+            onBlur={() => setDurationDraft(null)}
+            onChange={event => {
+              const raw = event.currentTarget.value;
+              setDurationDraft(raw);
+              const seconds = Number(raw);
+              if (Number.isInteger(seconds) && seconds >= 2 && seconds <= 45) {
+                onChange({ ...value, duration: seconds });
+              }
+            }}/>
         </label>
         <label className="grid gap-1 text-xs">Формат
           <Select value={value.aspect_ratio} onChange={event => onChange({
