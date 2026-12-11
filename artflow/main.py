@@ -139,72 +139,30 @@ from db.session import AsyncSessionLocal
 from payments.cryptobot import verify_webhook_signature
 from payments.lava import (
     cached_payment_url as lava_cached_payment_url,
-)
-from payments.lava import (
     exact_rub_minor as lava_exact_rub_minor,
-)
-from payments.lava import (
     extract_amount_minor as lava_extract_amount_minor,
-)
-from payments.lava import (
     extract_currency as lava_extract_currency,
-)
-from payments.lava import (
     extract_invoice_id as lava_extract_invoice_id,
-)
-from payments.lava import (
     extract_payment_url as lava_extract_payment_url,
-)
-from payments.lava import (
     get_invoice as lava_get_invoice,
-)
-from payments.lava import (
     is_paid_invoice as lava_is_paid_invoice,
-)
-from payments.lava import (
     is_success_webhook as lava_is_success_webhook,
-)
-from payments.lava import (
     webhook_contract_id as lava_webhook_contract_id,
 )
 from payments.tbank import verify_notification_token
 from payments.tribute import (
     digital_product_for_id as tribute_digital_product_for_id,
-)
-from payments.tribute import (
     digital_purchase_external_id as tribute_digital_purchase_external_id,
-)
-from payments.tribute import (
     get_order_status as tribute_get_order_status,
-)
-from payments.tribute import (
     verify_webhook_signature as tribute_verify_webhook_signature,
-)
-from payments.tribute import (
     webhook_amount_minor as tribute_webhook_amount_minor,
-)
-from payments.tribute import (
     webhook_amount_rub as tribute_webhook_amount_rub,
-)
-from payments.tribute import (
     webhook_currency as tribute_webhook_currency,
-)
-from payments.tribute import (
     webhook_order_uuid as tribute_webhook_order_uuid,
-)
-from payments.tribute import (
     webhook_product_id as tribute_webhook_product_id,
-)
-from payments.tribute import (
     webhook_purchase_id as tribute_webhook_purchase_id,
-)
-from payments.tribute import (
     webhook_status as tribute_webhook_status,
-)
-from payments.tribute import (
     webhook_telegram_user_id as tribute_webhook_telegram_user_id,
-)
-from payments.tribute import (
     webhook_telegram_username as tribute_webhook_telegram_username,
 )
 
