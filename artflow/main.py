@@ -23,6 +23,7 @@ from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramEntityTooLarge,
     TelegramForbiddenError,
+    TelegramNetworkError,
     TelegramRetryAfter,
 )
 from aiogram.fsm.storage.redis import RedisStorage
@@ -136,76 +137,30 @@ from db.repeat_lookup import parse_input_params
 from db.seed import run_seed
 from db.session import AsyncSessionLocal
 from payments.cryptobot import verify_webhook_signature
-from payments.lava import (
-    cached_payment_url as lava_cached_payment_url,
-)
-from payments.lava import (
-    exact_rub_minor as lava_exact_rub_minor,
-)
-from payments.lava import (
-    extract_amount_minor as lava_extract_amount_minor,
-)
-from payments.lava import (
-    extract_currency as lava_extract_currency,
-)
-from payments.lava import (
-    extract_invoice_id as lava_extract_invoice_id,
-)
-from payments.lava import (
-    extract_payment_url as lava_extract_payment_url,
-)
-from payments.lava import (
-    get_invoice as lava_get_invoice,
-)
-from payments.lava import (
-    is_paid_invoice as lava_is_paid_invoice,
-)
-from payments.lava import (
-    is_success_webhook as lava_is_success_webhook,
-)
-from payments.lava import (
-    webhook_contract_id as lava_webhook_contract_id,
-)
+from payments.lava import cached_payment_url as lava_cached_payment_url
+from payments.lava import exact_rub_minor as lava_exact_rub_minor
+from payments.lava import extract_amount_minor as lava_extract_amount_minor
+from payments.lava import extract_currency as lava_extract_currency
+from payments.lava import extract_invoice_id as lava_extract_invoice_id
+from payments.lava import extract_payment_url as lava_extract_payment_url
+from payments.lava import get_invoice as lava_get_invoice
+from payments.lava import is_paid_invoice as lava_is_paid_invoice
+from payments.lava import is_success_webhook as lava_is_success_webhook
+from payments.lava import webhook_contract_id as lava_webhook_contract_id
 from payments.tbank import verify_notification_token
-from payments.tribute import (
-    digital_product_for_id as tribute_digital_product_for_id,
-)
-from payments.tribute import (
-    digital_purchase_external_id as tribute_digital_purchase_external_id,
-)
-from payments.tribute import (
-    get_order_status as tribute_get_order_status,
-)
-from payments.tribute import (
-    verify_webhook_signature as tribute_verify_webhook_signature,
-)
-from payments.tribute import (
-    webhook_amount_minor as tribute_webhook_amount_minor,
-)
-from payments.tribute import (
-    webhook_amount_rub as tribute_webhook_amount_rub,
-)
-from payments.tribute import (
-    webhook_currency as tribute_webhook_currency,
-)
-from payments.tribute import (
-    webhook_order_uuid as tribute_webhook_order_uuid,
-)
-from payments.tribute import (
-    webhook_product_id as tribute_webhook_product_id,
-)
-from payments.tribute import (
-    webhook_purchase_id as tribute_webhook_purchase_id,
-)
-from payments.tribute import (
-    webhook_status as tribute_webhook_status,
-)
-from payments.tribute import (
-    webhook_telegram_user_id as tribute_webhook_telegram_user_id,
-)
-from payments.tribute import (
-    webhook_telegram_username as tribute_webhook_telegram_username,
-)
+from payments.tribute import digital_product_for_id as tribute_digital_product_for_id
+from payments.tribute import digital_purchase_external_id as tribute_digital_purchase_external_id
+from payments.tribute import get_order_status as tribute_get_order_status
+from payments.tribute import verify_webhook_signature as tribute_verify_webhook_signature
+from payments.tribute import webhook_amount_minor as tribute_webhook_amount_minor
+from payments.tribute import webhook_amount_rub as tribute_webhook_amount_rub
+from payments.tribute import webhook_currency as tribute_webhook_currency
+from payments.tribute import webhook_order_uuid as tribute_webhook_order_uuid
+from payments.tribute import webhook_product_id as tribute_webhook_product_id
+from payments.tribute import webhook_purchase_id as tribute_webhook_purchase_id
+from payments.tribute import webhook_status as tribute_webhook_status
+from payments.tribute import webhook_telegram_user_id as tribute_webhook_telegram_user_id
+from payments.tribute import webhook_telegram_username as tribute_webhook_telegram_username
 
 logger = logging.getLogger(__name__)
 
@@ -915,6 +870,35 @@ neironych_video_reconcile_task: asyncio.Task | None = None
 neironych_video_reconcile_stop: asyncio.Event | None = None
 
 
+async def _run_telegram_startup_step(operation, *, label: str, required: bool = True, attempts: int = 5) -> bool:
+    """Retry transient Telegram API failures without a tight restart loop."""
+    for attempt in range(1, attempts + 1):
+        try:
+            await operation()
+            return True
+        except (TelegramNetworkError, asyncio.TimeoutError, OSError):
+            if attempt == attempts:
+                logger.exception(
+                    "Telegram startup step failed after retries: step=%s required=%s",
+                    label,
+                    required,
+                )
+                if required:
+                    raise
+                return False
+            delay = min(2**attempt, 16)
+            logger.warning(
+                "Telegram startup step failed; retrying: step=%s attempt=%s/%s delay_seconds=%s",
+                label,
+                attempt,
+                attempts,
+                delay,
+                exc_info=True,
+            )
+            await asyncio.sleep(delay)
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global bot, dp, redis_client, broadcast_scheduler_task, broadcast_scheduler_stop
@@ -944,7 +928,14 @@ async def lifespan(app: FastAPI):
         token=settings.BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    await _set_bot_commands(bot)
+    commands_ready = await _run_telegram_startup_step(
+        lambda: _set_bot_commands(bot),
+        label="set_bot_commands",
+        required=False,
+    )
+    if not commands_ready:
+        logger.error("Telegram bot commands/menu are temporarily unavailable; app will continue and retry in background")
+        asyncio.create_task(_retry_set_bot_commands(bot, 30))
     dp = create_dispatcher(storage)
 
     # Middlewares (порядок важен)
@@ -976,10 +967,14 @@ async def lifespan(app: FastAPI):
 
     # Webhook
     webhook_url = f"{settings.WEBHOOK_URL}{settings.WEBHOOK_PATH}"
-    await bot.set_webhook(
-        url=webhook_url,
-        secret_token=settings.WEBHOOK_SECRET,
-        allowed_updates=dp.resolve_used_update_types(),
+    await _run_telegram_startup_step(
+        lambda: bot.set_webhook(
+            url=webhook_url,
+            secret_token=settings.WEBHOOK_SECRET,
+            allowed_updates=dp.resolve_used_update_types(),
+        ),
+        label="set_webhook",
+        required=True,
     )
     logger.info("Webhook set: %s", webhook_url)
 
