@@ -44,8 +44,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api import comet_fallback, nexus_image_adapter
 from api.comet_client import close_client, get_client
-from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
-from api.happywan_fixed_media_routes import router as happywan_fixed_media_router
+from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog, router as happywan_fixed_media_router
 from api.happywan_trend_admin import router as happywan_trend_admin_router
 from api.happywan_trend_public import router as happywan_trend_router
 from api.kie_webhook import (
@@ -58,8 +57,7 @@ from api.kie_webhook import (
 )
 from api.midjourney_service import MJButton, MJTaskResult
 from api.miniapp_auth import get_miniapp_user
-from api.miniapp_routes import WEB_TASK_PREFIX, is_web_task_id
-from api.miniapp_routes import router as miniapp_router
+from api.miniapp_routes import WEB_TASK_PREFIX, is_web_task_id, router as miniapp_router
 from api.music_service import (
     SUNO_VOICE_FAILED_STATUSES,
     SUNO_VOICE_STATUS_AWAITING_VERIFICATION,
