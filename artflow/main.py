@@ -1257,6 +1257,7 @@ async def telegram_webhook(
 
     body = await request.json()
     update = Update.model_validate(body)
+    received_at = time.monotonic()
     claim_state, claim_token = await _claim_telegram_update(update.update_id)
     kind = _telegram_receipt_kind(update)
     if claim_state == "done":
@@ -1266,7 +1267,12 @@ async def telegram_webhook(
         if await _telegram_duplicate_completed(update.update_id):
             logger.info("Telegram webhook concurrent_duplicate_completed kind=%s update_id=%s", kind, update.update_id)
             return {"ok": True}
-        logger.info("Telegram webhook retry_inflight kind=%s update_id=%s", kind, update.update_id)
+        logger.info(
+            "Telegram webhook retry_inflight kind=%s update_id=%s elapsed_ms=%.1f",
+            kind,
+            update.update_id,
+            (time.monotonic() - received_at) * 1000,
+        )
         raise HTTPException(status_code=503, detail="Telegram update is still processing")
     if not claim_token:
         logger.warning("Telegram webhook retry_claim kind=%s update_id=%s", kind, update.update_id)
@@ -1277,10 +1283,11 @@ async def telegram_webhook(
     except Exception as exc:
         await _release_telegram_update(update.update_id, claim_token)
         logger.warning(
-            "Telegram webhook retry_handler kind=%s update_id=%s error_type=%s",
+            "Telegram webhook retry_handler kind=%s update_id=%s error_type=%s elapsed_ms=%.1f",
             kind,
             update.update_id,
             type(exc).__name__,
+            (time.monotonic() - received_at) * 1000,
         )
         raise HTTPException(
             status_code=503,
@@ -1292,6 +1299,14 @@ async def telegram_webhook(
         raise HTTPException(
             status_code=503,
             detail="Telegram update processing lease expired",
+        )
+    elapsed_ms = (time.monotonic() - received_at) * 1000
+    if elapsed_ms >= 1000:
+        logger.info(
+            "Telegram webhook slow_completed kind=%s update_id=%s elapsed_ms=%.1f",
+            kind,
+            update.update_id,
+            elapsed_ms,
         )
     return {"ok": True}
 
