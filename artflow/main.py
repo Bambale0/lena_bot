@@ -1076,10 +1076,14 @@ class UploadStaticFiles(StaticFiles):
             if exc.status_code != 404:
                 raise
             logger.warning("Missing static upload requested: %s", path)
+            headers = {"Cache-Control": "no-store, max-age=0"}
+            media_type, _ = mimetypes.guess_type(path)
+            if media_type is None or not media_type.startswith("image/"):
+                return Response(status_code=404, headers=headers)
             return Response(
                 content=_TRANSPARENT_PNG,
                 media_type="image/png",
-                headers={"Cache-Control": "no-store, max-age=0"},
+                headers=headers,
             )
 
 
