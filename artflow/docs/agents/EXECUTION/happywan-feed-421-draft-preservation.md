@@ -10,6 +10,8 @@ Baseline `d2be07f1a9d26d04969f4d26caab26ea93929668`. This slice fixes the #418 P
 
 ## Steps
 1. [x] Inspect code and review #418, record baseline, RED.
-2. [ ] Add regression tests and shared canonical draft-state guard; remove duplicate lossy App guard.
-3. [ ] Run focused GREEN on exact branch sources, existing HappyWan tests; full protected CI and review.
+2. [x] Add regression tests and shared canonical draft-state guard; remove duplicate lossy App guard.
+3. [x] Focused GREEN on exact branch source commit `393eaecfb30c6df7b07807bb7ae002753d065f22`: 12/12 passed, including 8 new regression/control cases and 4 existing HappyWan tests. Full CI, typecheck, browser, independent review still pending.
 4. [ ] Verify exact merge/deploy and browser behavior before declaring release. No claim of completion for #421.
+
+No production changes, paid generation, tariff edits, or runtime permissions changes. Public feed #421 remains open. This branch is a prerequisite, not its complete implementation.
