@@ -1,5 +1,12 @@
 # Execution ledger — Studio capability completion (2026-10-24)
 
+## Active 2026-12-11 — Native HappyWan feed repeat
+
+- Baseline `a6e3956306841e8ae76d78603d7866cb37f8488d`. Production handler `feed:use` sends a web URL instead of opening native Telegram state. Prior #425 deliberately routed public repeats to Studio.
+- Goal: use native Telegram composer for public repeat with viewer-owned replacement slots, hidden source prompt, inherited settings, signed quote and explicit launch. No change to public consent, fixed assets, rates, billing or provider. Site/Mini App keep the shared checkout.
+- Seams: actual callback, FSM/public projection, slot upload ownership, signed quote/admission, stale confirmation and source withdrawal. Existing curated API is the security boundary. No paid production smoke.
+- Steps: regression first, native form, focused tests and review, protected CI and deploy. Initial state: production source inspected; no release yet.
+
 ## Active 2026-12-06 — Telegram webhook acknowledgement and retry semantics
 
 - Baseline `7b59eed5db9f1f5bc5fc4a4bb51eb6726f9ee781`; production branch `main`; issue #395.
