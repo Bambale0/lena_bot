@@ -5244,6 +5244,13 @@ async function handleGenerationAction(action, generationId) {
     "share-library": "share-library",
     "remove-library": "remove-library",
   };
+  if (action === "publish" || action === "share") {
+    const item = (state.history || []).find((entry) => String(entry.id) === String(generationId));
+    if (item?.model === "happywan" && !item.isPublicFeed && !window.confirm(
+      "Работа появится в ленте. Оригинальный сценарий можно будет повторить со своими материалами. " +
+      "Твои исходные файлы и текст промпта останутся закрытыми."
+    )) return;
+  }
   const path = allowed[action];
   if (action === "remove-feed" && generationId) {
     try {

@@ -342,11 +342,9 @@ async def test_public_feed_consent_quote_revoke_and_duplicate(database, monkeypa
         await session.commit()
         key = -source.id
         with pytest.raises(HTTPException):
-            await public.prepare_happywan_trend(key, session, reader)
-        with pytest.raises(HTTPException):
             await permissions(session, source.id, reader, revision=0, consent=True)
-        await permissions(session, source.id, author, revision=0, consent=True)
         opened = await public.prepare_happywan_trend(key, session, reader)
+        assert opened["revision"] == 1
         assert "bird" not in str(opened) and reader.credits == 100
         assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
         body = public.CheckoutBody(owner_id=reader.id, revision=1, options={"personalization": "snow"})
@@ -402,11 +400,11 @@ async def test_fixed_video_bound_to_feed_revision_and_real_quote(database, monke
         stage = AsyncMock(return_value=asset)
         monkeypatch.setattr(feed, "stage_new_publication_asset", stage)
         file = SimpleNamespace(filename="public.mp4", read=AsyncMock(return_value=b"test bytes"))
-        await feed.permissions(session, source.id, author, revision=0, consent=True, fixed=[("video_1", file)])
+        await feed.permissions(session, source.id, author, revision=1, consent=True, fixed=[("video_1", file)])
         assert stage.await_args.kwargs["data"] == b"test bytes"
         view = await feed.permissions(session, source.id, author)
         assert not view["recipe"]["slots"][0]["replaceable"] and asset.id not in str(view)
-        bound = await feed.load_feed(session, -source.id, 1)
+        bound = await feed.load_feed(session, -source.id, 2)
         assert not bound.recipe.public()["slots"][0]["replaceable"]
         assert asset.id not in str(bound.recipe.public())
         assert "never-import" not in str(bound.recipe)
@@ -421,4 +419,4 @@ async def test_fixed_video_bound_to_feed_revision_and_real_quote(database, monke
         source.is_public_feed = True
         await session.commit()
         with pytest.raises(HTTPException):
-            await feed.load_feed(session, -source.id, 1)
+            await feed.load_feed(session, -source.id, 2)

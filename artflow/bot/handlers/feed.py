@@ -165,6 +165,21 @@ async def _show_feed_empty(holder: Message, *, top_day: bool = False) -> None:
     )
 
 
+async def _happywan_card_can_repeat(session, generation) -> bool:
+    from fastapi import HTTPException
+
+    from api.happywan_checkout import happywan_is_open
+    from api.happywan_feed import load_feed
+
+    if session is None or not await happywan_is_open(session):
+        return False
+    try:
+        await load_feed(session, -generation.id)
+    except HTTPException:
+        return False
+    return True
+
+
 async def _show_feed_card(
     *,
     holder: Message,
@@ -176,12 +191,16 @@ async def _show_feed_card(
     session: AsyncSession | None = None,
 ) -> None:
     caption = _feed_caption(card, position=index + 1 if source == "top" else None)
+    happywan = getattr(card.generation, "model", None) == "happywan"
+    can_repeat = not happywan or await _happywan_card_can_repeat(session, card.generation)
     reply_markup = feed_card_kb(
         card.generation.id,
         index=index,
         source=source,
         has_next=total > 1,
         can_delete=bool(viewer_user_id and card.generation.user_id == viewer_user_id),
+        can_repeat=can_repeat,
+        happywan=happywan,
     )
     result_url = card.generation.result_url
     is_video = getattr(card.generation, "gen_type", None) == GenerationType.video
@@ -416,7 +435,7 @@ async def cb_feed_use(
         empty = InlineKeyboardMarkup(inline_keyboard=[])
         markup = await with_repeat_entry(empty, call, session, db_user, gen)
         if markup is empty:
-            await call.answer("Рецепт HappyWan для повтора недоступен.", show_alert=True)
+            await call.answer("Эта работа больше недоступна для повтора. Открой ленту заново.", show_alert=True)
             return
         await call.message.answer(
             "🎬 Повторить в HappyWan. Перед запуском проверь материалы и цену.", reply_markup=markup,

@@ -98,7 +98,7 @@ function TaskDetailSheet({
       title={`Задача #${task.id}`}
       description={`${task.model} · ${formatRelativeDate(task.created_at)}`}
       footer={
-        publicAction ? <div className="grid gap-2"><p role="status">{publicAction === "library" ? "Задание станет доступно другим пользователям." : "Результат появится в общей ленте и будет виден другим пользователям."}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setPublicAction(null)}>Отмена</Button><Button disabled={busy} onClick={() => { if (publicAction === "library") onToggleLibrary(task); else onShare(task); setPublicAction(null); }}>Подтвердить публикацию</Button></div></div> : <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+        publicAction ? <div className="grid gap-2"><p role="status">{publicAction === "library" ? "Задание станет доступно другим пользователям." : task.model === "happywan" ? "Работа появится в ленте. Оригинальный сценарий можно будет повторить со своими материалами. Твои исходные файлы и текст промпта останутся закрытыми." : "Результат появится в общей ленте и будет виден другим пользователям."}</p><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => setPublicAction(null)}>Отмена</Button><Button disabled={busy} onClick={() => { if (publicAction === "library") onToggleLibrary(task); else onShare(task); setPublicAction(null); }}>Подтвердить публикацию</Button></div></div> : <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
           {media ? (
             <Button className="w-full justify-center" size="sm" onClick={() => openExternalUrl(media)}>
               <ExternalLink /> Открыть
@@ -109,7 +109,7 @@ function TaskDetailSheet({
             size="sm"
             variant="outline"
             disabled={busy || !canPublish}
-            onClick={() => confirmPublicActions && !task.is_public_feed ? setPublicAction("feed") : onShare(task)}
+            onClick={() => (confirmPublicActions || task.model === "happywan") && !task.is_public_feed ? setPublicAction("feed") : onShare(task)}
           >
             <Share2 /> {task.is_public_feed ? "Убрать из ленты" : "Опубликовать"}
           </Button>

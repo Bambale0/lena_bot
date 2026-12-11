@@ -4242,6 +4242,21 @@ async def cb_gen_share(call: CallbackQuery, session: AsyncSession, db_user: User
         await safe_answer_callback(call, "❌ Нельзя опубликовать этот результат")
         return
 
+    if (getattr(existing, "model", None) == "happywan"
+            and not getattr(existing, "is_public_feed", False)
+            and not (call.data or "").startswith("gen:share:ok:")):
+        from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+
+        await call.message.answer(
+            "Работа появится в ленте. Оригинальный сценарий можно будет повторить со своими "
+            "материалами. Твои исходные файлы и текст промпта останутся закрытыми.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="Опубликовать", callback_data=f"gen:share:ok:{gen_id}"),
+            ]]),
+        )
+        await safe_answer_callback(call)
+        return
+
     gen = await repo.share_to_feed(session, gen_id, db_user.id)
     if not gen:
         await safe_answer_callback(call, "❌ Не удалось поделиться")

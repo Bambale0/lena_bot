@@ -94,24 +94,25 @@ test("Telegram opens public HappyWan without calling the legacy paid trend route
   expect(paidCalls).toBe(0);
 });
 
-test("author explicitly grants and withdraws reuse independently of publication", async ({ page }) => {
+test("publication already allows repeat; fixed files still require explicit rights", async ({ page }) => {
   const submitted: string[] = [];
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({ body: "" }));
   await page.route("**/api/web/me", route => route.fulfill({ json: { id: 8 } }));
   await page.route("**/api/web/models/video", route => route.fulfill({ json: [{ key: "happywan" }] }));
   await page.route("**/api/web/trends/feed/17/permissions", route => {
-    if (route.request().method() === "GET") return route.fulfill({ json: { owner_id: 8, revision: 0,
-      active: false, recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image" }] } } });
+    if (route.request().method() === "GET") return route.fulfill({ json: { owner_id: 8, revision: 1,
+      active: true, recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image" }] } } });
     submitted.push(route.request().postDataBuffer()!.toString());
-    return route.fulfill({ json: { revision: submitted.length, active: submitted.length === 1,
+    return route.fulfill({ json: { revision: 1 + submitted.length, active: submitted.length === 1,
       recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image", replaceable: false }] } } });
   });
   await page.goto("/app/?service=happywan&manage_feed=17");
-  await page.getByRole("button", { name: "Разрешить повтор" }).click();
+  await page.getByRole("button", { name: "Сохранить материалы" }).click();
+  await expect(page.getByText("Повторы в ленте · разрешены")).toBeVisible();
   expect(submitted).toHaveLength(0);
   await page.getByLabel("Фото 1").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from("fixture") });
   await page.getByRole("checkbox").check();
-  await page.getByRole("button", { name: "Разрешить повтор" }).click();
+  await page.getByRole("button", { name: "Сохранить материалы" }).click();
   await expect(page.getByText("Повтор разрешён.")).toBeVisible();
   await expect(page.getByText(/Сейчас закреплены материалы · Фото 1/)).toBeVisible();
   expect(submitted[0]).toContain("grant");

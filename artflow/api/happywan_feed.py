@@ -60,13 +60,29 @@ async def _rows(session, generation_id, lock=False):
     return gen, row
 
 
+def _automatic_revision(row) -> int | None:
+    if row is None:
+        return 1
+    if row.recipe is None and (row.grants or {}).get("_feed_unpublished") is True:
+        return row.revision + 1
+    return None
+
+
 async def load_feed(session, source, expected_revision=None, lock=False):
     gen, row = await _rows(session, -source, lock)
-    if (not gen or not gen.is_public_feed or not row or not row.recipe or row.owner_id != gen.user_id
+    if (not gen or not gen.is_public_feed or (row and row.owner_id != gen.user_id)
             or gen.status != GenerationStatus.done or gen.model != "happywan" or not gen.result_url):
-        raise HTTPException(404, "Автор не разрешил повтор или отозвал публикацию.")
-    if expected_revision is not None and row.revision != expected_revision:
+        raise HTTPException(404, "Работа недоступна для повтора.")
+    automatic = _automatic_revision(row)
+    revision = automatic if automatic is not None else row.revision
+    if expected_revision is not None and revision != expected_revision:
         raise HTTPException(409, "Условия повтора изменились. Открой работу заново.")
+    if automatic is not None:
+        # Publish only the replacement layout and server-only recipe. Never
+        # grant access to original input URLs or reactivate prior fixed files.
+        return BoundTrend(source, revision, source_recipe(gen, gen.user_id), {})
+    if not row.recipe:
+        raise HTTPException(404, "Повтор этой работы выключен.")
     try:
         recipe = FeedRecipe.model_validate(row.recipe)
         assets = {}
@@ -87,8 +103,13 @@ async def permissions(session, generation_id, user, *, revision=None, consent=Fa
     if not gen or gen.user_id != user.id or gen.model != "happywan":
         raise HTTPException(404, "Работа не найдена.")
     current = row.revision if row else 0
+    automatic = _automatic_revision(row) if gen.is_public_feed else None
+    if automatic is not None:
+        current = automatic
     if revision is None:
-        active = bool(row and row.owner_id == user.id and row.recipe and gen.is_public_feed)
+        active = bool(gen.is_public_feed and (automatic is not None or (
+            row and row.owner_id == user.id and row.recipe
+        )))
         recipe = (await load_feed(session, -generation_id, current)).recipe if active else source_recipe(gen, user.id)
         return {"revision": current, "owner_id": user.id, "active": active, "recipe": recipe.public()}
     if revision != current:
