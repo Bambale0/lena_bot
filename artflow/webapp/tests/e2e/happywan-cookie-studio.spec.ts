@@ -61,3 +61,34 @@ test("signed-out browser cannot reach quote and existing Telegram auth is not fa
   await expect(page.getByRole("button", { name: "Проверить цену" })).toHaveCount(0);
   expect(quote).toBe(0);
 });
+
+test("duration accepts deletion and intermediate digits before quoting the new value", async ({ page }) => {
+  const quotes: Record<string, unknown>[] = [];
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: yes(fixture) }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/generate/video/quote", route => {
+    quotes.push(route.request().postDataJSON());
+    return route.fulfill({ json: yes({ cost_credits: 20, balance_credits: 100,
+      billable_seconds: 10, output_seconds: 10, reference_seconds: 0, can_run: true }) });
+  });
+  await page.goto("/app/?service=happywan");
+  await page.getByLabel("Промпт").fill("A city at night");
+  const seconds = page.getByLabel("Длительность, сек");
+  await expect(seconds).toHaveValue("5");
+  await seconds.press("End");
+  await seconds.press("Backspace");
+  await expect(seconds).toHaveValue("");
+  await seconds.pressSequentially("1");
+  await expect(seconds).toHaveValue("1");
+  await seconds.pressSequentially("0");
+  await expect(seconds).toHaveValue("10");
+  await seconds.fill("46");
+  await seconds.press("Tab");
+  await expect(seconds).toHaveValue("10");
+  await page.getByRole("button", { name: "Проверить цену" }).click();
+  await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("20 кр.");
+  expect(quotes).toHaveLength(1);
+  expect(quotes[0]).toMatchObject({ happywan: { duration: 10 } });
+});
