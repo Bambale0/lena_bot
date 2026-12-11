@@ -428,19 +428,9 @@ async def cb_feed_use(
     gen_id = int(call.data.split(":")[2])
     gen = await repo.get_public_feed_generation(session, gen_id)
     if gen is not None and gen.model == "happywan":
-        from aiogram.types import InlineKeyboardMarkup
+        from bot.handlers.happywan import repeat_feed_generation
 
-        from bot.handlers.happywan import with_repeat_entry
-
-        empty = InlineKeyboardMarkup(inline_keyboard=[])
-        markup = await with_repeat_entry(empty, call, session, db_user, gen)
-        if markup is empty:
-            await call.answer("Эта работа больше недоступна для повтора. Открой ленту заново.", show_alert=True)
-            return
-        await call.message.answer(
-            "🎬 Повторить в HappyWan. Перед запуском проверь материалы и цену.", reply_markup=markup,
-        )
-        await safe_answer_callback(call)
+        await repeat_feed_generation(call, session, state, gen, db_user)
         return
     if not gen or not gen.prompt:
         await call.answer("Генерация не найдена", show_alert=True)
@@ -555,6 +545,11 @@ async def cb_feed_again(
 
     gen_id = int(call.data.split(":")[2])  # type: ignore[union-attr]
     gen = await repo.get_generation_by_id(session, gen_id)
+    if gen is not None and gen.model == "happywan":
+        from bot.handlers.happywan import repeat_owned_generation
+
+        await repeat_owned_generation(call, session, state, gen, db_user)
+        return
     if not gen or gen.user_id != db_user.id or not gen.prompt:
         await call.answer("Генерация не найдена", show_alert=True)
         return
@@ -662,6 +657,14 @@ async def cb_feed_remix(
         own_gen = await repo.get_generation_by_id(session, gen_id)
         if own_gen is not None and own_gen.user_id == db_user.id:
             gen = own_gen
+    if gen is not None and gen.model == "happywan":
+        from bot.handlers.happywan import repeat_feed_generation, repeat_owned_generation
+
+        if getattr(gen, "is_public_feed", False):
+            await repeat_feed_generation(call, session, state, gen, db_user)
+        else:
+            await repeat_owned_generation(call, session, state, gen, db_user)
+        return
     if (
         not gen or not gen.result_url
         or gen.gen_type != GenerationType.image

@@ -107,8 +107,8 @@ async def test_owner_repeat_prefills_exact_recipe_but_not_charge(monkeypatch):
     state = AsyncMock()
     state.get_data.side_effect = lambda: state.set_data.await_args.args[0]
     markup = InlineKeyboardMarkup(inline_keyboard=[])
-    call, session = callback("hw:feed:91"), object()
-    assert buttons(await happywan.with_repeat_entry(markup, call, session, DB_USER, gen)) == ["hw:feed:91"]
+    call, session = callback("hw:repeat:91"), object()
+    assert buttons(await happywan.with_repeat_entry(markup, call, session, DB_USER, gen)) == ["hw:repeat:91"]
     assert buttons(await happywan.with_repeat_entry(markup, call, session, SimpleNamespace(id=8), gen)) == []
     await happywan.repeat_public_own_happywan(call, session, DB_USER, state)
     draft = state.set_data.await_args.args[0]
@@ -156,45 +156,37 @@ async def test_dispatcher_supplies_db_user_and_quote_only_never_submits(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_public_repeat_exposes_only_bound_curated_trend_without_other_owner_inputs(monkeypatch):
-    from fastapi import HTTPException
-
+async def test_private_foreign_curated_receipt_cannot_open_repeat(monkeypatch):
     from api import happywan_canary_access
-    from core.config import settings
     from db import happywan_trend_repository
 
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
-    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
-    auth = AsyncMock(return_value=(object(), None))
-    bound = AsyncMock(return_value=object())
+    auth, bound = AsyncMock(), AsyncMock()
     monkeypatch.setattr(happywan_canary_access, "authorized_trend", auth)
     monkeypatch.setattr(happywan_trend_repository, "load_bound_public_trend", bound)
     gen = SimpleNamespace(
         id=91, user_id=8, model="happywan", status=GenerationStatus.done,
         input_params={"hidden_prompt": True, "happywan_curated": {"trend_id": 25, "reader_assets": {"1": "private"}}},
     )
-    session, call = object(), callback("feed:use:91")
     original = InlineKeyboardMarkup(inline_keyboard=[])
-    markup = await happywan.with_repeat_entry(original, call, session, DB_USER, gen)
-    item = markup.inline_keyboard[0][0]
-    assert item.url == "https://example.test/app?service=happywan&trend=25"
-    assert item.callback_data is None
-    auth.assert_awaited_once_with(session, DB_USER, 25)
-    bound.assert_awaited_once_with(session, 25)
-    bound.side_effect = HTTPException(404, "not published")
-    assert await happywan.with_repeat_entry(original, call, session, DB_USER, gen) is original
+    assert await happywan.with_repeat_entry(original, callback("feed:use:91"), object(), DB_USER, gen) is original
+    auth.assert_not_awaited()
+    bound.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_owner_curated_history_repeat_reopens_valid_studio_without_native_launch(monkeypatch):
-    from api import happywan_canary_access
-    from core.config import settings
+async def test_owner_curated_history_repeat_reopens_native_form_without_launch(monkeypatch):
+    from api import happywan_canary_access, happywan_trend_public
+    from api.happywan_trend_recipe import TrendRecipe
     from db import happywan_trend_repository
 
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
-    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
     monkeypatch.setattr(happywan_canary_access, "authorized_trend", AsyncMock(return_value=(object(), None)))
-    monkeypatch.setattr(happywan_trend_repository, "load_bound_public_trend", AsyncMock())
+    recipe = TrendRecipe(prompt="hidden fixture", options=HappyWanInput(duration=5), slots=())
+    bound = SimpleNamespace(trend_id=25, revision=2, recipe=recipe)
+    monkeypatch.setattr(happywan_trend_repository, "load_bound_public_trend", AsyncMock(return_value=bound))
+    restore = AsyncMock(return_value={})
+    monkeypatch.setattr(happywan_trend_public, "_restore_owned_inputs", restore)
     gen = SimpleNamespace(
         id=91, user_id=7, model="happywan", status=GenerationStatus.done, prompt="hidden fixture",
         input_params={"hidden_prompt": True, "happywan_curated": {"trend_id": 25}},
@@ -204,37 +196,40 @@ async def test_owner_curated_history_repeat_reopens_valid_studio_without_native_
     monkeypatch.setattr(Message, "answer", sent)
     monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
     job, state = AsyncMock(), AsyncMock()
+    state.get_data.side_effect = lambda: state.set_data.await_args.args[0]
     monkeypatch.setattr(happywan, "create_happywan_job", job)
+    admit = AsyncMock()
+    monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
     await video_gen.cb_regen_video(callback("regen:video:91"), object(), state, DB_USER, AsyncMock())
-    assert sent.await_args.kwargs["reply_markup"].inline_keyboard[0][0].url == (
-        "https://example.test/app?service=happywan&trend=25&from_generation=91"
-    )
-    state.clear.assert_not_awaited()
+    state.set_state.assert_awaited_once_with(happywan.HappyWanFSM.curated)
+    assert state.set_data.await_args.args[0]["source"] == 25
+    assert "hidden fixture" not in repr(state.set_data.await_args)
+    assert "hwc:quote" in buttons(sent.await_args.kwargs["reply_markup"])
+    restore.assert_awaited_once()
     job.assert_not_awaited()
+    admit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("authorized", (True, False))
-async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, authorized):
-    call = AsyncMock()
-    call.data = "feed:use:42"
-    call.message.chat.type = ChatType.PRIVATE
+async def test_denied_happywan_feed_repeat_does_not_change_state(monkeypatch):
+    from fastapi import HTTPException
+
+    from api import happywan_feed
+
     state = AsyncMock()
-    source = SimpleNamespace(model="happywan", id=42)
+    source = SimpleNamespace(model="happywan", id=42, user_id=8, is_public_feed=True,
+                             status=GenerationStatus.done, input_params={})
     monkeypatch.setattr(feed.repo, "get_public_feed_generation", AsyncMock(return_value=source))
-    monkeypatch.setattr(feed, "safe_answer_callback", AsyncMock())
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
-    monkeypatch.setattr(happywan, "own_repeat_recipe", lambda *args: authorized)
-    monkeypatch.setattr(happywan, "_curated_repeat_url", AsyncMock(return_value=None))
-    await feed.cb_feed_use(call, object(), SimpleNamespace(id=1), state)
+    monkeypatch.setattr(happywan_feed, "load_feed", AsyncMock(side_effect=HTTPException(404)))
+    answer, sent = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(CallbackQuery, "answer", answer)
+    monkeypatch.setattr(Message, "answer", sent)
+    await feed.cb_feed_use(callback("feed:use:42"), object(), DB_USER, state)
     state.clear.assert_not_awaited()
     state.set_state.assert_not_awaited()
-    state.update_data.assert_not_awaited()
-    if authorized:
-        assert buttons(call.message.answer.await_args.kwargs["reply_markup"]) == ["hw:feed:42"]
-    else:
-        call.message.answer.assert_not_awaited()
-        call.answer.assert_awaited_once()
+    sent.assert_not_awaited()
+    answer.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -242,11 +237,9 @@ async def test_other_author_feed_only_opens_authorized_form(monkeypatch):
     from fastapi import HTTPException
 
     from api import happywan_feed
-    from core.config import settings
 
-    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
-    grant = AsyncMock(return_value=object())
+    grant = AsyncMock(return_value=SimpleNamespace(trend_id=-91))
     monkeypatch.setattr(happywan_feed, "load_feed", grant)
     gen = SimpleNamespace(id=91, user_id=8, model="happywan", is_public_feed=True,
                           status=GenerationStatus.done, input_params={})
@@ -254,7 +247,8 @@ async def test_other_author_feed_only_opens_authorized_form(monkeypatch):
     session = object()
     result = await happywan.with_repeat_entry(markup, callback("feed:use:91"), session, DB_USER, gen)
     grant.assert_awaited_once_with(session, -91)
-    assert result.inline_keyboard[0][0].url == "https://example.test/app?service=happywan&feed_generation=91&feed=91"
+    assert result.inline_keyboard[0][0].callback_data == "hw:feed:91"
+    assert result.inline_keyboard[0][0].url is None
     grant.side_effect = HTTPException(404)
     assert not (await happywan.with_repeat_entry(
         InlineKeyboardMarkup(inline_keyboard=[]), callback("feed:use:91"), session, DB_USER, gen,
