@@ -817,7 +817,10 @@ function FeedRemixRunnerPortal() {
     const sequence = openSequence.current;
     launchInFlight.current = true;
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 25_000);
+    // Provider admission can take longer than a short UI request budget. If this
+    // still expires, keep the exact idempotency key and require claim recovery;
+    // never turn an AbortError into permission for a second paid submission.
+    const timeout = window.setTimeout(() => controller.abort(), 120_000);
     setPhase("generating");
     setError("");
     try {
