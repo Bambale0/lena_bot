@@ -428,19 +428,9 @@ async def cb_feed_use(
     gen_id = int(call.data.split(":")[2])
     gen = await repo.get_public_feed_generation(session, gen_id)
     if gen is not None and gen.model == "happywan":
-        from aiogram.types import InlineKeyboardMarkup
+        from bot.handlers.happywan import repeat_feed_generation
 
-        from bot.handlers.happywan import with_repeat_entry
-
-        empty = InlineKeyboardMarkup(inline_keyboard=[])
-        markup = await with_repeat_entry(empty, call, session, db_user, gen)
-        if markup is empty:
-            await call.answer("Эта работа больше недоступна для повтора. Открой ленту заново.", show_alert=True)
-            return
-        await call.message.answer(
-            "🎬 Повторить в HappyWan. Перед запуском проверь материалы и цену.", reply_markup=markup,
-        )
-        await safe_answer_callback(call)
+        await repeat_feed_generation(call, session, state, gen, db_user)
         return
     if not gen or not gen.prompt:
         await call.answer("Генерация не найдена", show_alert=True)

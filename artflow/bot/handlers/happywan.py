@@ -35,6 +35,7 @@ _LIMITS = {"image": 50, "video": 10, "audio": 10}
 
 class HappyWanFSM(StatesGroup):
     compose = State()
+    curated = State()
 
 
 def _keyboard() -> InlineKeyboardMarkup:
@@ -178,41 +179,34 @@ def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | 
     return draft, prompt_text
 
 
-async def _curated_repeat_url(session, db_user, generation) -> str | None:
-    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
-    trend_id = receipt.get("trend_id") if isinstance(receipt, dict) else None
-    if type(trend_id) is int and trend_id < 0 and generation.user_id == db_user.id:
-        from api.happywan_feed import load_feed
-        from core.config import settings
-
-        try:
-            await load_feed(session, trend_id)
-        except HTTPException:
-            return None
-        base = settings.WEB_PUBLIC_URL.rstrip("/")
-        if not base.startswith("https://"):
-            return None
-        return f"{base}/app?service=happywan&feed_generation={-trend_id}&from_generation={generation.id}"
-    if type(trend_id) is not int or not 0 < trend_id <= 2147483647:
-        return None
+async def _curated_repeat_bound(session, db_user, generation):
+    """Resolve only a currently public recipe or a receipt owned by the viewer."""
     from api.happywan_canary_access import authorized_trend
-    from core.config import settings
+    from api.happywan_feed import load_feed
     from db.happywan_trend_repository import load_bound_public_trend
 
-    try:
-        _, canary = await authorized_trend(session, db_user, trend_id)
-        if canary is not None:
+    if generation is None or generation.model != "happywan" or not await happywan_is_open(session):
+        return None
+    if getattr(generation, "is_public_feed", False):
+        try:
+            return await load_feed(session, -generation.id)
+        except HTTPException:
             return None
-        await load_bound_public_trend(session, trend_id)
+    if generation.user_id != db_user.id or generation.status != GenerationStatus.done:
+        return None
+    receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
+    source = receipt.get("trend_id") if isinstance(receipt, dict) else None
+    if type(source) is not int or not 0 < abs(source) <= 2147483647:
+        return None
+    try:
+        if source < 0:
+            return await load_feed(session, source)
+        _, canary = await authorized_trend(session, db_user, source)
+        if canary is None:
+            return await load_bound_public_trend(session, source)
     except HTTPException:
-        return None
-    base = settings.WEB_PUBLIC_URL.rstrip("/")
-    if not base.startswith("https://"):
-        return None
-    url = f"{base}/app?service=happywan&trend={trend_id}"
-    if generation.user_id == db_user.id:
-        url += f"&from_generation={generation.id}"
-    return url
+        pass
+    return None
 
 
 async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContext, generation, db_user) -> None:
@@ -227,20 +221,40 @@ async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContex
         draft, prompt_text = recipe
         await _start(call.message, session, state, draft=draft, prompt_text=prompt_text)
         return
-    if await happywan_is_open(session) and (url := await _curated_repeat_url(session, db_user, generation)):
-        await call.answer()
-        await call.message.answer(
-            "Продолжи в студии HappyWan. Сначала проверь материалы и цену, затем отдельно подтверди запуск.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url),
-            ]]),
-        )
+    bound = await _curated_repeat_bound(session, db_user, generation)
+    if bound is None:
+        await call.answer("Рецепт HappyWan недоступен.", show_alert=True)
         return
-    await call.answer("Рецепт HappyWan недоступен.", show_alert=True)
+    from api.happywan_trend_public import _restore_owned_inputs
+
+    restored = await _restore_owned_inputs(
+        session, bound, owner_id=db_user.id, generation_id=generation.id,
+        include_options=bound.trend_id < 0,
+    )
+    if bound.trend_id > 0:
+        restored = {"reader_assets": restored}
+    await _start_curated(call, state, db_user, bound, restored=restored)
+
+
+async def repeat_feed_generation(call: CallbackQuery, session, state: FSMContext, generation, db_user) -> None:
+    if (generation is None or generation.model != "happywan"
+            or not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE):
+        await call.answer("Эта работа больше недоступна для повтора.", show_alert=True)
+        return
+    # Public replay always respects the current publication revision. Private
+    # author inputs may only be restored through the owner's history.
+    bound = await _curated_repeat_bound(session, db_user, generation)
+    if bound is not None and bound.trend_id < 0:
+        await _start_curated(call, state, db_user, bound)
+        return
+    if own_repeat_recipe(generation, db_user.id):
+        await repeat_owned_generation(call, session, state, generation, db_user)
+        return
+    await call.answer("Эта работа больше недоступна для повтора.", show_alert=True)
 
 
 async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, session, db_user, generation):
-    """Offer only native owned replay or a live curated public recipe."""
+    """Telegram repeat buttons open a native composer, not the web Studio."""
     if (generation is None or generation.model != "happywan"
             or getattr(getattr(call.message, "chat", None), "type", None) != ChatType.PRIVATE
             or not await happywan_is_open(session)):
@@ -249,34 +263,239 @@ async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, s
         return add_entry(markup, InlineKeyboardButton(
             text="HappyWan · Повторить", callback_data=f"hw:feed:{generation.id}",
         ))
-    if getattr(generation, "is_public_feed", False):
-        from api.happywan_feed import load_feed
-        from core.config import settings
-
-        try:
-            await load_feed(session, -generation.id)
-        except HTTPException:
-            pass
-        else:
-            base = settings.WEB_PUBLIC_URL.rstrip("/")
-            if base.startswith("https://"):
-                return add_entry(markup, InlineKeyboardButton(
-                    text="HappyWan · Повторить из ленты",
-                    url=f"{base}/app?service=happywan&feed_generation={generation.id}&feed={generation.id}",
-                ))
-    if url := await _curated_repeat_url(session, db_user, generation):
-        return add_entry(markup, InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url))
+    bound = await _curated_repeat_bound(session, db_user, generation)
+    if bound is not None:
+        prefix = "hw:feed:" if getattr(generation, "is_public_feed", False) else "hw:repeat:"
+        return add_entry(markup, InlineKeyboardButton(
+            text="HappyWan · Повторить", callback_data=f"{prefix}{generation.id}",
+        ))
     return markup
 
 
 @router.callback_query(F.data.startswith("hw:feed:"), F.message.chat.type == ChatType.PRIVATE)
+@router.callback_query(F.data.startswith("hw:repeat:"), F.message.chat.type == ChatType.PRIVATE)
 async def repeat_public_own_happywan(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
     raw = (call.data or "").rsplit(":", 1)[-1]
     if not raw.isascii() or not raw.isdigit() or not 0 < int(raw) <= 2147483647:
         await call.answer("Кнопка устарела.", show_alert=True)
         return
-    gen = await repo.get_public_feed_generation(session, int(raw))
-    await repeat_owned_generation(call, session, state, gen, db_user)
+    if (call.data or "").startswith("hw:repeat:"):
+        gen = await repo.get_generation_by_id(session, int(raw))
+        await repeat_owned_generation(call, session, state, gen, db_user)
+    else:
+        gen = await repo.get_public_feed_generation(session, int(raw))
+        await repeat_feed_generation(call, session, state, gen, db_user)
+
+
+async def _start_curated(call, state, db_user, bound, *, restored=None) -> None:
+    if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Повтор доступен в личном чате.", show_alert=True)
+        return
+    restored = restored or {}
+    await call.answer()
+    await state.clear()
+    await state.set_state(HappyWanFSM.curated)
+    await state.set_data({
+        "source": bound.trend_id, "revision": bound.revision, "owner_id": db_user.id,
+        "public_recipe": bound.recipe.public(), "reader_assets": restored.get("reader_assets", {}),
+        "options": restored.get("options", {}), "intent": str(uuid4()), "quote": None,
+    })
+    logger.info("HappyWan native repeat opened user_id=%s source=%s revision=%s",
+                db_user.id, bound.trend_id, bound.revision)
+    await _show_curated(call.message, await state.get_data())
+
+
+def _curated_keyboard(data) -> InlineKeyboardMarkup:
+    recipe = data["public_recipe"]
+    rows = []
+    if data["source"] < 0:
+        rows.append([InlineKeyboardButton(text=value, callback_data=f"hwc:res:{value}")
+                     for value in ("480p", "720p", "1080p")])
+        if recipe["scenario"] != "edit":
+            rows.append([InlineKeyboardButton(text="− 1 сек.", callback_data="hwc:seconds:-1"),
+                         InlineKeyboardButton(text="+ 1 сек.", callback_data="hwc:seconds:1")])
+            rows.append([InlineKeyboardButton(text=value, callback_data=f"hwc:ratio:{value}")
+                         for value in ("9:16", "16:9", "1:1", "adaptive")])
+            rows.append([InlineKeyboardButton(text=value, callback_data=f"hwc:ratio:{value}")
+                         for value in ("4:3", "3:4", "21:9")])
+        rows.append([InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hwc:audio")])
+    if data["reader_assets"]:
+        rows.append([InlineKeyboardButton(text="Заменить мои материалы", callback_data="hwc:clear")])
+    rows.extend([
+        [InlineKeyboardButton(text="Проверить цену", callback_data="hwc:quote")],
+        [InlineKeyboardButton(text="Отмена", callback_data="hwc:cancel")],
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def _show_curated(message: Message, data: dict) -> None:
+    recipe = {**data["public_recipe"], **data["options"]}
+    labels = {"image": "Фото", "video": "Видео", "audio": "Аудио"}
+    details = []
+    for kind, label in labels.items():
+        slots = [slot for slot in recipe["slots"] if slot["kind"] == kind and slot["replaceable"]]
+        if slots:
+            uploaded = sum(slot["id"] in data["reader_assets"] for slot in slots)
+            required = sum(slot["required"] and slot["id"] not in data["reader_assets"] for slot in slots)
+            details.append(f"{label}: {uploaded}/{len(slots)} · ещё обязательно: {required}")
+    duration = "как у исходного видео" if recipe["scenario"] == "edit" else f'{recipe["duration"]} сек.'
+    ratio = recipe.get("aspect_ratio") or "авто"
+    sound = "со звуком" if recipe["generate_audio"] else "без звука"
+    text = (f'🎬 Повторить видео · HappyWan\n{recipe["resolution"]} · {duration} · {ratio} · {sound}\n\n'
+            "Используем исходный рецепт автора, не раскрывая его промпт.")
+    if details:
+        text += "\nПришли свои материалы прямо в чат:\n" + "\n".join(details)
+    else:
+        text += "\nДополнительные материалы не требуются."
+    if data["source"] < 0:
+        text += "\nМожно написать свои пожелания к видео (или −, чтобы очистить)."
+    if recipe.get("personalization"):
+        text += "\nТвои пожелания сохранены."
+    text += "\n\nПроверь цену перед запуском. Без подтверждения ничего не списывается."
+    await message.answer(text, reply_markup=_curated_keyboard(data), parse_mode=None)
+
+
+def _curated_body(data):
+    from api.happywan_trend_public import CheckoutBody
+
+    return CheckoutBody(owner_id=data["owner_id"], revision=data["revision"],
+                        reader_assets=data["reader_assets"],
+                        options=data["options"] if data["source"] < 0 else None)
+
+
+@router.callback_query(HappyWanFSM.curated, F.data.startswith("hwc:"))
+async def curated_action(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+    from api.happywan_trend_public import ConfirmBody, admit_happywan_trend, quote_happywan_trend
+
+    await call.answer()
+    if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
+        return
+    message = call.message
+    data = await state.get_data()
+    if data.get("owner_id") != db_user.id:
+        await state.clear()
+        await message.answer("Открой работу заново.")
+        return
+    choice = call.data or ""
+    if choice == "hwc:cancel":
+        await state.clear()
+        await message.answer("Повтор отменён. Ничего не списано.")
+        return
+    if choice == "hwc:quote":
+        await _update(state)
+        data = await state.get_data()
+        try:
+            quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
+        except (HTTPException, ValueError) as exc:
+            await message.answer(str(getattr(exc, "detail", "Проверь материалы и настройки.")), parse_mode=None)
+            return
+        text = f'Стоимость резерва: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек.\n'
+        text += "Неиспользованный резерв вернётся."
+        if quote["can_run"]:
+            await state.update_data(quote=quote["confirmation"])
+            markup = InlineKeyboardMarkup(inline_keyboard=[
+                [InlineKeyboardButton(text="Подтвердить запуск", callback_data=f'hwc:go:{data["intent"]}')],
+                [InlineKeyboardButton(text="Назад к настройкам", callback_data="hwc:settings")],
+            ])
+            await message.answer(text, reply_markup=markup, parse_mode=None)
+        else:
+            await message.answer(text + "\nНедостаточно кредитов.", reply_markup=_curated_keyboard(data))
+        return
+    if choice.startswith("hwc:go:"):
+        if choice != f'hwc:go:{data["intent"]}' or not data.get("quote"):
+            await message.answer("Параметры изменились. Снова проверь цену.")
+            return
+        try:
+            body = ConfirmBody(**_curated_body(data).model_dump(), confirmation=data["quote"])
+            result = await admit_happywan_trend(data["source"], body, session, db_user, surface="telegram")
+        except (HTTPException, ValueError) as exc:
+            await session.rollback()
+            await _update(state)
+            await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
+            return
+        await state.clear()
+        await message.answer(f'HappyWan №{result["task"]["id"]} в очереди. Бот пришлёт ролик по готовности.')
+        return
+    if choice == "hwc:settings":
+        await _show_curated(message, data)
+        return
+    if choice == "hwc:clear":
+        await _update(state, reader_assets={})
+    elif data["source"] < 0:
+        options = dict(data["options"])
+        current = {**data["public_recipe"], **options}
+        value = choice.rsplit(":", 1)[-1]
+        if choice.startswith("hwc:res:") and value in {"480p", "720p", "1080p"}:
+            options["resolution"] = value
+        elif choice.startswith("hwc:seconds:") and value in {"-1", "1"} and current["scenario"] != "edit":
+            options["duration"] = min(45, max(2, (current["duration"] or 5) + int(value)))
+        elif choice.startswith("hwc:ratio:") and value in {"adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"} and current["scenario"] != "edit":
+            options["aspect_ratio"] = value
+        elif choice == "hwc:audio":
+            options["generate_audio"] = not current["generate_audio"]
+        else:
+            return
+        await _update(state, options=options)
+    else:
+        return
+    await _show_curated(message, await state.get_data())
+
+
+@router.message(HappyWanFSM.curated, F.chat.type == ChatType.PRIVATE, F.text & ~F.text.startswith("/"))
+async def curated_personalization(message: Message, state: FSMContext, db_user) -> None:
+    data = await state.get_data()
+    if data.get("owner_id") != db_user.id:
+        return
+    if data["source"] >= 0:
+        await message.answer("У этого тренда настройки автора зафиксированы.", reply_markup=_curated_keyboard(data))
+        return
+    note = (message.text or "").strip()
+    if len(note) > 500:
+        await message.answer("Сократи пожелания до 500 символов.")
+        return
+    await _update(state, options={**data["options"], "personalization": "" if note in {"-", "−"} else note})
+    await _show_curated(message, await state.get_data())
+
+
+@router.message(HappyWanFSM.curated, F.chat.type == ChatType.PRIVATE, F.photo | F.video | F.audio | F.document | F.voice)
+async def curated_upload(message: Message, state: FSMContext, session, db_user, bot: Bot) -> None:
+    from fastapi import UploadFile
+
+    from api.happywan_trend_public import upload_happywan_reader_asset
+
+    data = await state.get_data()
+    if data.get("owner_id") != db_user.id:
+        return
+    parsed = _telegram_media(message)
+    if parsed is None:
+        return
+    media, filename, kind = parsed
+    slot = next((slot for slot in data["public_recipe"]["slots"]
+                 if slot["kind"] == kind and slot["replaceable"] and slot["id"] not in data["reader_assets"]), None)
+    if slot is None:
+        await message.answer("Для этого типа файла нет свободной позиции. Проверь материалы.",
+                             reply_markup=_curated_keyboard(data))
+        return
+    if not 0 < (media.file_size or 0) <= MAX_ASSET_BYTES:
+        await message.answer("Размер файла слишком большой.")
+        return
+    try:
+        out = BytesIO()
+        await bot.download(media, destination=out, timeout=60)
+        out.seek(0)
+        asset = await upload_happywan_reader_asset(
+            data["source"], data["owner_id"], data["revision"], slot["id"],
+            UploadFile(file=out, filename=filename), session, db_user,
+        )
+    except HTTPException as exc:
+        await message.answer(str(exc.detail), parse_mode=None)
+        return
+    except Exception as exc:
+        logger.info("HappyWan native repeat upload declined error_type=%s source=%s", type(exc).__name__, data["source"])
+        await message.answer("Не удалось загрузить файл. Попробуй файл меньшего размера.")
+        return
+    await _update(state, reader_assets={**data["reader_assets"], slot["id"]: asset["asset_id"]})
+    await _show_curated(message, await state.get_data())
 
 
 def _body(data: dict, *, confirmed: float | None = None):
@@ -386,16 +605,7 @@ async def prompt(message: Message, state: FSMContext) -> None:
     await message.answer("Промпт сохранён.", reply_markup=_keyboard())
 
 
-@router.message(HappyWanFSM.compose, F.photo | F.video | F.audio | F.document | F.voice)
-async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot) -> None:
-    if not await happywan_is_open(session):
-        await message.answer("HappyWan пока недоступен.")
-        return
-    data = await state.get_data()
-    draft = dict(data["draft"])
-    if draft["scenario"] == "text":
-        await message.answer("Сначала выбери PRO-режим для файлов.", reply_markup=_keyboard())
-        return
+def _telegram_media(message: Message):
     if message.photo:
         media, filename, kind = message.photo[-1], "photo.jpg", "image"
     elif message.video:
@@ -407,7 +617,24 @@ async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot
         media, filename = message.document, message.document.file_name or ""
         kind = (message.document.mime_type or "").split("/", 1)[0]
     else:
+        return None
+    return media, filename, kind
+
+
+@router.message(HappyWanFSM.compose, F.photo | F.video | F.audio | F.document | F.voice)
+async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot) -> None:
+    if not await happywan_is_open(session):
+        await message.answer("HappyWan пока недоступен.")
         return
+    data = await state.get_data()
+    draft = dict(data["draft"])
+    if draft["scenario"] == "text":
+        await message.answer("Сначала выбери PRO-режим для файлов.", reply_markup=_keyboard())
+        return
+    parsed = _telegram_media(message)
+    if parsed is None:
+        return
+    media, filename, kind = parsed
     if kind not in _LIMITS:
         await message.answer("Поддерживаются только фото, видео и аудио.")
         return
