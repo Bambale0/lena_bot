@@ -181,6 +181,18 @@ def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | 
 async def _curated_repeat_url(session, db_user, generation) -> str | None:
     receipt = repo.parse_input_params(generation.input_params).get("happywan_curated")
     trend_id = receipt.get("trend_id") if isinstance(receipt, dict) else None
+    if type(trend_id) is int and trend_id < 0 and generation.user_id == db_user.id:
+        from api.happywan_feed import load_feed
+        from core.config import settings
+
+        try:
+            await load_feed(session, trend_id)
+        except HTTPException:
+            return None
+        base = settings.WEB_PUBLIC_URL.rstrip("/")
+        if not base.startswith("https://"):
+            return None
+        return f"{base}/app?service=happywan&feed_generation={-trend_id}&from_generation={generation.id}"
     if type(trend_id) is not int or not 0 < trend_id <= 2147483647:
         return None
     from api.happywan_canary_access import authorized_trend
@@ -237,6 +249,21 @@ async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, s
         return add_entry(markup, InlineKeyboardButton(
             text="HappyWan · Повторить", callback_data=f"hw:feed:{generation.id}",
         ))
+    if getattr(generation, "is_public_feed", False):
+        from api.happywan_feed import load_feed
+        from core.config import settings
+
+        try:
+            await load_feed(session, -generation.id)
+        except HTTPException:
+            pass
+        else:
+            base = settings.WEB_PUBLIC_URL.rstrip("/")
+            if base.startswith("https://"):
+                return add_entry(markup, InlineKeyboardButton(
+                    text="HappyWan · Повторить из ленты",
+                    url=f"{base}/app?service=happywan&feed_generation={generation.id}&feed={generation.id}",
+                ))
     if url := await _curated_repeat_url(session, db_user, generation):
         return add_entry(markup, InlineKeyboardButton(text="HappyWan · Повторить тренд", url=url))
     return markup

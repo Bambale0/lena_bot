@@ -186,11 +186,15 @@ async def main() -> int:
 
     async with AsyncSessionLocal() as session:
         if candidate_ids:
-            await session.execute(
+            from db.repository import revoke_feed_repeat
+
+            removed = await session.execute(
                 update(Generation)
                 .where(Generation.id.in_(candidate_ids), Generation.is_public_feed.is_(True))
-                .values(is_public_feed=False)
+                .values(is_public_feed=False).returning(Generation.id)
             )
+            for generation_id in removed.scalars():
+                await revoke_feed_repeat(session, generation_id)
             await session.commit()
 
     removed_files = 0

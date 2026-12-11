@@ -20,7 +20,7 @@ class SupplierAssetScope:
     digest: str
 
     def bytes(self, expires: int) -> bytes:
-        if any(type(value) is not int or value < 1 for value in (self.generation_id, self.trend_id, self.revision)):
+        if type(self.trend_id) is not int or any(type(value) is not int or value < 1 for value in (self.generation_id, abs(self.trend_id), self.revision)):
             raise ValueError("Invalid source identity")
         uuid = UUID(self.asset_id)
         if str(uuid) != self.asset_id or uuid.version != 4 or not re.fullmatch(r"[a-f0-9]{64}", self.digest):

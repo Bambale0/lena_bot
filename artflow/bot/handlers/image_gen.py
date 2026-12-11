@@ -4251,11 +4251,22 @@ async def cb_gen_share(call: CallbackQuery, session: AsyncSession, db_user: User
     share_payload = build_start_payload(ref_code=db_user.referral_code, target_kind="feed", target_id=gen.id)
     share_link = f"https://t.me/{bot_info.username}?start={share_payload}"
     media_label = "Видео" if getattr(gen, "gen_type", None) == GenerationType.video else "Фото"
+    markup = back_to_menu_kb()
+    if getattr(gen, "model", None) == "happywan" and not getattr(gen, "source_feed_gen_id", None):
+        from aiogram.types import InlineKeyboardButton, WebAppInfo
+
+        from core.config import settings
+
+        base = settings.WEB_PUBLIC_URL.rstrip("/")
+        if base.startswith("https://") and call.message.chat.type == "private":
+            markup.inline_keyboard.insert(0, [InlineKeyboardButton(
+                text="Настроить повторы HappyWan", web_app=WebAppInfo(url=f"{base}/app?task={gen.id}"),
+            )])
 
     await call.message.answer(  # type: ignore[union-attr]
         f"📤 <b>{media_label} добавлено в ленту</b>\n\n"
         f"🔗 Ссылка на пост для повтора:\n{share_link}",
-        reply_markup=back_to_menu_kb(),
+        reply_markup=markup,
     )
     await safe_answer_callback(call, "✅ Ссылка на пост готова")
 

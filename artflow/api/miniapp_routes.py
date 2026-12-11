@@ -2174,6 +2174,7 @@ class GenerationOut(BaseModel):
     prompt_hidden: bool = False
     prompt_actions_allowed: bool = True
     curated_trend_id: int | None = None
+    source_feed_gen_id: int | None = None
     status: str
     error: str | None = None
     result_url: str | None
@@ -4390,6 +4391,8 @@ def _prepare_feed_remix_inputs(
     recipe_source: Generation | None = None,
 ) -> tuple[str, list[str], FeedRemixRequest, bool, bool, bool]:
     """Return normalized inputs and original-recipe provenance for photo repeats."""
+    if getattr(source, "model", None) == "happywan":
+        raise HTTPException(409, "Открой повтор в студии HappyWan.")
     if body.duration_override is not None and body.model not in VIDEO_CAPS:
         if body.model != "midjourney-video":
             raise HTTPException(status_code=422, detail="Длительность доступна только для видео")
@@ -6528,6 +6531,7 @@ def _gen_out(gen, *, remixes: int | None = None) -> GenerationOut:
         prompt_hidden=prompt_hidden,
         prompt_actions_allowed=not prompt_hidden,
         curated_trend_id=curated_id,
+        source_feed_gen_id=getattr(gen, "source_feed_gen_id", None) if gen.model == "happywan" else None,
         status=public_generation_status(gen),
         error=generation_public_error(gen),
         result_url=_generation_primary_result_url(gen),

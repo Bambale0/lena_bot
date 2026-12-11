@@ -97,6 +97,7 @@ export interface GenerationTask {
   prompt_hidden?: boolean;
   prompt_actions_allowed?: boolean;
   curated_trend_id?: number | null;
+  source_feed_gen_id?: number | null;
   status: GenerationStatus;
   result_url?: string | null;
   result_urls?: string[];

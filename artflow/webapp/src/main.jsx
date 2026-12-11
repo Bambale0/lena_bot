@@ -4169,7 +4169,7 @@ function App() {
   }
 
   function handleRemix(feedItem) {
-    if (feedItem.gen_type === "video" && typeof feedItem.source_has_video_reference === "boolean") {
+    if (feedItem.model === "happywan" || (feedItem.gen_type === "video" && typeof feedItem.source_has_video_reference === "boolean")) {
       // Supported ?legacy=1 surface must use the same creator-input replay
       // as Mini App, never insert the rendered MP4 into the reference list.
       void openFeedRemixRunner(feedItem).then((task) => {

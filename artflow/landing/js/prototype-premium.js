@@ -1737,6 +1737,7 @@ function ensureMediaViewer() {
           <h2 id="media-viewer-title">Просмотр результата</h2>
         </div>
         <div class="media-viewer-actions">
+          <button class="button ghost" type="button" data-happy-repeat hidden>Повторить в HappyWan</button>
           <button class="button ghost" type="button" data-media-prev aria-label="Предыдущий файл">Назад</button>
           <button class="button ghost" type="button" data-media-next aria-label="Следующий файл">Дальше</button>
         </div>
@@ -1757,6 +1758,13 @@ function renderMediaViewer() {
   const prev = modal.querySelector("[data-media-prev]");
   const next = modal.querySelector("[data-media-next]");
   if (!current || !body) return;
+  const repeat = modal.querySelector("[data-happy-repeat]");
+  if (repeat) {
+    const matches = state.examples.filter((entry, index) => entry.model === "happywan" && mediaOriginalUrls(entry, index).includes(current));
+    repeat.hidden = matches.length !== 1;
+    if (repeat.hidden) delete repeat.dataset.remixFeed;
+    else repeat.dataset.remixFeed = String(matches[0].id);
+  }
   if (/\.(mp4|mov|webm)(\?|$)/i.test(current)) {
     body.innerHTML = `<video src="${escapeHtml(current)}" controls playsinline autoplay></video>`;
   } else {
@@ -3522,6 +3530,7 @@ function renderLibrary() {
             ${Number(item.id) && openUrl && isImage ? `<button type="button" data-generation-action="animate" data-generation-id="${item.id}">Видео</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="share" data-generation-id="${item.id}">Ссылка</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="publish" data-generation-id="${item.id}">В ленту</button>` : ""}
+            ${Number(item.id) && item.isPublicFeed && item.model === "happywan" ? `<a href="/app?service=happywan&manage_feed=${Number(item.id)}">Настроить повторы</a>` : ""}
             ${Number(item.id) && item.isPublicFeed ? `<button type="button" data-generation-action="remove-feed" data-generation-id="${item.id}">Снять</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="share-library" data-generation-id="${item.id}">В библиотеку</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="remove-library" data-generation-id="${item.id}">Убрать</button>` : ""}
@@ -4274,6 +4283,7 @@ function feedCard(item, index = 0, variant = "panel") {
     return `
       <article class="gallery-card feed-card feed-card-clean feed-pin-card">
         ${mediaHtml(item, index, { openUrls, openIndex: carouselIndex, eager: true, feedImage: true })}
+        ${id && item.model === "happywan" ? `<button class="feed-action-main" type="button" data-remix-feed="${escapeHtml(id)}">Повторить в HappyWan</button>` : ""}
       </article>
     `;
   }
@@ -5180,6 +5190,13 @@ async function handleGenerationAction(action, generationId) {
   if (["repeat", "variant", "animate"].includes(action)) {
     const item = (state.history || []).find((entry) => String(entry.id) === String(generationId));
     if (!item) return;
+    if (action === "repeat" && item.model === "happywan") {
+      const query = item.sourceFeedGenId
+        ? "feed_generation=" + Number(item.sourceFeedGenId) + "&from_generation=" + Number(generationId)
+        : "repeat=" + Number(generationId);
+      location.assign("/app?service=happywan&" + query);
+      return;
+    }
     if (String(item.model || "").startsWith("kling-4.0/") && action !== "animate") {
       const repeatUrl = new URL('studio.html', window.location.href);
       repeatUrl.searchParams.set('type', 'video');
@@ -5350,6 +5367,10 @@ async function shareFeed(feedId) {
 
 async function remixFeed(feedId) {
   const item = state.examples.find((entry) => String(entry.id) === String(feedId));
+  if (item?.model === "happywan" && Number.isSafeInteger(Number(feedId))) {
+    location.assign("/app?service=happywan&feed_generation=" + Number(feedId));
+    return;
+  }
   const ref = primaryMediaUrl(item || {});
   const url = new URL('studio.html', window.location.href);
   url.searchParams.set('type', item?.type === "video" ? 'video' : 'image');

@@ -227,7 +227,7 @@ async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, aut
     monkeypatch.setattr(happywan, "own_repeat_recipe", lambda *args: authorized)
     monkeypatch.setattr(happywan, "_curated_repeat_url", AsyncMock(return_value=None))
     await feed.cb_feed_use(call, object(), SimpleNamespace(id=1), state)
-    state.clear.assert_awaited_once()
+    state.clear.assert_not_awaited()
     state.set_state.assert_not_awaited()
     state.update_data.assert_not_awaited()
     if authorized:
@@ -235,3 +235,27 @@ async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, aut
     else:
         call.message.answer.assert_not_awaited()
         call.answer.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_other_author_feed_only_opens_authorized_form(monkeypatch):
+    from fastapi import HTTPException
+
+    from api import happywan_feed
+    from core.config import settings
+
+    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
+    monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
+    grant = AsyncMock(return_value=object())
+    monkeypatch.setattr(happywan_feed, "load_feed", grant)
+    gen = SimpleNamespace(id=91, user_id=8, model="happywan", is_public_feed=True,
+                          status=GenerationStatus.done, input_params={})
+    markup = InlineKeyboardMarkup(inline_keyboard=[])
+    session = object()
+    result = await happywan.with_repeat_entry(markup, callback("feed:use:91"), session, DB_USER, gen)
+    grant.assert_awaited_once_with(session, -91)
+    assert result.inline_keyboard[0][0].url == "https://example.test/app?service=happywan&feed_generation=91&feed=91"
+    grant.side_effect = HTTPException(404)
+    assert not (await happywan.with_repeat_entry(
+        InlineKeyboardMarkup(inline_keyboard=[]), callback("feed:use:91"), session, DB_USER, gen,
+    )).inline_keyboard

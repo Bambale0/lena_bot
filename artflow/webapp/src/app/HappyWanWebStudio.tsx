@@ -1,3 +1,4 @@
+import { HappyWanPermissions } from "@/features/happywan-permissions";
 import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import { useEffect, useRef, useState } from "react";
 import { HappyWanMaterials } from "@/components/happywan-materials";
@@ -35,7 +36,9 @@ function positiveQueryId(parameter: string): number | undefined {
 }
 
 export function HappyWanWebStudio() {
-  const trendId = positiveQueryId("trend");
+  const manage = positiveQueryId("manage_feed");
+  const feedId = positiveQueryId("feed_generation");
+  const trendId = feedId ? -feedId : positiveQueryId("trend");
   const restoreFrom = positiveQueryId("from_generation");
   const [curatedOpen, setCuratedOpen] = useState(Boolean(trendId));
   const [account, setAccount] = useState<AccountState>("loading");
@@ -160,11 +163,11 @@ export function HappyWanWebStudio() {
     {account === "signed-out" ? <p>Войдите через <a className="text-primary underline" href="/#account">кабинет APIX</a>, затем откройте студию снова.</p> : null}
     {account === "unavailable" ? <p>HappyWan сейчас недоступен для этого аккаунта.</p> : null}
     {account === "ready" && user ? <>
-      {trendId ? <>
+      {manage ? <HappyWanPermissions id={manage} request={cookieRequest} /> : trendId ? <>
         {curatedOpen ? <HappyWanCuratedTrend id={trendId} restoreFrom={restoreFrom ?? task?.id}
           request={cookieRequest} onClose={() => setCuratedOpen(false)}
           onTask={generation => { setTask(generation); setCuratedOpen(false); }} /> :
-          <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт тренда</Button>}
+          <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт</Button>}
       </> : <>
       <label className="grid gap-1 text-sm">Промпт
         <Textarea className="min-h-24" value={prompt} maxLength={20_000} disabled={uploading || waiting}
