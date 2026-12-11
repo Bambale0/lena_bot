@@ -1,3 +1,4 @@
+import { HappyWanPermissions } from "@/features/happywan-permissions";
 import { decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, singleHappyWanPhoto } from "@/lib/happywan";
 import { isKling4, kling4Body, kling4Intent } from "@/lib/kling4";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -973,6 +974,7 @@ function App() {
     }
   }, [api, taskBusy]);
 
+  const feedRequest = useMemo(() => api?.request.bind(api), [api]);
   const toggleTaskShare = useCallback(async (task: GenerationTask) => {
     if (!api || taskBusy) return;
     setTaskBusy(true);
@@ -1473,7 +1475,8 @@ function App() {
         {ux2 && draftStorageUnavailable && <div className="ux2-inline-notice" role="status">{data.user.language === "en" ? "Browser storage is unavailable. Keep this tab open to retain your draft." : "Хранилище браузера недоступно. Не закрывайте вкладку, чтобы не потерять черновик."}</div>}
         {screen}
       </AppShell>
-      <TaskDetailSheet confirmPublicActions={lilac} task={selectedTask} open={taskOpen} busy={taskBusy} onOpenChange={setTaskOpen} onRefresh={(task) => void refreshTask(task)} onShare={(task) => void toggleTaskShare(task)} onToggleLibrary={(task) => void toggleTaskLibrary(task)}
+      <TaskDetailSheet feedPermissions={taskOpen && selectedTask?.model === HAPPYWAN && selectedTask.is_public_feed && !selectedTask.prompt_hidden && feedRequest
+        ? <HappyWanPermissions key={selectedTask.id} id={selectedTask.id} request={feedRequest} /> : null} confirmPublicActions={lilac} task={selectedTask} open={taskOpen} busy={taskBusy} onOpenChange={setTaskOpen} onRefresh={(task) => void refreshTask(task)} onShare={(task) => void toggleTaskShare(task)} onToggleLibrary={(task) => void toggleTaskLibrary(task)}
       onDownload={lilac && api ? async (task, signal) => { const file = await api.downloadGeneration(task.id, signal); if (!signal.aborted && latestActor.current === data.user.id) saveDownload(file); } : undefined}
       onCopyLink={lilac && api ? async (task, signal) => { if (!task.is_public_feed) throw new Error("Сначала опубликуйте работу явно."); const result = await api.request<{ link: string }>(`/feed/${task.id}/link`, {}, signal); const link = safeExternalUrl(result.link); if (!link) throw new Error("Сервер не вернул ссылку на работу."); if (!signal.aborted && latestActor.current === data.user.id) await navigator.clipboard.writeText(link); } : undefined}
       onAnimateHappyWan={api && data.videoModels.some(model => model.key === HAPPYWAN) ? async (task, signal) => {
@@ -1481,9 +1484,7 @@ function App() {
         const initial = latestGenerationContext.current.drafts.video;
         const source = singleHappyWanPhoto(task);
         if (!source || latestActor.current !== owner) throw new Error("Этот результат недоступен.");
-        const happyWanInput = initial.model === HAPPYWAN && initial.happywan
-          && JSON.stringify(happyWanBody(initial.happywan)) !== JSON.stringify(happyWanBody(defaultHappyWan()));
-        if (latestOperations.current || photoQueue.hasPending() || initial.promptId !== null || hasDraftInput(initial) || happyWanInput) {
+        if (latestOperations.current || photoQueue.hasPending() || initial.promptId !== null || hasDraftInput(initial)) {
           throw new Error("Сначала завершите текущую работу в видеоредакторе. Черновик сохранён.");
         }
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));

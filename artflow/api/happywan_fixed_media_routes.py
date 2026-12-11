@@ -58,7 +58,7 @@ async def fetch_happywan_fixed_media(
             await require_canary_trial(
                 session, generation_id=generation_id, owner_id=generation.user_id, receipt=receipt, dispatching=False,
             )
-        else:
+        elif scope.trend_id > 0:
             await _get_public_trend(session, scope.trend_id)
         bound = await load_bound_public_trend(
             session, scope.trend_id, expected_revision=scope.revision, private_canary=canary,

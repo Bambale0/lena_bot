@@ -160,6 +160,7 @@ async def reserve_happywan(
         params["happywan_curated"] = curated_receipt
     gen = Generation(
         user_id=user_id, model=HAPPYWAN_MODEL, gen_type=GenerationType.video,
+        source_feed_gen_id=(curated_receipt or {}).get("source_feed_gen_id"),
         prompt="Закрытый сценарий HappyWan" if curated_receipt is not None else payload["prompt"],
         credits_spent=float(current.credits), status=GenerationStatus.pending,
         input_params=json.dumps(params, ensure_ascii=False),

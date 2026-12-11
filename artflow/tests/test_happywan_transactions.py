@@ -18,6 +18,7 @@ from db.models import (
     CreditLedgerEntry,
     Generation,
     GenerationType,
+    HappyWanFeedRevision,
     HappyWanIntent,
     ModelCost,
     User,
@@ -33,7 +34,7 @@ async def database():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(lambda sync: Base.metadata.create_all(
-            sync, tables=[model.__table__ for model in (User, Generation, ModelCost, CreditLedgerEntry, HappyWanIntent)],
+            sync, tables=[model.__table__ for model in (User, Generation, ModelCost, CreditLedgerEntry, HappyWanIntent, HappyWanFeedRevision)],
         ))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
@@ -317,3 +318,107 @@ async def test_canary_can_only_debit_explicit_fixture_wallet_once(database, monk
         await session.rollback()
         assert await session.scalar(select(func.count()).select_from(Generation)) == 1
         assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 2
+
+
+@pytest.mark.asyncio
+async def test_public_feed_consent_quote_revoke_and_duplicate(database, monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+
+    from api import happywan_trend_public as public
+    from api.happywan_feed import permissions
+    from db.models import GenerationStatus
+    monkeypatch.setattr(public, "happywan_is_open", AsyncMock(return_value=True))
+    monkeypatch.setattr(public, "_asset_secret", lambda: b"test-only-secret")
+    sessions, owner = database
+    async with sessions() as session:
+        author = await session.get(User, owner)
+        reader = User(tg_id=70232, referral_code="reader", credits=100)
+        source = Generation(user_id=owner, model="happywan", gen_type=GenerationType.video,
+                            status=GenerationStatus.done, prompt="hidden", credits_spent=12,
+                            result_url="https://example.test/output", is_public_feed=True,
+                            input_params=json.dumps({"happywan_recipe": {**REQUEST, "model": "happywan"}}))
+        session.add_all([source, reader])
+        await session.commit()
+        key = -source.id
+        with pytest.raises(HTTPException):
+            await public.prepare_happywan_trend(key, session, reader)
+        with pytest.raises(HTTPException):
+            await permissions(session, source.id, reader, revision=0, consent=True)
+        await permissions(session, source.id, author, revision=0, consent=True)
+        opened = await public.prepare_happywan_trend(key, session, reader)
+        assert "bird" not in str(opened) and reader.credits == 100
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+        body = public.CheckoutBody(owner_id=reader.id, revision=1, options={"personalization": "snow"})
+        price = await public.quote_happywan_trend(key, body, session, reader)
+        assert reader.credits == 100 and price["cost_credits"] == 12
+        run = public.ConfirmBody(**body.model_dump(), confirmation=price["confirmation"])
+        changed = run.model_copy(update={"options": public.FeedOptions(personalization="rain")})
+        with pytest.raises(HTTPException):
+            await public.admit_happywan_trend(key, changed, session, reader, surface="web")
+        first = await public.admit_happywan_trend(key, run, session, reader, surface="web")
+        assert "bird" not in str(first) and "snow" not in str(first)
+        job = await session.get(Generation, first["task"]["id"])
+        assert job.source_feed_gen_id == source.id and reader.credits == 88
+        restored = await public.prepare_happywan_trend(key, session, reader, from_generation=job.id)
+        assert restored["options"]["personalization"] == "snow" and "bird" not in str(restored)
+        with pytest.raises(HTTPException):
+            await public.prepare_happywan_trend(key, session, author, from_generation=job.id)
+        second = await public.quote_happywan_trend(key, body, session, reader)
+        await permissions(session, source.id, author, revision=1, consent=False)
+        stale = run.model_copy(update={"confirmation": second["confirmation"]})
+        with pytest.raises(HTTPException):
+            await public.admit_happywan_trend(key, stale, session, reader, surface="web")
+        replay = await public.admit_happywan_trend(key, run, session, reader, surface="web")
+        assert replay["replayed"] and replay["task"]["id"] == job.id and reader.credits == 88
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1
+
+
+@pytest.mark.asyncio
+async def test_fixed_video_bound_to_feed_revision_and_real_quote(database, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from api import happywan_curated_checkout as checkout
+    from api import happywan_feed as feed
+    from api.happywan_trend_media import NewPublicationAsset
+    from api.media_gateway import MediaKind, MediaProbe
+    from db import repository
+    from db.models import GenerationStatus
+
+    sessions, owner = database
+    async with sessions() as session:
+        author = await session.get(User, owner)
+        raw = {**REQUEST, "model": "happywan", "scenario": "reference",
+               "video_urls": ["https://private.example/never-import"]}
+        source = Generation(user_id=owner, model="happywan", gen_type=GenerationType.video,
+                            status=GenerationStatus.done, prompt="hidden", credits_spent=12,
+                            result_url="https://example.test/output", is_public_feed=True,
+                            input_params=json.dumps({"happywan_recipe": raw}))
+        session.add(source)
+        await session.commit()
+        asset = NewPublicationAsset(str(uuid4()), MediaKind.VIDEO, "a" * 64, 10, "video/mp4")
+        stage = AsyncMock(return_value=asset)
+        monkeypatch.setattr(feed, "stage_new_publication_asset", stage)
+        file = SimpleNamespace(filename="public.mp4", read=AsyncMock(return_value=b"test bytes"))
+        await feed.permissions(session, source.id, author, revision=0, consent=True, fixed=[("video_1", file)])
+        assert stage.await_args.kwargs["data"] == b"test bytes"
+        view = await feed.permissions(session, source.id, author)
+        assert not view["recipe"]["slots"][0]["replaceable"] and asset.id not in str(view)
+        bound = await feed.load_feed(session, -source.id, 1)
+        assert not bound.recipe.public()["slots"][0]["replaceable"]
+        assert asset.id not in str(bound.recipe.public())
+        assert "never-import" not in str(bound.recipe)
+        monkeypatch.setattr(checkout, "verify_private_publication_asset", AsyncMock(
+            return_value=(None, MediaProbe(width=64, height=64, duration_seconds=2.5)),
+        ))
+        quote = await checkout.resolve_curated_checkout(session, bound, user_id=42, reader_assets={})
+        assert quote.quote.reserve.credits == Decimal("22")
+        with pytest.raises(HTTPException):
+            await checkout.resolve_curated_checkout(session, bound, user_id=42, reader_assets={"video_1": asset.id})
+        await repository.remove_from_feed(session, source.id, owner)
+        source.is_public_feed = True
+        await session.commit()
+        with pytest.raises(HTTPException):
+            await feed.load_feed(session, -source.id, 1)

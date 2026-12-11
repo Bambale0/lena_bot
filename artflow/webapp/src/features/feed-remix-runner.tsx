@@ -1,3 +1,4 @@
+import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Film, ImageIcon, LoaderCircle, Repeat2, UploadCloud, X } from "lucide-react";
@@ -202,6 +203,7 @@ function itemLooksVideo(item: FeedItem): boolean {
 }
 
 function FeedRemixRunnerPortal() {
+  const [happySource, setHappySource] = useState<number | null>(null);
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
   const previousBalance = useRef(balance);
   const [item, setItem] = useState<FeedItem | null>(null);
@@ -409,7 +411,8 @@ function FeedRemixRunnerPortal() {
 
   useLayoutEffect(() => {
     const unsubscribe = subscribePaymentAccessRevoked(actorId => {
-      if (activeScope.current?.actorId !== actorId) return;
+      if (!happySource && activeScope.current?.actorId !== actorId) return;
+      setHappySource(null);
       paymentAbort.current?.abort(); paymentCheckAbort.current?.abort();
       quoteRequestSequence.current++; openSequence.current++;
       activeScope.current = null;
@@ -417,7 +420,7 @@ function FeedRemixRunnerPortal() {
       resetForm(null);
     });
     return () => { unsubscribe(); paymentAbort.current?.abort(); paymentCheckAbort.current?.abort(); };
-  }, [cancelPending, resetForm]);
+  }, [cancelPending, resetForm, happySource]);
 
   const loadModels = useCallback(async () => {
     if (modelsLoading || (imageModels.length && videoModels.length)) return;
@@ -439,6 +442,12 @@ function FeedRemixRunnerPortal() {
       if (!detail?.item) return;
       const sequence = ++openSequence.current;
       activeScope.current = null;
+      setHappySource(detail.item.model === "happywan" ? detail.item.id : null);
+      if (detail.item.model === "happywan") {
+        setOpening(false);
+        setItem(null);
+        return;
+      }
       setOpening(true);
       resetForm(detail.item, null, detail.sourceMediaUrl);
       void loadModels();
@@ -560,6 +569,11 @@ function FeedRemixRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
+    if (happySource && previous && previous.actorId !== balance?.actorId) {
+      setHappySource(null);
+      cancelPending("Аккаунт изменился. Откройте повтор заново.");
+      return;
+    }
     if (!item) return;
     if (previous && (!balance || previous.actorId !== balance.actorId)) {
       paymentAbort.current?.abort(); paymentCheckAbort.current?.abort();
@@ -583,7 +597,7 @@ function FeedRemixRunnerPortal() {
       const current = liveQuoteRequest.current;
       if (current) void refreshQuote(current.id, current.body, current.key);
     }
-  }, [balance, item?.id, refreshQuote, cancelPending, resetForm, persistDraft]);
+  }, [balance, happySource, item?.id, refreshQuote, cancelPending, resetForm, persistDraft]);
 
   useEffect(() => {
     quoteRequestSequence.current++;
@@ -910,6 +924,10 @@ function FeedRemixRunnerPortal() {
     if (phase === "error") return "Проверь настройки и попробуй ещё раз";
     return "Добавь свои материалы, проверь стоимость и нажми «Запустить повтор».";
   }, [phase]);
+
+  if (happySource) return <HappyWanCuratedTrend key={happySource} id={-happySource} request={apiJson}
+    onClose={() => { setHappySource(null); cancelPending(); }}
+    onTask={task => { setHappySource(null); pendingRemix?.resolve(task); pendingRemix = null; }} />;
 
   return (
     <Sheet

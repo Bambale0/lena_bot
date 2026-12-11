@@ -69,6 +69,9 @@ async def load_bound_public_trend(
     private_canary: bool = False,
 ) -> BoundTrend:
     """The launch recheck must use lock=True in the wallet transaction."""
+    if trend_id < 0 and not private_canary:
+        from api.happywan_feed import load_feed
+        return await load_feed(session, trend_id, expected_revision, lock)
     parent = await _parent(session, trend_id, lock=lock)
     visible = (
         not parent.is_public and parent.status == PromptStatus.pending

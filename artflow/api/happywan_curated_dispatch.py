@@ -38,7 +38,7 @@ async def prepare_curated_dispatch(session, *, generation_id: int, user_id: int,
             await require_canary_trial(
                 session, generation_id=generation_id, owner_id=user_id, receipt=receipt, dispatching=True,
             )
-        else:
+        elif trend_id > 0:
             await _get_public_trend(session, trend_id)
         bound = await load_bound_public_trend(session, trend_id, expected_revision=revision, private_canary=canary)
         if not isinstance(receipt.get("publication_assets"), dict):

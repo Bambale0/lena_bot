@@ -130,6 +130,7 @@ test("runner open event restores selected source and explicit selection wins bef
     "@/components/ui/button": { Button: "button" }, "@/components/ui/sheet": { Sheet: "sheet" },
     "@/lib/telegram": {}, "@/lib/utils": utils,
     "@/lib/studio-balance": balance, "@/lib/topup-recovery": topup,
+    "@/features/happywan-curated-trend": { HappyWanCuratedTrend: "happywan" },
     "@/features/feed-repeat-references": references, "@/features/feed-repeat-payment": payment,
   }, "\nexports.Portal = FeedRemixRunnerPortal;");
   let rendered: any;

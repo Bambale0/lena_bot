@@ -43,7 +43,7 @@ def _root() -> Path:
 
 
 def _private_asset_path(trend_id: int, asset_id: str) -> Path:
-    if type(trend_id) is not int or trend_id < 1:
+    if type(trend_id) is not int or trend_id == 0:
         raise ValueError("Invalid publication identity")
     uuid = UUID(asset_id)
     if uuid.version != 4 or str(uuid) != asset_id:

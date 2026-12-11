@@ -275,7 +275,7 @@ function TrendRunnerPortal() {
   useEffect(() => {
     const resume = (event: Event) => {
       const detail = (event as CustomEvent<{ trend: number; generation: number }>).detail;
-      if (!detail || heldTrend.current || !Number.isSafeInteger(detail.trend) || detail.trend < 1 ||
+      if (!detail || heldTrend.current || !Number.isSafeInteger(detail.trend) || detail.trend === 0 ||
           !Number.isSafeInteger(detail.generation) || detail.generation < 1) return;
       resetRunner();
       setTrend(null);
