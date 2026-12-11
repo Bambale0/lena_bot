@@ -35,16 +35,10 @@ from aiogram.types import (
     Update,
     URLInputFile,
 )
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
-from sqlalchemy.exc import IntegrityError
-from starlette.exceptions import HTTPException as StarletteHTTPException
-
 from api import comet_fallback, nexus_image_adapter
 from api.comet_client import close_client, get_client
-from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog, router as happywan_fixed_media_router
+from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
+from api.happywan_fixed_media_routes import router as happywan_fixed_media_router
 from api.happywan_trend_admin import router as happywan_trend_admin_router
 from api.happywan_trend_public import router as happywan_trend_router
 from api.kie_webhook import (
@@ -57,7 +51,8 @@ from api.kie_webhook import (
 )
 from api.midjourney_service import MJButton, MJTaskResult
 from api.miniapp_auth import get_miniapp_user
-from api.miniapp_routes import WEB_TASK_PREFIX, is_web_task_id, router as miniapp_router
+from api.miniapp_routes import WEB_TASK_PREFIX, is_web_task_id
+from api.miniapp_routes import router as miniapp_router
 from api.music_service import (
     SUNO_VOICE_FAILED_STATUSES,
     SUNO_VOICE_STATUS_AWAITING_VERIFICATION,
@@ -134,35 +129,37 @@ from db.models import (
 from db.repeat_lookup import parse_input_params
 from db.seed import run_seed
 from db.session import AsyncSessionLocal
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from payments.cryptobot import verify_webhook_signature
-from payments.lava import (
-    cached_payment_url as lava_cached_payment_url,
-    exact_rub_minor as lava_exact_rub_minor,
-    extract_amount_minor as lava_extract_amount_minor,
-    extract_currency as lava_extract_currency,
-    extract_invoice_id as lava_extract_invoice_id,
-    extract_payment_url as lava_extract_payment_url,
-    get_invoice as lava_get_invoice,
-    is_paid_invoice as lava_is_paid_invoice,
-    is_success_webhook as lava_is_success_webhook,
-    webhook_contract_id as lava_webhook_contract_id,
-)
+from payments.lava import cached_payment_url as lava_cached_payment_url
+from payments.lava import exact_rub_minor as lava_exact_rub_minor
+from payments.lava import extract_amount_minor as lava_extract_amount_minor
+from payments.lava import extract_currency as lava_extract_currency
+from payments.lava import extract_invoice_id as lava_extract_invoice_id
+from payments.lava import extract_payment_url as lava_extract_payment_url
+from payments.lava import get_invoice as lava_get_invoice
+from payments.lava import is_paid_invoice as lava_is_paid_invoice
+from payments.lava import is_success_webhook as lava_is_success_webhook
+from payments.lava import webhook_contract_id as lava_webhook_contract_id
 from payments.tbank import verify_notification_token
-from payments.tribute import (
-    digital_product_for_id as tribute_digital_product_for_id,
-    digital_purchase_external_id as tribute_digital_purchase_external_id,
-    get_order_status as tribute_get_order_status,
-    verify_webhook_signature as tribute_verify_webhook_signature,
-    webhook_amount_minor as tribute_webhook_amount_minor,
-    webhook_amount_rub as tribute_webhook_amount_rub,
-    webhook_currency as tribute_webhook_currency,
-    webhook_order_uuid as tribute_webhook_order_uuid,
-    webhook_product_id as tribute_webhook_product_id,
-    webhook_purchase_id as tribute_webhook_purchase_id,
-    webhook_status as tribute_webhook_status,
-    webhook_telegram_user_id as tribute_webhook_telegram_user_id,
-    webhook_telegram_username as tribute_webhook_telegram_username,
-)
+from payments.tribute import digital_product_for_id as tribute_digital_product_for_id
+from payments.tribute import digital_purchase_external_id as tribute_digital_purchase_external_id
+from payments.tribute import get_order_status as tribute_get_order_status
+from payments.tribute import verify_webhook_signature as tribute_verify_webhook_signature
+from payments.tribute import webhook_amount_minor as tribute_webhook_amount_minor
+from payments.tribute import webhook_amount_rub as tribute_webhook_amount_rub
+from payments.tribute import webhook_currency as tribute_webhook_currency
+from payments.tribute import webhook_order_uuid as tribute_webhook_order_uuid
+from payments.tribute import webhook_product_id as tribute_webhook_product_id
+from payments.tribute import webhook_purchase_id as tribute_webhook_purchase_id
+from payments.tribute import webhook_status as tribute_webhook_status
+from payments.tribute import webhook_telegram_user_id as tribute_webhook_telegram_user_id
+from payments.tribute import webhook_telegram_username as tribute_webhook_telegram_username
+from sqlalchemy.exc import IntegrityError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
 
