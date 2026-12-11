@@ -35,6 +35,13 @@ from aiogram.types import (
     Update,
     URLInputFile,
 )
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import IntegrityError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
 from api import comet_fallback, nexus_image_adapter
 from api.comet_client import close_client, get_client
 from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
@@ -129,10 +136,6 @@ from db.models import (
 from db.repeat_lookup import parse_input_params
 from db.seed import run_seed
 from db.session import AsyncSessionLocal
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
 from payments.cryptobot import verify_webhook_signature
 from payments.lava import cached_payment_url as lava_cached_payment_url
 from payments.lava import exact_rub_minor as lava_exact_rub_minor
@@ -158,8 +161,6 @@ from payments.tribute import webhook_purchase_id as tribute_webhook_purchase_id
 from payments.tribute import webhook_status as tribute_webhook_status
 from payments.tribute import webhook_telegram_user_id as tribute_webhook_telegram_user_id
 from payments.tribute import webhook_telegram_username as tribute_webhook_telegram_username
-from sqlalchemy.exc import IntegrityError
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger(__name__)
 
@@ -869,7 +870,6 @@ neironych_video_reconcile_task: asyncio.Task | None = None
 neironych_video_reconcile_stop: asyncio.Event | None = None
 
 
-@asynccontextmanager
 async def _run_telegram_startup_step(operation, *, label: str, required: bool = True, attempts: int = 5) -> bool:
     """Retry transient Telegram API failures without a tight restart loop."""
     for attempt in range(1, attempts + 1):
@@ -886,7 +886,7 @@ async def _run_telegram_startup_step(operation, *, label: str, required: bool = 
                 if required:
                     raise
                 return False
-            delay = min(2 ** (attempt - 1), 16)
+            delay = min(2**attempt, 16)
             logger.warning(
                 "Telegram startup step failed; retrying: step=%s attempt=%s/%s delay_seconds=%s",
                 label,
@@ -899,6 +899,7 @@ async def _run_telegram_startup_step(operation, *, label: str, required: bool = 
     return False
 
 
+@asynccontextmanager
 async def lifespan(app: FastAPI):
     global bot, dp, redis_client, broadcast_scheduler_task, broadcast_scheduler_stop
     global music_reconcile_task, music_reconcile_stop

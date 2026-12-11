@@ -819,7 +819,7 @@ def test_production_lifespan_requires_redis_preflight_before_webhook():
 
     source = inspect.getsource(main.lifespan)
     assert "await require_neironych_video_redis_ready(redis_client)" in source
-    assert source.index("await require_neironych_video_redis_ready(redis_client)") < source.index("await bot.set_webhook(")
+    assert source.index("await require_neironych_video_redis_ready(redis_client)") < source.index("bot.set_webhook(")
 
 
 @pytest.mark.asyncio
