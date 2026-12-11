@@ -9,9 +9,10 @@ type Kind = "image" | "video" | "audio";
 type Slot = { id: string; kind: Kind; title: string; required: boolean; replaceable: boolean };
 type Prepared = {
   revision: number; owner_id: number; requires_confirmation: true;
+  options?: Record<string, string | number | boolean>;
   reader_assets?: Record<string, string>;
   trend: { title: string; preview_url?: string };
-  recipe: { duration: number | null; resolution: string; aspect_ratio: string | null; slots: Slot[] };
+  recipe: { scenario: string; generate_audio: boolean; duration: number | null; resolution: string; aspect_ratio: string | null; slots: Slot[] };
 };
 type Quote = {
   cost_credits: number; billable_seconds: number; reference_seconds: number; can_run: boolean; confirmation: string;
@@ -22,6 +23,7 @@ const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: "
 export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask }: {
   id: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
 }) {
+  const [options, setOptions] = useState<Record<string, string | number | boolean>>({});
   const [form, setForm] = useState<Prepared | null>(null);
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [quote, setQuote] = useState<Quote | null>(null);
@@ -37,6 +39,7 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     request<Prepared>(`${url}/prepare${query}`, { signal: controller.signal }).then(value => {
       if (!controller.signal.aborted && value.requires_confirmation) {
         setForm(value);
+        setOptions(value.options || {});
         setAssets(value.reader_assets || {});
       }
     }).catch(caught => {
@@ -79,7 +82,7 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
 
   function checkout(run: boolean) {
     if (!form || (run && !quote?.can_run)) return;
-    const body = { owner_id: form.owner_id, revision: form.revision, reader_assets: assets };
+    const body = { owner_id: form.owner_id, revision: form.revision, reader_assets: assets, ...(id < 0 ? { options } : {}) };
     if (!run) {
       return act("quote", async signal => {
         const value = await request<Quote>(`${url}/quote`, { method: "POST", body: JSON.stringify(body), signal });
@@ -107,13 +110,28 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     {form ? <div className="grid gap-3">
       {preview ? <video src={preview} controls muted playsInline preload="metadata" className="max-h-[42dvh] w-full rounded-lg" /> : null}
       <p className="text-sm">{form.recipe.resolution} · {form.recipe.duration ? `${form.recipe.duration} сек.` : "длительность исходного видео"}</p>
+      {id < 0 ? <fieldset disabled={busy || uncertain} className="grid gap-2 text-sm" onChange={() => setQuote(null)}>
+        <legend>Режим · {({ text: "По тексту", reference: "По материалам", edit: "Редактирование" } as Record<string, string>)[form.recipe.scenario]}</legend>
+        <label>Пожелания к ролику<textarea className="block w-full rounded border p-2" maxLength={500} defaultValue={String(options.personalization ?? "")}
+          onChange={e => setOptions({ ...options, personalization: e.target.value })} /></label>
+        <label>Разрешение <select defaultValue={String(options.resolution ?? form.recipe.resolution)} onChange={e => setOptions({ ...options, resolution: e.target.value })}>
+          {["480p", "720p", "1080p"].map(v => <option key={v}>{v}</option>)}</select></label>
+        {form.recipe.scenario !== "edit" ? <>
+          <label>Длительность, сек. <input type="number" min={2} max={45} defaultValue={Number(options.duration ?? form.recipe.duration ?? 5)}
+            onChange={e => setOptions({ ...options, duration: Number(e.target.value) })} /></label>
+          <label>Формат <select defaultValue={String(options.aspect_ratio ?? form.recipe.aspect_ratio ?? "adaptive")} onChange={e => setOptions({ ...options, aspect_ratio: e.target.value })}>
+            {["adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"].map(v => <option key={v}>{v}</option>)}</select></label>
+        </> : <p>Формат и длительность определяет исходное видео.</p>}
+        <label><input type="checkbox" defaultChecked={Boolean(options.generate_audio ?? form.recipe.generate_audio)}
+          onChange={e => setOptions({ ...options, generate_audio: e.target.checked })} /> Создать звук</label>
+      </fieldset> : null}
       {form.recipe.slots.map(slot => <div key={slot.id} className="grid gap-1 rounded-lg border p-3 text-sm">
         {slot.replaceable ? <label className="grid gap-1">{slot.title}{slot.required ? " · обязательно" : " · по желанию"}
           <input type="file" accept={allowed[slot.kind]} disabled={busy || uncertain}
             aria-label={`Загрузить: ${slot.title}`} onChange={event => {
               const file = event.target.files?.[0]; event.target.value = ""; if (file) void add(slot, file);
             }} />
-        </label> : <strong>{slot.title} · сохранён в тренде</strong>}
+        </label> : <strong>{slot.title} · {id < 0 ? "закреплено автором" : "сохранён в тренде"}</strong>}
         {assets[slot.id] ? <p>Материал добавлен</p> : null}
       </div>)}
       {quote ? <section aria-label="Подтверждение стоимости" className="grid gap-2 rounded-lg border p-3">

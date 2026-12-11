@@ -19,6 +19,7 @@ from db.models import (
     Generation,
     GenerationType,
     HappyWanIntent,
+    HappyWanFeedRevision,
     ModelCost,
     User,
 )
@@ -33,7 +34,7 @@ async def database():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(lambda sync: Base.metadata.create_all(
-            sync, tables=[model.__table__ for model in (User, Generation, ModelCost, CreditLedgerEntry, HappyWanIntent)],
+            sync, tables=[model.__table__ for model in (User, Generation, ModelCost, CreditLedgerEntry, HappyWanIntent, HappyWanFeedRevision)],
         ))
     sessions = async_sessionmaker(engine, expire_on_commit=False)
     async with sessions() as session:
@@ -317,3 +318,57 @@ async def test_canary_can_only_debit_explicit_fixture_wallet_once(database, monk
         await session.rollback()
         assert await session.scalar(select(func.count()).select_from(Generation)) == 1
         assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 2
+
+
+@pytest.mark.asyncio
+async def test_public_feed_consent_quote_revoke_and_duplicate(database, monkeypatch):
+    import json
+    from api import happywan_trend_public as public
+    from api.happywan_feed import permissions
+    from db.models import GenerationStatus
+
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(public, "happywan_is_open", AsyncMock(return_value=True))
+    monkeypatch.setattr(public, "_asset_secret", lambda: b"test-only-secret")
+    sessions, owner = database
+    async with sessions() as session:
+        author = await session.get(User, owner)
+        reader = User(tg_id=70232, referral_code="reader", credits=100)
+        source = Generation(user_id=owner, model="happywan", gen_type=GenerationType.video,
+                            status=GenerationStatus.done, prompt="hidden", credits_spent=12,
+                            result_url="https://example.test/output", is_public_feed=True,
+                            input_params=json.dumps({"happywan_recipe": {**REQUEST, "model": "happywan"}}))
+        session.add_all([source, reader])
+        await session.commit()
+        key = -source.id
+        with pytest.raises(HTTPException):
+            await public.prepare_happywan_trend(key, session, reader)
+        with pytest.raises(HTTPException):
+            await permissions(session, source.id, reader, revision=0, consent=True)
+        await permissions(session, source.id, author, revision=0, consent=True)
+        opened = await public.prepare_happywan_trend(key, session, reader)
+        assert "bird" not in str(opened) and reader.credits == 100
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 0
+        body = public.CheckoutBody(owner_id=reader.id, revision=1, options={"personalization": "snow"})
+        price = await public.quote_happywan_trend(key, body, session, reader)
+        assert reader.credits == 100 and price["cost_credits"] == 12
+        run = public.ConfirmBody(**body.model_dump(), confirmation=price["confirmation"])
+        changed = run.model_copy(update={"options": public.FeedOptions(personalization="rain")})
+        with pytest.raises(HTTPException):
+            await public.admit_happywan_trend(key, changed, session, reader, surface="web")
+        first = await public.admit_happywan_trend(key, run, session, reader, surface="web")
+        assert "bird" not in str(first) and "snow" not in str(first)
+        job = await session.get(Generation, first["task"]["id"])
+        assert job.source_feed_gen_id == source.id and reader.credits == 88
+        restored = await public.prepare_happywan_trend(key, session, reader, from_generation=job.id)
+        assert restored["options"]["personalization"] == "snow" and "bird" not in str(restored)
+        with pytest.raises(HTTPException):
+            await public.prepare_happywan_trend(key, session, author, from_generation=job.id)
+        second = await public.quote_happywan_trend(key, body, session, reader)
+        await permissions(session, source.id, author, revision=1, consent=False)
+        stale = run.model_copy(update={"confirmation": second["confirmation"]})
+        with pytest.raises(HTTPException):
+            await public.admit_happywan_trend(key, stale, session, reader, surface="web")
+        replay = await public.admit_happywan_trend(key, run, session, reader, surface="web")
+        assert replay["replayed"] and replay["task"]["id"] == job.id and reader.credits == 88
+        assert await session.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 1

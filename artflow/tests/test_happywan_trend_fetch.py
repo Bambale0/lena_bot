@@ -22,7 +22,7 @@ def test_supplier_fetch_capability_expires():
 
 
 @pytest.mark.parametrize("changes", [
-    {"generation_id": 13}, {"trend_id": 50}, {"revision": 4},
+    {"generation_id": 13}, {"trend_id": 50}, {"trend_id": -49}, {"revision": 4},
     {"asset_id": str(uuid4())}, {"digest": "b" * 64},
 ])
 def test_one_signed_media_cannot_be_substituted_for_another(changes):

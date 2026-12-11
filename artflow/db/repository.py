@@ -2922,16 +2922,31 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
     return gen
 
 
+async def revoke_feed_repeat(session: AsyncSession, gen_id: int) -> None:
+    # The update holds the source lock until commit. Re-sharing must never
+    # reactivate an older consent or an outstanding confirmation.
+    from db.models import HappyWanFeedRevision
+
+    latest = await session.scalar(select(HappyWanFeedRevision).where(
+        HappyWanFeedRevision.generation_id == gen_id,
+    ).order_by(HappyWanFeedRevision.revision.desc()).limit(1))
+    if latest and latest.recipe:
+        session.add(HappyWanFeedRevision(generation_id=gen_id, owner_id=latest.owner_id,
+                                         revision=latest.revision + 1, recipe=None, grants={}))
+
+
 async def remove_from_feed(session: AsyncSession, gen_id: int, user_id: int) -> Generation | None:
-    await session.execute(
+    removed = await session.execute(
         update(Generation)
         .where(
             Generation.id == gen_id,
             Generation.user_id == user_id,
             Generation.is_public_feed.is_(True),
         )
-        .values(is_public_feed=False)
+        .values(is_public_feed=False).returning(Generation.id)
     )
+    if removed.scalar_one_or_none() is not None:
+        await revoke_feed_repeat(session, gen_id)
     await session.commit()
     return await get_generation_by_id(session, gen_id)
 

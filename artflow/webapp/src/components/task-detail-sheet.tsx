@@ -20,6 +20,7 @@ import {
 import { openExternalUrl } from "@/lib/telegram";
 
 interface TaskDetailSheetProps {
+  feedPermissions?: React.ReactNode;
   confirmPublicActions?: boolean;
   task: GenerationTask | null;
   open: boolean;
@@ -49,6 +50,7 @@ function TaskDetailSheet({
   busy,
   onOpenChange,
   onRefresh,
+  feedPermissions,
   onShare,
   onToggleLibrary,
   onReuse,
@@ -143,6 +145,7 @@ function TaskDetailSheet({
           </div>
         )}
 
+        {feedPermissions}
         <div className="flex flex-wrap items-center gap-1">
           <Badge variant={statusVariant(task)}>{generationStatusLabel(task.status)}</Badge>
           <Badge variant="outline">{task.gen_type}</Badge>
@@ -176,6 +179,10 @@ function TaskDetailSheet({
           </dl>
         </details>
 
+        {task.model === "happywan" && task.source_feed_gen_id ? <Button type="button" variant="outline" onClick={() => {
+          onOpenChange(false);
+          reopenCuratedHappyWan(-task.source_feed_gen_id!, task.id);
+        }}>Повторить из ленты</Button> : null}
         {task.curated_trend_id ? <Button type="button" variant="outline" onClick={() => {
           onOpenChange(false);
           reopenCuratedHappyWan(task.curated_trend_id!, task.id);

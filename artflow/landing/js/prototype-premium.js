@@ -3522,6 +3522,7 @@ function renderLibrary() {
             ${Number(item.id) && openUrl && isImage ? `<button type="button" data-generation-action="animate" data-generation-id="${item.id}">Видео</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="share" data-generation-id="${item.id}">Ссылка</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="publish" data-generation-id="${item.id}">В ленту</button>` : ""}
+            ${Number(item.id) && item.isPublicFeed && item.model === "happywan" ? `<a href="/app?service=happywan&manage_feed=${Number(item.id)}">Настроить повторы</a>` : ""}
             ${Number(item.id) && item.isPublicFeed ? `<button type="button" data-generation-action="remove-feed" data-generation-id="${item.id}">Снять</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="share-library" data-generation-id="${item.id}">В библиотеку</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="remove-library" data-generation-id="${item.id}">Убрать</button>` : ""}
@@ -5180,6 +5181,13 @@ async function handleGenerationAction(action, generationId) {
   if (["repeat", "variant", "animate"].includes(action)) {
     const item = (state.history || []).find((entry) => String(entry.id) === String(generationId));
     if (!item) return;
+    if (action === "repeat" && item.model === "happywan") {
+      const query = item.sourceFeedGenId
+        ? "feed_generation=" + Number(item.sourceFeedGenId) + "&from_generation=" + Number(generationId)
+        : "repeat=" + Number(generationId);
+      location.assign("/app?service=happywan&" + query);
+      return;
+    }
     if (String(item.model || "").startsWith("kling-4.0/") && action !== "animate") {
       const repeatUrl = new URL('studio.html', window.location.href);
       repeatUrl.searchParams.set('type', 'video');
@@ -5350,6 +5358,10 @@ async function shareFeed(feedId) {
 
 async function remixFeed(feedId) {
   const item = state.examples.find((entry) => String(entry.id) === String(feedId));
+  if (item?.model === "happywan" && Number.isSafeInteger(Number(feedId))) {
+    location.assign("/app?service=happywan&feed_generation=" + Number(feedId));
+    return;
+  }
   const ref = primaryMediaUrl(item || {});
   const url = new URL('studio.html', window.location.href);
   url.searchParams.set('type', item?.type === "video" ? 'video' : 'image');

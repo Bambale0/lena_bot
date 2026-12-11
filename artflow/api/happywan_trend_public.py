@@ -4,11 +4,12 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.happywan_canary_access import authorized_trend, canary_scope_for, private_trend
+from api.happywan_checkout import happywan_is_open
 from api.happywan_curated_checkout import resolve_curated_checkout
 from api.happywan_trend_quote import QuoteSnapshot, issue_quote_token
 from api.happywan_trend_recipe import SlotId
@@ -35,6 +36,17 @@ async def prepare_happywan_trend(
         response.headers["Vary"] = "Cookie, X-Telegram-Init-Data, X-Web-Auth-Token"
     # Browser open only restores the public form. It cannot measure media, ask
     # the supplier, obtain a quote or admit a job.
+    if trend_id < 0:
+        if not await happywan_is_open(session):
+            raise HTTPException(404, "HappyWan временно недоступен.")
+        bound = await load_bound_public_trend(session, trend_id)
+        return {
+            "trend": {"title": "Повтор из ленты HappyWan"}, "revision": bound.revision,
+            "owner_id": user.id, "requires_confirmation": True, "recipe": bound.recipe.public(),
+            **(await _restore_owned_inputs(
+                session, bound, owner_id=user.id, generation_id=from_generation, include_options=True,
+            ) if from_generation is not None else {}),
+        }
     trend, canary = await authorized_trend(session, user, trend_id)
     bound = await load_bound_public_trend(session, trend_id, private_canary=canary is not None)
     return {
@@ -49,7 +61,7 @@ async def prepare_happywan_trend(
     }
 
 
-async def _restore_owned_inputs(session, bound, *, owner_id: int, generation_id: int) -> dict:
+async def _restore_owned_inputs(session, bound, *, owner_id: int, generation_id: int, include_options=False) -> dict:
     generation = await session.get(Generation, generation_id)
     if generation is None or generation.user_id != owner_id or generation.model != "happywan":
         raise HTTPException(404, "Рецепт этого запуска не найден.")
@@ -74,10 +86,24 @@ async def _restore_owned_inputs(session, bound, *, owner_id: int, generation_id:
                 optional_gap.add(slot.kind)
             continue
         assets[slot.id] = handle
+    if include_options:
+        return {"reader_assets": assets, "options": FeedOptions.model_validate(
+            receipt.get("feed_options", {}),
+        ).model_dump(exclude_none=True)}
     return assets
 
 
+class FeedOptions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    personalization: str = Field(default="", max_length=500)
+    duration: int | None = Field(default=None, strict=True, ge=2, le=45)
+    resolution: str | None = Field(default=None, max_length=8)
+    aspect_ratio: str | None = Field(default=None, max_length=10)
+    generate_audio: bool | None = Field(default=None, strict=True)
+
+
 class CheckoutBody(BaseModel):
+    options: FeedOptions | None = None
     model_config = ConfigDict(extra="forbid")
     owner_id: int = Field(strict=True, gt=0)
     revision: int = Field(strict=True, gt=0)
@@ -86,9 +112,39 @@ class CheckoutBody(BaseModel):
     )
 
 
+def _personalize(bound, body):
+    if body.options is None:
+        return bound
+    from dataclasses import replace
+    from api.happywan_trend_recipe import TrendRecipe
+
+    if bound.trend_id >= 0:
+        raise HTTPException(422, "Этот рецепт нельзя изменить.")
+    data = bound.recipe.model_dump()
+    options = body.options.model_dump(exclude_none=True)
+    note = options.pop("personalization").strip()
+    if note:
+        data["prompt"] += "\n" + note
+    data["options"].update(options)
+    try:
+        return replace(bound, recipe=TrendRecipe.model_validate(data))
+    except ValueError:
+        raise HTTPException(422, "Проверь параметры повтора.") from None
+
+
+def _signed_inputs(body):
+    if body.options is None:
+        return body.reader_assets
+    return {**body.reader_assets, "$options": body.options.model_dump_json()}
+
+
 async def authorize_public_checkout(session, trend_id, user, submitted_owner_id, revision):
     if user.id != submitted_owner_id:
         raise HTTPException(409, "Аккаунт изменился. Открой тренд заново.")
+    if trend_id < 0:
+        if not await happywan_is_open(session):
+            raise HTTPException(404, "HappyWan временно недоступен.")
+        return await load_bound_public_trend(session, trend_id, expected_revision=revision), None
     _, canary = await authorized_trend(session, user, trend_id)
     bound = await load_bound_public_trend(
         session, trend_id, expected_revision=revision, private_canary=canary is not None,
@@ -132,7 +188,7 @@ async def quote_happywan_trend(
 ) -> dict:
     bound, canary = await authorize_public_checkout(session, trend_id, user, body.owner_id, body.revision)
     checkout = await resolve_curated_checkout(
-        session, bound, user_id=user.id, reader_assets=body.reader_assets, canary=canary,
+        session, _personalize(bound, body), user_id=user.id, reader_assets=body.reader_assets, canary=canary,
     )
     quote = checkout.quote
     return {
@@ -142,7 +198,7 @@ async def quote_happywan_trend(
         "reference_seconds": sum(quote.input_video_seconds),
         "can_run": Decimal(str(user.credits or 0)) >= quote.reserve.credits,
         "confirmation": issue_quote_token(_asset_secret(), QuoteSnapshot(
-            user.id, trend_id, bound.revision, body.reader_assets, quote.reserve.credits,
+            user.id, trend_id, bound.revision, _signed_inputs(body), quote.reserve.credits,
         )),
     }
 
@@ -156,7 +212,7 @@ def _confirmation_hash(body: ConfirmBody) -> str:
     import json
 
     return hashlib.sha256(json.dumps(
-        {"confirmation": body.confirmation, "slots": body.reader_assets},
+        {"confirmation": body.confirmation, "slots": _signed_inputs(body)},
         sort_keys=True, ensure_ascii=True, separators=(",", ":"),
     ).encode("ascii")).hexdigest()
 
@@ -211,18 +267,20 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         return {"task": _gen_out(previous).model_dump(mode="json"), "replayed": True}
     bound, canary = await authorize_public_checkout(session, trend_id, user, body.owner_id, body.revision)
     checkout = await resolve_curated_checkout(
-        session, bound, user_id=user.id, reader_assets=body.reader_assets, canary=canary,
+        session, _personalize(bound, body), user_id=user.id, reader_assets=body.reader_assets, canary=canary,
     )
     quote = checkout.quote
     try:
         intent_id = quote_token_intent(_asset_secret(), body.confirmation, QuoteSnapshot(
-            user.id, trend_id, bound.revision, body.reader_assets, quote.reserve.credits,
+            user.id, trend_id, bound.revision, _signed_inputs(body), quote.reserve.credits,
         ))
     except ValueError as exc:
         raise HTTPException(409, "Проверь актуальные материалы и цену и подтверди запуск заново.") from exc
 
     async def recheck():
-        if canary is not None:
+        if trend_id < 0:
+            original_category = None
+        elif canary is not None:
             if await canary_scope_for(session, user, trend_id) != canary:
                 raise HTTPException(403, "Тестовый доступ HappyWan недоступен.")
             await private_trend(session, trend_id)
@@ -234,7 +292,7 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         current = await load_bound_public_trend(
             session, trend_id, expected_revision=bound.revision, lock=True, private_canary=canary is not None,
         )
-        current_category = None if canary is not None else (await session.get(UserPrompt, trend_id)).trend_category_id
+        current_category = None if trend_id < 0 or canary is not None else (await session.get(UserPrompt, trend_id)).trend_category_id
         if original_category != current_category or current.recipe != bound.recipe or any(
             handle not in current.fixed_assets or current.fixed_assets[handle].digest != digest
             for handle, digest in checkout.publication_assets.items()
@@ -246,6 +304,8 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         confirmed_credits=quote.reserve.credits, surface=surface, max_active_generations=MAX_CONCURRENT,
         curated_receipt={
             "trend_id": trend_id, "revision": bound.revision, "confirmation_hash": _confirmation_hash(body),
+            **({"source_feed_gen_id": -trend_id, "feed_options": body.options.model_dump(exclude_none=True)
+                if body.options else {}} if trend_id < 0 else {}),
             "publication_assets": checkout.publication_assets,
             "reader_assets": dict(body.reader_assets),
             **({"canary_trial_id": str(canary.trial_id)} if canary is not None else {}),
@@ -253,3 +313,26 @@ async def admit_happywan_trend(trend_id: int, body: ConfirmBody, session, user, 
         recheck_curated_grants=recheck, canary=canary,
     )
     return {"task": _gen_out(generation).model_dump(mode="json"), "replayed": not created}
+
+
+@router.get("/feed/{generation_id}/permissions")
+async def read_permissions(generation_id: int, response: Response, session: AsyncSession = Depends(get_session),
+                           user: User = Depends(get_miniapp_user)):
+    from api.happywan_feed import permissions
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return await permissions(session, generation_id, user)
+
+
+@router.post("/feed/{generation_id}/permissions")
+async def change_permissions(generation_id: int, request: Request, revision: int = Form(...),
+                             owner_id: int = Form(...), consent: str = Form(...),
+                             session: AsyncSession = Depends(get_session), user: User = Depends(get_miniapp_user)):
+    from api.happywan_feed import permissions
+
+    actor = user
+    if actor.id != owner_id or consent not in ("grant", "revoke"):
+        raise HTTPException(409, "Проверь аккаунт и разрешение.")
+    form = await request.form()
+    fixed = [(key, value) for key, value in form.multi_items() if key not in ("revision", "owner_id", "consent")]
+    return await permissions(session, generation_id, actor, revision=revision, consent=consent == "grant", fixed=fixed)

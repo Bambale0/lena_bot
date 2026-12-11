@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.happywan_trend_public import (
@@ -61,3 +61,26 @@ async def web_happywan_trend_run(
     session: AsyncSession = Depends(get_session), user=Depends(get_web_user_or_none),
 ):
     return await admit_happywan_trend(trend_id, body, session, _require_account(user), surface="web")
+
+
+@router.get("/feed/{generation_id}/permissions")
+async def read_permissions(generation_id: int, response: Response, session: AsyncSession = Depends(get_session),
+                           user=Depends(get_web_user_or_none)):
+    from api.happywan_feed import permissions
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return await permissions(session, generation_id, _require_account(user))
+
+
+@router.post("/feed/{generation_id}/permissions")
+async def change_permissions(generation_id: int, request: Request, revision: int = Form(...),
+                             owner_id: int = Form(...), consent: str = Form(...),
+                             session: AsyncSession = Depends(get_session), user=Depends(get_web_user_or_none)):
+    from api.happywan_feed import permissions
+
+    actor = _require_account(user)
+    if actor.id != owner_id or consent not in ("grant", "revoke"):
+        raise HTTPException(409, "Проверь аккаунт и разрешение.")
+    form = await request.form()
+    fixed = [(key, value) for key, value in form.multi_items() if key not in ("revision", "owner_id", "consent")]
+    return await permissions(session, generation_id, actor, revision=revision, consent=consent == "grant", fixed=fixed)

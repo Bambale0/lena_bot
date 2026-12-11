@@ -1,3 +1,4 @@
+import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Film, ImageIcon, LoaderCircle, Repeat2, UploadCloud, X } from "lucide-react";
@@ -202,6 +203,7 @@ function itemLooksVideo(item: FeedItem): boolean {
 }
 
 function FeedRemixRunnerPortal() {
+  const [happySource, setHappySource] = useState<number | null>(null);
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
   const previousBalance = useRef(balance);
   const [item, setItem] = useState<FeedItem | null>(null);
@@ -439,6 +441,12 @@ function FeedRemixRunnerPortal() {
       if (!detail?.item) return;
       const sequence = ++openSequence.current;
       activeScope.current = null;
+      setHappySource(detail.item.model === "happywan" ? detail.item.id : null);
+      if (detail.item.model === "happywan") {
+        setOpening(false);
+        setItem(null);
+        return;
+      }
       setOpening(true);
       resetForm(detail.item, null, detail.sourceMediaUrl);
       void loadModels();
@@ -910,6 +918,10 @@ function FeedRemixRunnerPortal() {
     if (phase === "error") return "Проверь настройки и попробуй ещё раз";
     return "Добавь свои материалы, проверь стоимость и нажми «Запустить повтор».";
   }, [phase]);
+
+  if (happySource) return <HappyWanCuratedTrend key={happySource} id={-happySource} request={apiJson}
+    onClose={() => { setHappySource(null); cancelPending(); }}
+    onTask={task => { setHappySource(null); pendingRemix?.resolve(task); pendingRemix = null; }} />;
 
   return (
     <Sheet
