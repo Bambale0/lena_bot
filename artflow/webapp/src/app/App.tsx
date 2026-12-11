@@ -1481,9 +1481,7 @@ function App() {
         const initial = latestGenerationContext.current.drafts.video;
         const source = singleHappyWanPhoto(task);
         if (!source || latestActor.current !== owner) throw new Error("Этот результат недоступен.");
-        const happyWanInput = initial.model === HAPPYWAN && initial.happywan
-          && JSON.stringify(happyWanBody(initial.happywan)) !== JSON.stringify(happyWanBody(defaultHappyWan()));
-        if (latestOperations.current || photoQueue.hasPending() || initial.promptId !== null || hasDraftInput(initial) || happyWanInput) {
+        if (latestOperations.current || photoQueue.hasPending() || initial.promptId !== null || hasDraftInput(initial)) {
           throw new Error("Сначала завершите текущую работу в видеоредакторе. Черновик сохранён.");
         }
         const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(source));
