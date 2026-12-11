@@ -4,7 +4,17 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -116,7 +126,8 @@ def _personalize(bound, body):
     if body.options is None:
         return bound
     from dataclasses import replace
-    from api.happywan_trend_recipe import TrendRecipe
+
+    from api.happywan_feed import FeedRecipe
 
     if bound.trend_id >= 0:
         raise HTTPException(422, "Этот рецепт нельзя изменить.")
@@ -127,7 +138,7 @@ def _personalize(bound, body):
         data["prompt"] += "\n" + note
     data["options"].update(options)
     try:
-        return replace(bound, recipe=TrendRecipe.model_validate(data))
+        return replace(bound, recipe=FeedRecipe.model_validate(data))
     except ValueError:
         raise HTTPException(422, "Проверь параметры повтора.") from None
 

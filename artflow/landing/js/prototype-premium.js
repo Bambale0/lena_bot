@@ -1737,6 +1737,7 @@ function ensureMediaViewer() {
           <h2 id="media-viewer-title">Просмотр результата</h2>
         </div>
         <div class="media-viewer-actions">
+          <button class="button ghost" type="button" data-happy-repeat hidden>Повторить в HappyWan</button>
           <button class="button ghost" type="button" data-media-prev aria-label="Предыдущий файл">Назад</button>
           <button class="button ghost" type="button" data-media-next aria-label="Следующий файл">Дальше</button>
         </div>
@@ -1757,6 +1758,13 @@ function renderMediaViewer() {
   const prev = modal.querySelector("[data-media-prev]");
   const next = modal.querySelector("[data-media-next]");
   if (!current || !body) return;
+  const repeat = modal.querySelector("[data-happy-repeat]");
+  if (repeat) {
+    const matches = state.examples.filter((entry, index) => entry.model === "happywan" && mediaOriginalUrls(entry, index).includes(current));
+    repeat.hidden = matches.length !== 1;
+    if (repeat.hidden) delete repeat.dataset.remixFeed;
+    else repeat.dataset.remixFeed = String(matches[0].id);
+  }
   if (/\.(mp4|mov|webm)(\?|$)/i.test(current)) {
     body.innerHTML = `<video src="${escapeHtml(current)}" controls playsinline autoplay></video>`;
   } else {
@@ -4275,6 +4283,7 @@ function feedCard(item, index = 0, variant = "panel") {
     return `
       <article class="gallery-card feed-card feed-card-clean feed-pin-card">
         ${mediaHtml(item, index, { openUrls, openIndex: carouselIndex, eager: true, feedImage: true })}
+        ${id && item.model === "happywan" ? `<button class="feed-action-main" type="button" data-remix-feed="${escapeHtml(id)}">Повторить в HappyWan</button>` : ""}
       </article>
     `;
   }

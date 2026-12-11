@@ -4,8 +4,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from db.models import GenerationStatus
 from api.happywan_feed import source_recipe
+from db.models import GenerationStatus
 
 
 def source(**extra):
@@ -27,3 +27,10 @@ def test_projection():
 def test_no_implicit_grant(record, actor):
     with pytest.raises(HTTPException):
         source_recipe(record, actor)
+
+
+def test_compact_gallery_routes_to_native_repeat_without_prompt():
+    from api.web.feed import _compact_feed_payload
+
+    assert _compact_feed_payload({"id": 8, "model": "happywan", "prompt": "private",
+                                  "input_params": "secret"}) == {"id": 8, "model": "happywan"}

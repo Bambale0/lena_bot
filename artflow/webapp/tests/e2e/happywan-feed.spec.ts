@@ -47,6 +47,10 @@ test("HappyWan public feed does not launch on open and retries the same confirme
   expect(sent).toHaveLength(0);
   await dialog.getByRole("button", { name: "Подтвердить запуск" }).click();
   await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toBeVisible();
+  await page.reload();
+  await expect(dialog.getByLabel("Пожелания к ролику")).toHaveValue("Снег");
+  expect(sent).toHaveLength(1);
+  expect(quotes).toBe(1);
   await dialog.getByRole("button", { name: "Повторить отправку без второго списания" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("Задача №31");
   expect(sent).toHaveLength(2);
@@ -88,4 +92,30 @@ test("Telegram opens public HappyWan without calling the legacy paid trend route
   await expect(dialog.getByRole("button", { name: "Проверить цену" })).toBeDisabled();
   expect(opens).toBe(1);
   expect(paidCalls).toBe(0);
+});
+
+test("author explicitly grants and withdraws reuse independently of publication", async ({ page }) => {
+  const submitted: string[] = [];
+  await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({ body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: { id: 8 } }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: [{ key: "happywan" }] }));
+  await page.route("**/api/web/trends/feed/17/permissions", route => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { owner_id: 8, revision: 0,
+      active: false, recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image" }] } } });
+    submitted.push(route.request().postDataBuffer()!.toString());
+    return route.fulfill({ json: { revision: submitted.length, active: submitted.length === 1 } });
+  });
+  await page.goto("/app/?service=happywan&manage_feed=17");
+  await page.getByRole("button", { name: "Разрешить повтор" }).click();
+  expect(submitted).toHaveLength(0);
+  await page.getByLabel("Фото 1").setInputFiles({ name: "test.png", mimeType: "image/png", buffer: Buffer.from("fixture") });
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "Разрешить повтор" }).click();
+  await expect(page.getByText("Повтор разрешён.")).toBeVisible();
+  expect(submitted[0]).toContain("grant");
+  expect(submitted[0]).toContain("test.png");
+  await page.getByRole("button", { name: "Отозвать разрешение" }).click();
+  await expect(page.getByText("Разрешение отозвано.")).toBeVisible();
+  expect(submitted[1]).toContain("revoke");
+  expect(submitted[1]).not.toContain("test.png");
 });

@@ -33,6 +33,13 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
   const operation = useRef<AbortController | null>(null);
   const url = `/trends/${id}/happywan`;
 
+  function pendingKey(value: Prepared) {
+    return `apix:happywan-feed:${value.owner_id}:${id}:${value.revision}`;
+  }
+  function forgetPending(value: Prepared) {
+    try { sessionStorage.removeItem(pendingKey(value)); } catch { /* No persistent storage. */ }
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     const query = restoreFrom ? `?from_generation=${restoreFrom}` : "";
@@ -41,6 +48,15 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
         setForm(value);
         setOptions(value.options || {});
         setAssets(value.reader_assets || {});
+        if (id < 0) {
+          try {
+            const saved = JSON.parse(sessionStorage.getItem(pendingKey(value)) || "null");
+            if (saved?.quote?.confirmation && saved.quote.can_run && saved.assets && saved.options) {
+              setAssets(saved.assets); setOptions(saved.options); setQuote(saved.quote); setUncertain(true);
+              setError("Отправка не подтверждена. Проверьте историю или повторите ту же попытку.");
+            }
+          } catch { /* No prior attempt in this tab. */ }
+        }
       }
     }).catch(caught => {
       if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Не удалось открыть рецепт.");
@@ -60,7 +76,7 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
         setUncertain(true);
         setError("Не удалось получить подтверждение. Можно повторить отправку той же попытки: второго списания не будет.");
       } else {
-        if (phase === "run") { setUncertain(false); setQuote(null); }
+        if (phase === "run") { if (id < 0 && form) forgetPending(form); setUncertain(false); setQuote(null); }
         setError(caught instanceof Error ? caught.message : "Не удалось выполнить действие.");
       }
     } finally { if (!controller.signal.aborted) { operation.current = null; setStep("idle"); } }
@@ -92,10 +108,15 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     }
     const confirmation = quote!.confirmation;
     return act("run", async signal => {
+      if (id < 0) {
+        try { sessionStorage.setItem(pendingKey(form), JSON.stringify({ quote, assets, options })); }
+        catch { throw Object.assign(new Error("Не удалось сохранить подтверждение. Разрешите хранение данных вкладки."), { status: 409 }); }
+      }
       const result = await request<{ task: GenerationTask }>(`${url}/run`, {
         method: "POST", body: JSON.stringify({ ...body, confirmation }), signal,
       });
       if (!result.task?.id) throw new Error("Не получили номер задачи.");
+      if (id < 0) forgetPending(form);
       if (!signal.aborted) { setQuote(null); setUncertain(false); onTask(result.task); }
     });
   }

@@ -71,7 +71,10 @@ def _feed_payload(card, *, require_local: bool = True) -> dict | None:
 
 
 def _compact_feed_payload(payload: dict) -> dict:
-    return {key: payload[key] for key in COMPACT_FEED_KEYS if key in payload}
+    compact = {key: payload[key] for key in COMPACT_FEED_KEYS if key in payload}
+    if payload.get("model") == "happywan":
+        compact["model"] = "happywan"
+    return compact
 
 
 def _generation_result_urls(generation) -> list[str]:

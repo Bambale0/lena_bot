@@ -52,6 +52,8 @@ test("cookie web portal quotes before a single confirmed native HappyWan job", a
 
 test("signed-out browser cannot reach quote and existing Telegram auth is not faked", async ({ page }) => {
   let quote = 0;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
   await page.route("**/api/web/me", route => route.fulfill({ status: 401, json: { error: "login_required" } }));
   await page.route("**/api/web/generate/video/quote", route => { quote += 1; return route.abort(); });
   await page.goto("/app/?service=happywan");

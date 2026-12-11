@@ -227,7 +227,7 @@ async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, aut
     monkeypatch.setattr(happywan, "own_repeat_recipe", lambda *args: authorized)
     monkeypatch.setattr(happywan, "_curated_repeat_url", AsyncMock(return_value=None))
     await feed.cb_feed_use(call, object(), SimpleNamespace(id=1), state)
-    state.clear.assert_awaited_once()
+    state.clear.assert_not_awaited()
     state.set_state.assert_not_awaited()
     state.update_data.assert_not_awaited()
     if authorized:
@@ -239,9 +239,10 @@ async def test_happywan_feed_routes_without_legacy_repeat_state(monkeypatch, aut
 
 @pytest.mark.asyncio
 async def test_other_author_feed_only_opens_authorized_form(monkeypatch):
+    from fastapi import HTTPException
+
     from api import happywan_feed
     from core.config import settings
-    from fastapi import HTTPException
 
     monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://example.test")
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))

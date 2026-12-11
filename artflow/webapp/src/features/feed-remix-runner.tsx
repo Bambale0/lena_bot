@@ -411,7 +411,8 @@ function FeedRemixRunnerPortal() {
 
   useLayoutEffect(() => {
     const unsubscribe = subscribePaymentAccessRevoked(actorId => {
-      if (activeScope.current?.actorId !== actorId) return;
+      if (!happySource && activeScope.current?.actorId !== actorId) return;
+      setHappySource(null);
       paymentAbort.current?.abort(); paymentCheckAbort.current?.abort();
       quoteRequestSequence.current++; openSequence.current++;
       activeScope.current = null;
@@ -419,7 +420,7 @@ function FeedRemixRunnerPortal() {
       resetForm(null);
     });
     return () => { unsubscribe(); paymentAbort.current?.abort(); paymentCheckAbort.current?.abort(); };
-  }, [cancelPending, resetForm]);
+  }, [cancelPending, resetForm, happySource]);
 
   const loadModels = useCallback(async () => {
     if (modelsLoading || (imageModels.length && videoModels.length)) return;
@@ -568,6 +569,11 @@ function FeedRemixRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
+    if (happySource && previous && previous.actorId !== balance?.actorId) {
+      setHappySource(null);
+      cancelPending("Аккаунт изменился. Откройте повтор заново.");
+      return;
+    }
     if (!item) return;
     if (previous && (!balance || previous.actorId !== balance.actorId)) {
       paymentAbort.current?.abort(); paymentCheckAbort.current?.abort();
@@ -591,7 +597,7 @@ function FeedRemixRunnerPortal() {
       const current = liveQuoteRequest.current;
       if (current) void refreshQuote(current.id, current.body, current.key);
     }
-  }, [balance, item?.id, refreshQuote, cancelPending, resetForm, persistDraft]);
+  }, [balance, happySource, item?.id, refreshQuote, cancelPending, resetForm, persistDraft]);
 
   useEffect(() => {
     quoteRequestSequence.current++;

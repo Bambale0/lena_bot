@@ -413,7 +413,6 @@ async def cb_feed_use(
 
         from bot.handlers.happywan import with_repeat_entry
 
-        await state.clear()
         empty = InlineKeyboardMarkup(inline_keyboard=[])
         markup = await with_repeat_entry(empty, call, session, db_user, gen)
         if markup is empty:

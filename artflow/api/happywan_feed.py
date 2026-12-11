@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import HTTPException
+from pydantic import Field
 from sqlalchemy import select
 
 from api.happywan_checkout import HappyWanInput
@@ -18,6 +19,10 @@ from db.happywan_trend_repository import BoundTrend
 from db.models import Generation, GenerationStatus, HappyWanFeedRevision, HappyWanTrendAsset
 
 LABELS = {"image": "Фото", "video": "Видео", "audio": "Аудио"}
+
+
+class FeedRecipe(TrendRecipe):
+    prompt: str = Field(strict=True, min_length=1, max_length=20_000)
 
 
 def source_recipe(gen, actor):
@@ -37,7 +42,7 @@ def source_recipe(gen, actor):
             refs = getattr(options, kind + "_urls")
             slots.extend(Slot(id=f"{kind}_{i}", kind=kind, title=f"{title} {i}") for i in range(1, len(refs) + 1))
             refs.clear()
-        return TrendRecipe(prompt=raw["prompt"], options=options, slots=tuple(slots))
+        return FeedRecipe(prompt=raw["prompt"], options=options, slots=tuple(slots))
     except (ValueError, KeyError):
         raise HTTPException(409, "Исходный рецепт недоступен.") from None
 
@@ -63,7 +68,7 @@ async def load_feed(session, source, expected_revision=None, lock=False):
     if expected_revision is not None and row.revision != expected_revision:
         raise HTTPException(409, "Условия повтора изменились. Открой работу заново.")
     try:
-        recipe = TrendRecipe.model_validate(row.recipe)
+        recipe = FeedRecipe.model_validate(row.recipe)
         assets = {}
         for slot in recipe.slots:
             handle = slot.fixed_publication_asset
@@ -113,7 +118,7 @@ async def permissions(session, generation_id, user, *, revision=None, consent=Fa
                     raise HTTPException(422, "Не удалось проверить файл для этой позиции.") from None
                 grants[asset.id] = {**asdict(asset), "kind": slot.kind}
                 slots[name] = slot.model_copy(update={"fixed_publication_asset": asset.id})
-            recipe = TrendRecipe(prompt=original.prompt, options=original.options, slots=tuple(slots.values()))
+            recipe = FeedRecipe(prompt=original.prompt, options=original.options, slots=tuple(slots.values()))
         session.add(HappyWanFeedRevision(
             generation_id=generation_id, revision=current + 1, owner_id=user.id,
             recipe=recipe.model_dump(mode="json") if recipe else None, grants=grants,
