@@ -179,7 +179,7 @@ def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | 
     return draft, prompt_text
 
 
-async def _curated_repeat_bound(session, db_user, generation):
+async def _curated_repeat_bound(session, db_user, generation, *, public_only=False):
     """Resolve only a currently public recipe or a receipt owned by the viewer."""
     from api.happywan_canary_access import authorized_trend
     from api.happywan_feed import load_feed
@@ -187,7 +187,9 @@ async def _curated_repeat_bound(session, db_user, generation):
 
     if generation is None or generation.model != "happywan" or not await happywan_is_open(session):
         return None
-    if getattr(generation, "is_public_feed", False):
+    if public_only:
+        if not getattr(generation, "is_public_feed", False):
+            return None
         try:
             return await load_feed(session, -generation.id)
         except HTTPException:
@@ -227,10 +229,14 @@ async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContex
         return
     from api.happywan_trend_public import _restore_owned_inputs
 
-    restored = await _restore_owned_inputs(
-        session, bound, owner_id=db_user.id, generation_id=generation.id,
-        include_options=bound.trend_id < 0,
-    )
+    try:
+        restored = await _restore_owned_inputs(
+            session, bound, owner_id=db_user.id, generation_id=generation.id,
+            include_options=bound.trend_id < 0,
+        )
+    except (HTTPException, ValueError):
+        await call.answer("Рецепт HappyWan недоступен. Открой исходную работу заново.", show_alert=True)
+        return
     if bound.trend_id > 0:
         restored = {"reader_assets": restored}
     await _start_curated(call, state, db_user, bound, restored=restored)
@@ -243,8 +249,8 @@ async def repeat_feed_generation(call: CallbackQuery, session, state: FSMContext
         return
     # Public replay always respects the current publication revision. Private
     # author inputs may only be restored through the owner's history.
-    bound = await _curated_repeat_bound(session, db_user, generation)
-    if bound is not None and bound.trend_id < 0:
+    bound = await _curated_repeat_bound(session, db_user, generation, public_only=True)
+    if bound is not None:
         await _start_curated(call, state, db_user, bound)
         return
     if own_repeat_recipe(generation, db_user.id):
@@ -259,13 +265,15 @@ async def with_repeat_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, s
             or getattr(getattr(call.message, "chat", None), "type", None) != ChatType.PRIVATE
             or not await happywan_is_open(session)):
         return markup
+    public = bool(getattr(generation, "is_public_feed", False))
     if own_repeat_recipe(generation, db_user.id):
+        prefix = "hw:feed:" if public else "hw:repeat:"
         return add_entry(markup, InlineKeyboardButton(
-            text="HappyWan · Повторить", callback_data=f"hw:feed:{generation.id}",
+            text="HappyWan · Повторить", callback_data=f"{prefix}{generation.id}",
         ))
-    bound = await _curated_repeat_bound(session, db_user, generation)
+    bound = await _curated_repeat_bound(session, db_user, generation, public_only=public)
     if bound is not None:
-        prefix = "hw:feed:" if getattr(generation, "is_public_feed", False) else "hw:repeat:"
+        prefix = "hw:feed:" if public else "hw:repeat:"
         return add_entry(markup, InlineKeyboardButton(
             text="HappyWan · Повторить", callback_data=f"{prefix}{generation.id}",
         ))
@@ -417,7 +425,8 @@ async def curated_action(call: CallbackQuery, session, db_user, state: FSMContex
         await message.answer(f'HappyWan №{result["task"]["id"]} в очереди. Бот пришлёт ролик по готовности.')
         return
     if choice == "hwc:settings":
-        await _show_curated(message, data)
+        await _update(state)
+        await _show_curated(message, await state.get_data())
         return
     if choice == "hwc:clear":
         await _update(state, reader_assets={})

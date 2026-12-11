@@ -545,6 +545,11 @@ async def cb_feed_again(
 
     gen_id = int(call.data.split(":")[2])  # type: ignore[union-attr]
     gen = await repo.get_generation_by_id(session, gen_id)
+    if gen is not None and gen.model == "happywan":
+        from bot.handlers.happywan import repeat_owned_generation
+
+        await repeat_owned_generation(call, session, state, gen, db_user)
+        return
     if not gen or gen.user_id != db_user.id or not gen.prompt:
         await call.answer("Генерация не найдена", show_alert=True)
         return
@@ -652,6 +657,14 @@ async def cb_feed_remix(
         own_gen = await repo.get_generation_by_id(session, gen_id)
         if own_gen is not None and own_gen.user_id == db_user.id:
             gen = own_gen
+    if gen is not None and gen.model == "happywan":
+        from bot.handlers.happywan import repeat_feed_generation, repeat_owned_generation
+
+        if getattr(gen, "is_public_feed", False):
+            await repeat_feed_generation(call, session, state, gen, db_user)
+        else:
+            await repeat_owned_generation(call, session, state, gen, db_user)
+        return
     if (
         not gen or not gen.result_url
         or gen.gen_type != GenerationType.image
