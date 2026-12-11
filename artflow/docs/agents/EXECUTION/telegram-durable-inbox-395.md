@@ -19,3 +19,9 @@ Baseline: APIX main df13a4967df95e20c0db50054b78aa0f8408b761. The original imple
 ## Local verification
 
 PostgreSQL 16.2 applied the full migration chain to 064. Eight concurrent inserts produced one receipt, and eight concurrent claim attempts produced one claimant. A duplicate after completion was rejected by the existing receipt. The live database check exposed a second import cycle on first use; the inbox now uses the shared engine module without importing API route setup. Ruff and 20 targeted tests passed after this change.
+
+## Webhook integration
+
+`TELEGRAM_WEBHOOK_INBOX_ENABLED` defaults to false. When enabled on the existing single-worker deployment, the webhook persists non-payment updates before returning 200 and acknowledges duplicate receipts without submitting them again. Persistence failures return 503. Pre-checkout and successful-payment updates retain the immediate dispatch path, outside the queue. A shutdown interrupts prolonged dispatch after a five-second drain window. Its processing receipt is recovered as unknown after the lease expires.
+
+An ASGI integration test exercised a stored callback, a blocked worker, concurrent pre-checkout dispatch, a duplicate callback and final completion. A separate test verified 503 on persistence failure. Activation still requires a rollout procedure for old dedupe receipts, limits on receipt retention, and review of unknown-outcome recovery. A per-chat parallel-worker design would require additional ordering controls.

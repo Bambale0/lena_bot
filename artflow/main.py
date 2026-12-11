@@ -123,6 +123,7 @@ from core.neironych_video_poll_gate import require_neironych_video_redis_ready
 from core.neironych_video_reconcile_scheduler import run_neironych_video_reconcile_scheduler
 from core.provider_errors import known_generation_user_error
 from core.provider_logging import callback_anomaly, safe_identifier
+from core.telegram_update_inbox import enqueue_telegram_update, run_telegram_update_worker
 from db import repository as repo
 from db.models import (
     Generation,
@@ -1000,7 +1001,25 @@ async def lifespan(app: FastAPI):
     kling4_stop = asyncio.Event()
     kling4_task = asyncio.create_task(run_kling4_recovery(kling4_stop))
 
-    yield
+    inbox_stop = asyncio.Event()
+    inbox_task = None
+    if settings.TELEGRAM_WEBHOOK_INBOX_ENABLED:
+        inbox_task = asyncio.create_task(
+            run_telegram_update_worker(
+                inbox_stop,
+                bot_name=_telegram_inbox_bot_name(),
+                dispatch=_dispatch_saved_telegram_update,
+            )
+        )
+    try:
+        yield
+    finally:
+        if inbox_task is not None:
+            inbox_stop.set()
+            try:
+                await asyncio.wait_for(inbox_task, timeout=5)
+            except TimeoutError:
+                logger.warning("Telegram inbox worker interrupted during shutdown")
 
     kling4_stop.set()
     await kling4_task
@@ -1212,7 +1231,7 @@ async def upload_file(
 
 # ── Telegram Webhook ──────────────────────────────────────────────────────────
 
-async def _process_telegram_update(update: Update) -> None:
+async def _process_telegram_update(update: Update) -> tuple[str, str | None]:
     try:
         await dp.feed_update(bot, update)  # type: ignore[arg-type]
     except TelegramForbiddenError:
@@ -1220,11 +1239,13 @@ async def _process_telegram_update(update: Update) -> None:
             "Ignoring Telegram webhook update for unavailable chat update_id=%s",
             update.update_id,
         )
+        return "failed", "telegram_forbidden"
     except TelegramEntityTooLarge:
         logger.warning(
             "Ignoring oversized Telegram webhook update update_id=%s",
             update.update_id,
         )
+        return "failed", "telegram_entity_too_large"
     except TelegramBadRequest as exc:
         if is_benign_telegram_error(exc):
             logger.debug(
@@ -1232,12 +1253,13 @@ async def _process_telegram_update(update: Update) -> None:
                 update.update_id,
                 type(exc).__name__,
             )
-            return
+            return "completed", None
         logger.warning(
             "Telegram webhook terminal bad request update_id=%s error_type=%s",
             update.update_id,
             type(exc).__name__,
         )
+        return "failed", "telegram_bad_request"
     except Exception as exc:
         logger.warning(
             "Telegram webhook update processing failed update_id=%s error_type=%s",
@@ -1245,6 +1267,15 @@ async def _process_telegram_update(update: Update) -> None:
             type(exc).__name__,
         )
         raise
+    return "completed", None
+
+
+def _telegram_inbox_bot_name() -> str:
+    return settings.BOT_USERNAME.strip().lstrip("@").lower()
+
+
+async def _dispatch_saved_telegram_update(payload: dict) -> tuple[str, str | None]:
+    return await _process_telegram_update(Update.model_validate(payload))
 
 
 @app.post(settings.WEBHOOK_PATH)
@@ -1257,8 +1288,32 @@ async def telegram_webhook(
     body = await request.json()
     update = Update.model_validate(body)
     received_at = time.monotonic()
-    claim_state, claim_token = await _claim_telegram_update(update.update_id)
     kind = _telegram_receipt_kind(update)
+    if settings.TELEGRAM_WEBHOOK_INBOX_ENABLED and kind not in {"pre_checkout", "payment"}:
+        try:
+            inserted = await enqueue_telegram_update(
+                bot_name=_telegram_inbox_bot_name(),
+                update_id=update.update_id,
+                payload=update.model_dump(mode="json", exclude_none=True),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Telegram webhook inbox_unavailable kind=%s update_id=%s error_type=%s",
+                kind,
+                update.update_id,
+                type(exc).__name__,
+            )
+            raise HTTPException(status_code=503, detail="Telegram update persistence unavailable") from exc
+        logger.info(
+            "Telegram webhook inbox_ack kind=%s update_id=%s inserted=%s elapsed_ms=%.1f",
+            kind,
+            update.update_id,
+            inserted,
+            (time.monotonic() - received_at) * 1000,
+        )
+        return {"ok": True}
+
+    claim_state, claim_token = await _claim_telegram_update(update.update_id)
     if claim_state == "done":
         logger.info("Telegram webhook duplicate_completed kind=%s update_id=%s", kind, update.update_id)
         return {"ok": True}

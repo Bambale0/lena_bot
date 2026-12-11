@@ -130,3 +130,92 @@ async def test_concurrent_workers_claim_one_saved_update_once(inbox_store):
 
     assert [claim["update_id"] for claim in claims if claim is not None] == [46]
     assert (await _row(inbox_store, "apix", 46)).attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_webhook_acknowledges_saved_callback_and_precheckout_bypasses_blocked_worker(
+    inbox_store, monkeypatch
+):
+    from httpx import ASGITransport, AsyncClient
+
+    import main
+
+    monkeypatch.setattr(main.settings, "TELEGRAM_WEBHOOK_INBOX_ENABLED", True)
+    monkeypatch.setattr(main, "redis_client", None)
+    monkeypatch.setattr(main, "_recent_telegram_updates", {})
+    monkeypatch.setattr(main, "_processing_telegram_updates", {})
+    callback_started = asyncio.Event()
+    release_callback = asyncio.Event()
+    received = []
+
+    async def dispatch(update):
+        received.append(update.update_id)
+        if update.callback_query is not None:
+            callback_started.set()
+            await release_callback.wait()
+        return "completed", None
+
+    monkeypatch.setattr(main, "_process_telegram_update", dispatch)
+    actor = {"id": 42, "first_name": "Test", "is_bot": False}
+    callback = {
+        "update_id": 101,
+        "callback_query": {"id": "test-callback", "from": actor, "chat_instance": "test", "data": "test"},
+    }
+    pre_checkout = {
+        "update_id": 102,
+        "pre_checkout_query": {
+            "id": "test-pre-checkout",
+            "from": actor,
+            "currency": "XTR",
+            "total_amount": 1,
+            "invoice_payload": "test",
+        },
+    }
+    headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
+    bot_name = main._telegram_inbox_bot_name()
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json=callback)
+        assert response.status_code == 200
+        assert (await _row(inbox_store, bot_name, 101)).status == "pending"
+        assert not received
+
+        stop = asyncio.Event()
+        worker = asyncio.create_task(inbox.run_telegram_update_worker(
+            stop, bot_name=bot_name, dispatch=main._dispatch_saved_telegram_update, poll_seconds=0.01
+        ))
+        try:
+            await asyncio.wait_for(callback_started.wait(), timeout=2)
+            duplicate = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json=callback)
+            assert duplicate.status_code == 200
+            payment_response = await asyncio.wait_for(
+                client.post(main.settings.WEBHOOK_PATH, headers=headers, json=pre_checkout), timeout=1
+            )
+            assert payment_response.status_code == 200
+            assert received == [101, 102]
+            assert await _row(inbox_store, bot_name, 102) is None
+        finally:
+            stop.set()
+            release_callback.set()
+            await asyncio.wait_for(worker, timeout=2)
+
+    assert (await _row(inbox_store, bot_name, 101)).status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_webhook_retries_when_inbox_persistence_fails(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from httpx import ASGITransport, AsyncClient
+
+    import main
+
+    monkeypatch.setattr(main.settings, "TELEGRAM_WEBHOOK_INBOX_ENABLED", True)
+    monkeypatch.setattr(main, "enqueue_telegram_update", AsyncMock(side_effect=OSError))
+    dispatch = AsyncMock()
+    monkeypatch.setattr(main, "_process_telegram_update", dispatch)
+    headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json={"update_id": 103})
+
+    assert response.status_code == 503
+    dispatch.assert_not_awaited()
