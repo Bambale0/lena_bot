@@ -23,8 +23,8 @@ from aiogram.exceptions import (
     TelegramBadRequest,
     TelegramEntityTooLarge,
     TelegramForbiddenError,
-    TelegramRetryAfter,
     TelegramNetworkError,
+    TelegramRetryAfter,
 )
 from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import (
