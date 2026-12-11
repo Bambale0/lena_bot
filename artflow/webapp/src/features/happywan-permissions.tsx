@@ -44,12 +44,12 @@ export function HappyWanPermissions({ id, request }: { id: number; request: Requ
     }}>
       {state.active && <p>Сейчас закреплены материалы · {state.recipe.slots.filter(slot => slot.replaceable === false)
         .map(slot => slot.title).join(", ") || "нет"}. Новые условия заменят прежние.</p>}
-      <p>Промпт останется скрытым. Для пустых позиций зритель добавит свои файлы. Чтобы закрепить материал для всех повторов, загрузите его заново.</p>
+      <p>Публикация включает повтор оригинальной работы со своими материалами. Промпт и исходные файлы остаются закрытыми. Закрепить файл для повторов можно здесь, загрузив его заново.</p>
       {state.recipe.slots.map(slot => <label key={slot.id}>{slot.title}
         <input className="block w-full" disabled={busy} type="file" name={slot.id} accept={slot.kind + "/*"} />
       </label>)}
-      <label><input required disabled={busy} type="checkbox" /> Разрешаю повтор по моему сценарию и подтверждаю права на выбранные файлы.</label>
-      <Button disabled={busy} type="submit">{state.active ? "Заменить условия повтора" : "Разрешить повтор"}</Button>
+      <label><input required disabled={busy} type="checkbox" /> Подтверждаю права на новые файлы, которые закрепляю для повторов.</label>
+      <Button disabled={busy} type="submit">{state.active ? "Сохранить материалы" : "Включить повтор снова"}</Button>
       {state.active && <Button disabled={busy} type="button" variant="outline" onClick={() => void save(null)}>Отозвать разрешение</Button>}
     </form>}
     {message && <p role="status">{message}</p>}

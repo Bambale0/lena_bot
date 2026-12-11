@@ -13,6 +13,8 @@ def feed_card_kb(
     source: str = "feed",
     has_next: bool = True,
     can_delete: bool = False,
+    can_repeat: bool = True,
+    happywan: bool = False,
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -23,15 +25,17 @@ def feed_card_kb(
             callback_data=f"feed:next:{source}:{index + 1}" if has_next else f"feed:next:{source}:0",
         ),
     )
-    builder.row(
-        InlineKeyboardButton(
-            text="✨ Повторить со своим фото",
-            web_app=WebAppInfo(url=f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?remix={gen_id}"),
-        ),
-    )
-    builder.row(
-        InlineKeyboardButton(text="💬 Повторить в чате", callback_data=f"feed:use:{gen_id}"),
-    )
+    if can_repeat:
+        params = f"service=happywan&feed_generation={gen_id}&feed={gen_id}" if happywan else f"remix={gen_id}"
+        builder.row(
+            InlineKeyboardButton(
+                text="✨ Повторить со своими материалами" if happywan else "✨ Повторить со своим фото",
+                web_app=WebAppInfo(url=f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?{params}"),
+            ),
+        )
+        builder.row(
+            InlineKeyboardButton(text="💬 Повторить в чате", callback_data=f"feed:use:{gen_id}"),
+        )
     if can_delete:
         builder.row(
             InlineKeyboardButton(text="🗑 Удалить из ленты", callback_data=f"feed:remove:{gen_id}:{source}:{index}"),
