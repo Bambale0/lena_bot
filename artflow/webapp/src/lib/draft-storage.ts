@@ -1,4 +1,4 @@
-import { decodeHappyWan, HAPPYWAN } from "./happywan.ts";
+import { decodeHappyWan, defaultHappyWan, HAPPYWAN } from "./happywan.ts";
 import { isKling4 } from "./kling4.ts";
 import type { Kling4Options, Kling4Element } from "./kling4";
 import { referenceMaterials, selectGenerationInputs } from "./reference-selection.ts";
@@ -23,7 +23,10 @@ export function uploadStorageKey(owner: number): string {
 }
 
 export function hasDraftInput(draft: GenerationDraft): boolean {
-  return draft.promptId === null && Boolean(draft.prompt.trim() || (isKling4(draft.model) && draft.kling4 && Object.keys(draft.kling4).length) || referenceMaterials(draft).length || draft.videoUrl || draft.audioIds.length || draft.characterIds.length);
+  // Submission projection omits parked materials; draft detection must use editor state.
+  const happyWanInput = draft.model === HAPPYWAN && draft.happywan !== undefined
+    && JSON.stringify(decodeHappyWan(draft.happywan)) !== JSON.stringify(defaultHappyWan());
+  return draft.promptId === null && Boolean(draft.prompt.trim() || happyWanInput || (isKling4(draft.model) && draft.kling4 && Object.keys(draft.kling4).length) || referenceMaterials(draft).length || draft.videoUrl || draft.audioIds.length || draft.characterIds.length);
 }
 
 function safeMedia(value: unknown): value is string {
