@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 
 type Requester = <T>(path: string, init?: RequestInit) => Promise<T>;
 type State = { revision: number; owner_id: number; active: boolean;
-  recipe: { slots: { id: string; kind: string; title: string }[] } };
+  recipe: { slots: { id: string; kind: string; title: string; replaceable: boolean }[] } };
 
 export function HappyWanPermissions({ id, request }: { id: number; request: Requester }) {
   const [state, setState] = useState<State | null>(null);
@@ -42,6 +42,8 @@ export function HappyWanPermissions({ id, request }: { id: number; request: Requ
     {state && <form key={state.revision} className="grid gap-2" onSubmit={event => {
       event.preventDefault(); void save(event.currentTarget);
     }}>
+      {state.active && <p>Сейчас закреплены материалы · {state.recipe.slots.filter(slot => slot.replaceable === false)
+        .map(slot => slot.title).join(", ") || "нет"}. Новые условия заменят прежние.</p>}
       <p>Промпт останется скрытым. Для пустых позиций зритель добавит свои файлы. Чтобы закрепить материал для всех повторов, загрузите его заново.</p>
       {state.recipe.slots.map(slot => <label key={slot.id}>{slot.title}
         <input className="block w-full" disabled={busy} type="file" name={slot.id} accept={slot.kind + "/*"} />

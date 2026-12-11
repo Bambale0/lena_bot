@@ -1,4 +1,4 @@
-"""Public HappyWan preparation and quote; P1 router not mounted yet."""
+"""Shared HappyWan checkout for curated trends and consented public feed posts."""
 from __future__ import annotations
 
 from decimal import Decimal

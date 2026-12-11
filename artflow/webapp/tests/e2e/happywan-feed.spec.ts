@@ -103,7 +103,8 @@ test("author explicitly grants and withdraws reuse independently of publication"
     if (route.request().method() === "GET") return route.fulfill({ json: { owner_id: 8, revision: 0,
       active: false, recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image" }] } } });
     submitted.push(route.request().postDataBuffer()!.toString());
-    return route.fulfill({ json: { revision: submitted.length, active: submitted.length === 1 } });
+    return route.fulfill({ json: { revision: submitted.length, active: submitted.length === 1,
+      recipe: { slots: [{ id: "image_1", title: "Фото 1", kind: "image", replaceable: false }] } } });
   });
   await page.goto("/app/?service=happywan&manage_feed=17");
   await page.getByRole("button", { name: "Разрешить повтор" }).click();
@@ -112,6 +113,7 @@ test("author explicitly grants and withdraws reuse independently of publication"
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "Разрешить повтор" }).click();
   await expect(page.getByText("Повтор разрешён.")).toBeVisible();
+  await expect(page.getByText(/Сейчас закреплены материалы · Фото 1/)).toBeVisible();
   expect(submitted[0]).toContain("grant");
   expect(submitted[0]).toContain("test.png");
   await page.getByRole("button", { name: "Отозвать разрешение" }).click();

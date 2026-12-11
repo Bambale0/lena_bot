@@ -404,6 +404,8 @@ async def test_fixed_video_bound_to_feed_revision_and_real_quote(database, monke
         file = SimpleNamespace(filename="public.mp4", read=AsyncMock(return_value=b"test bytes"))
         await feed.permissions(session, source.id, author, revision=0, consent=True, fixed=[("video_1", file)])
         assert stage.await_args.kwargs["data"] == b"test bytes"
+        view = await feed.permissions(session, source.id, author)
+        assert not view["recipe"]["slots"][0]["replaceable"] and asset.id not in str(view)
         bound = await feed.load_feed(session, -source.id, 1)
         assert not bound.recipe.public()["slots"][0]["replaceable"]
         assert asset.id not in str(bound.recipe.public())

@@ -88,8 +88,9 @@ async def permissions(session, generation_id, user, *, revision=None, consent=Fa
         raise HTTPException(404, "Работа не найдена.")
     current = row.revision if row else 0
     if revision is None:
-        return {"revision": current, "owner_id": user.id, "active": bool(row and row.recipe and gen.is_public_feed),
-                "recipe": source_recipe(gen, user.id).public()}
+        active = bool(row and row.owner_id == user.id and row.recipe and gen.is_public_feed)
+        recipe = (await load_feed(session, -generation_id, current)).recipe if active else source_recipe(gen, user.id)
+        return {"revision": current, "owner_id": user.id, "active": active, "recipe": recipe.public()}
     if revision != current:
         raise HTTPException(409, "Обнови настройки публикации.")
     recipe, grants = None, {}
@@ -130,4 +131,5 @@ async def permissions(session, generation_id, user, *, revision=None, consent=Fa
         raise
     # A lost COMMIT response may already have published these objects.
     await session.commit()
-    return {"revision": current + 1, "active": bool(recipe)}
+    return {"revision": current + 1, "active": bool(recipe),
+            **({"recipe": recipe.public()} if recipe else {})}
