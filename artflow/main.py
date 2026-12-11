@@ -24,6 +24,7 @@ from aiogram.exceptions import (
     TelegramEntityTooLarge,
     TelegramForbiddenError,
     TelegramRetryAfter,
+    TelegramNetworkError,
 )
 from aiogram.fsm.storage.redis import RedisStorage
 from aiogram.types import (
@@ -916,6 +917,35 @@ neironych_video_reconcile_stop: asyncio.Event | None = None
 
 
 @asynccontextmanager
+async def _run_telegram_startup_step(operation, *, label: str, required: bool = True, attempts: int = 5) -> bool:
+    """Retry transient Telegram API failures without a tight restart loop."""
+    for attempt in range(1, attempts + 1):
+        try:
+            await operation()
+            return True
+        except (TelegramNetworkError, asyncio.TimeoutError, OSError):
+            if attempt == attempts:
+                logger.exception(
+                    "Telegram startup step failed after retries: step=%s required=%s",
+                    label,
+                    required,
+                )
+                if required:
+                    raise
+                return False
+            delay = min(2 ** (attempt - 1), 16)
+            logger.warning(
+                "Telegram startup step failed; retrying: step=%s attempt=%s/%s delay_seconds=%s",
+                label,
+                attempt,
+                attempts,
+                delay,
+                exc_info=True,
+            )
+            await asyncio.sleep(delay)
+    return False
+
+
 async def lifespan(app: FastAPI):
     global bot, dp, redis_client, broadcast_scheduler_task, broadcast_scheduler_stop
     global music_reconcile_task, music_reconcile_stop
@@ -944,7 +974,14 @@ async def lifespan(app: FastAPI):
         token=settings.BOT_TOKEN,
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
-    await _set_bot_commands(bot)
+    commands_ready = await _run_telegram_startup_step(
+        lambda: _set_bot_commands(bot),
+        label="set_bot_commands",
+        required=False,
+    )
+    if not commands_ready:
+        logger.error("Telegram bot commands/menu are temporarily unavailable; app will continue and retry in background")
+        asyncio.create_task(_retry_set_bot_commands(bot, 30))
     dp = create_dispatcher(storage)
 
     # Middlewares (порядок важен)
@@ -976,10 +1013,14 @@ async def lifespan(app: FastAPI):
 
     # Webhook
     webhook_url = f"{settings.WEBHOOK_URL}{settings.WEBHOOK_PATH}"
-    await bot.set_webhook(
-        url=webhook_url,
-        secret_token=settings.WEBHOOK_SECRET,
-        allowed_updates=dp.resolve_used_update_types(),
+    await _run_telegram_startup_step(
+        lambda: bot.set_webhook(
+            url=webhook_url,
+            secret_token=settings.WEBHOOK_SECRET,
+            allowed_updates=dp.resolve_used_update_types(),
+        ),
+        label="set_webhook",
+        required=True,
     )
     logger.info("Webhook set: %s", webhook_url)
 
