@@ -6,6 +6,7 @@ import logging
 import os
 import stat
 from io import BytesIO
+from pathlib import Path
 from uuid import uuid4
 
 from aiogram import Bot, F, Router
@@ -22,7 +23,7 @@ from api.happywan_checkout import (
     happywan_is_open,
     happywan_quote_response,
 )
-from api.kling4_assets import MAX_ASSET_BYTES, store_happywan_asset
+from api.kling4_assets import EXTENSIONS, MAX_ASSET_BYTES, store_happywan_asset
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
 from db import repository as repo
 from db.models import GenerationStatus, GenerationType
@@ -624,7 +625,7 @@ def _telegram_media(message: Message):
         filename, kind = getattr(media, "file_name", None) or ("audio.ogg" if message.voice else "audio.mp3"), "audio"
     elif message.document:
         media, filename = message.document, message.document.file_name or ""
-        kind = (message.document.mime_type or "").split("/", 1)[0]
+        kind = EXTENSIONS.get(Path(filename).suffix.lower(), (message.document.mime_type or "").split("/", 1)[0])
     else:
         return None
     return media, filename, kind
