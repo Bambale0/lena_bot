@@ -15,3 +15,7 @@ Baseline: APIX main df13a4967df95e20c0db50054b78aa0f8408b761. The original imple
 2. Connect webhook admission and worker lifecycle. Prove 200 after durable commit, 503 on a failed commit, and restart recovery. Preserve chat/FSM ordering and keep Telegram pre-checkout off the slow worker path.
 3. Prove safe handling of a crash after a paid provider call and retrying result delivery independently of generation. Define retention for receipt metadata and a procedure for unknown outcomes.
 4. Run all required CI jobs and verify exact-SHA production deployment, public health, webhook latency and ordinary-user /start. No production migration was run for storage preparation.
+
+## Local verification
+
+PostgreSQL 16.2 applied the full migration chain to 064. Eight concurrent inserts produced one receipt, and eight concurrent claim attempts produced one claimant. A duplicate after completion was rejected by the existing receipt. The live database check exposed a second import cycle on first use; the inbox now uses the shared engine module without importing API route setup. Ruff and 20 targeted tests passed after this change.

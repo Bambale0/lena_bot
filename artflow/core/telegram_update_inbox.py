@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from core.config import settings
+from db.engine import AsyncSessionLocal
 from db.models import TelegramUpdateInbox
 
 logger = logging.getLogger(__name__)
@@ -30,13 +31,6 @@ def _error_code(value: str | None) -> str:
     return candidate if re.fullmatch(r"[a-z0-9_]{1,64}", candidate) else "processing_error"
 
 
-def _inbox_session():
-    # Resolve at call time to keep the repository/API import cycle out of inbox imports.
-    from db.session import AsyncSessionLocal
-
-    return AsyncSessionLocal()
-
-
 async def enqueue_telegram_update(*, bot_name: str, update_id: int, payload: dict[str, Any]) -> bool:
     """Persist before ACK. The composite primary key makes Telegram retries idempotent."""
     clean_bot = str(bot_name or "").strip().lstrip("@")
@@ -49,7 +43,7 @@ async def enqueue_telegram_update(*, bot_name: str, update_id: int, payload: dic
         "status": "pending",
         "attempts": 0,
     }
-    async with _inbox_session() as session:
+    async with AsyncSessionLocal() as session:
         dialect = session.get_bind().dialect.name
         if dialect == "postgresql":
             statement = pg_insert(TelegramUpdateInbox).values(**values).on_conflict_do_nothing(
@@ -70,7 +64,7 @@ async def claim_pending_telegram_update(
     *, bot_name: str, update_id: int | None = None
 ) -> dict[str, Any] | None:
     """Atomically claim one pending row; never claim processing/unknown rows again."""
-    async with _inbox_session() as session:
+    async with AsyncSessionLocal() as session:
         candidate = (
             select(TelegramUpdateInbox.update_id)
             .where(
@@ -114,7 +108,7 @@ async def _finish_telegram_update(
 ) -> bool:
     if status not in {"completed", "failed", "unknown"}:
         raise ValueError("Unsupported Telegram inbox terminal state")
-    async with _inbox_session() as session:
+    async with AsyncSessionLocal() as session:
         result = await session.execute(
             update(TelegramUpdateInbox)
             .where(
@@ -137,7 +131,7 @@ async def _finish_telegram_update(
 async def recover_interrupted_telegram_updates(*, bot_name: str) -> int:
     """Dead-letter expired in-flight work; replay could double-charge after a lost ACK."""
     now = _now()
-    async with _inbox_session() as session:
+    async with AsyncSessionLocal() as session:
         result = await session.execute(
             update(TelegramUpdateInbox)
             .where(

@@ -17,7 +17,7 @@ async def inbox_store(monkeypatch, tmp_path):
     async with engine.begin() as connection:
         await connection.run_sync(TelegramUpdateInbox.__table__.create)
     factory = async_sessionmaker(engine, expire_on_commit=False)
-    monkeypatch.setattr(inbox, "_inbox_session", factory)
+    monkeypatch.setattr(inbox, "AsyncSessionLocal", factory)
     yield factory
     await engine.dispose()
 
