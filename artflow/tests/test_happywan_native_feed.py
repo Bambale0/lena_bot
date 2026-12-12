@@ -135,7 +135,30 @@ async def test_native_repeat_revision_error_cannot_admit(monkeypatch):
     from api import happywan_trend_public
 
     state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=33, user_id=33))
-    user, session = SimpleNamespace(id=7), AsyncMock()
+    session = AsyncMock()
+    from sqlalchemy.exc import MissingGreenlet
+
+    expired = False
+
+    class Actor:
+        @property
+        def id(self):
+            if expired:
+                raise MissingGreenlet("attribute expired by rollback")
+            return 7
+
+    async def rollback():
+        nonlocal expired
+        expired = True
+
+    async def refresh(actor):
+        nonlocal expired
+        assert actor is user and expired
+        expired = False
+
+    user = Actor()
+    session.rollback = AsyncMock(side_effect=rollback)
+    session.refresh = AsyncMock(side_effect=refresh)
     await state.set_state(happywan.HappyWanFSM.curated)
     recipe = FeedRecipe(prompt="fixture", options=HappyWanInput(duration=5), slots=())
     await state.set_data({"source": -42, "owner_id": 7, "revision": 3, "reader_assets": {},
@@ -149,11 +172,16 @@ async def test_native_repeat_revision_error_cannot_admit(monkeypatch):
     monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
     admit = AsyncMock(side_effect=HTTPException(409, "Рецепт изменился"))
     monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
-    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend",
-                        AsyncMock(return_value={"cost_credits": 20, "billable_seconds": 5,
-                                                "can_run": True, "confirmation": "b" * 100}))
+    async def read_actor(_source, _body, _session, actor, **_kwargs):
+        assert actor.id == 7
+        return {"cost_credits": 20, "billable_seconds": 5,
+                "can_run": True, "confirmation": "b" * 100}
+
+    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend", AsyncMock(side_effect=read_actor))
     await happywan.curated_action(call, session, user, state)
     session.rollback.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(user)
+    assert user.id == 7
     assert (await state.get_data())["pending_confirmation"] is None
     assert "Рецепт изменился" in sent.await_args.args[0]
     await happywan.curated_action(call, session, user, state)

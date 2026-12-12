@@ -102,3 +102,48 @@ async def test_uncertain_retry_keeps_confirmed_cap_and_same_intent(checkout):
     calls = [call.args[0] for call in admit.await_args_list]
     assert len(calls) == 2 and calls[0].intent_id == calls[1].intent_id
     assert {request.quoted_credits for request in calls} == {10.0}
+
+
+@pytest.mark.asyncio
+async def test_compose_refreshes_expired_actor_before_requote(checkout):
+    from fastapi import HTTPException
+
+    quote, admit = checkout
+    _, state, _, session = _scene()
+    from sqlalchemy.exc import MissingGreenlet
+
+    expired = False
+
+    class Actor:
+        @property
+        def id(self):
+            if expired:
+                raise MissingGreenlet("attribute expired by rollback")
+            return 1
+
+    async def rollback():
+        nonlocal expired
+        expired = True
+
+    async def refresh(actor):
+        nonlocal expired
+        assert actor is user and expired
+        expired = False
+
+    user = Actor()
+    session.rollback = AsyncMock(side_effect=rollback)
+    session.refresh = AsyncMock(side_effect=refresh)
+
+    async def read_actor(_body, _prompt, _session, actor):
+        assert actor.id == 1
+        return {"cost_credits": 10.0, "can_run": True, "billable_seconds": 5.0}
+
+    quote.side_effect = read_actor
+    admit.side_effect = HTTPException(409, "Конфликт стоимости")
+    message = _message("Тестовый ролик")
+    await happywan.prompt(message, state, session, user)
+    session.rollback.assert_awaited_once()
+    session.refresh.assert_awaited_once_with(user)
+    admit.assert_awaited_once()
+    assert quote.await_count == 2
+    assert "Отправь промпт ещё раз" in message.answer.await_args.args[0]

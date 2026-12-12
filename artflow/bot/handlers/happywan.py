@@ -433,6 +433,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         await session.rollback()
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await _update(state)
+            await session.refresh(db_user)
             await _show_curated(message, state, session, db_user)
         await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
         return
@@ -679,6 +680,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await state.update_data(pending_prompt=None, pending_credits=None)
         if isinstance(exc, HTTPException) and exc.status_code == 409:
+            await session.refresh(db_user)
             await _show_compose(message, state, session, db_user)
             await message.answer("Цена или параметры изменились. Отправь промпт ещё раз, если всё подходит.")
         else:
