@@ -71,7 +71,8 @@ async def test_photo_result_preserves_grok_and_happywan_prefills_owned_reference
     monkeypatch.setattr(happywan, "_read_own_photo", lambda url: (b"synthetic-photo", "source.png"))
     upload = AsyncMock(return_value={"url": "https://synthetic.example/uploads/happywan/7/a.png", "kind": "image"})
     monkeypatch.setattr(happywan, "store_happywan_asset", upload)
-    quote, job = AsyncMock(), AsyncMock()
+    quote = AsyncMock(return_value={"cost_credits": 10, "billable_seconds": 5, "can_run": True})
+    job = AsyncMock()
     monkeypatch.setattr(happywan, "happywan_quote_response", quote)
     monkeypatch.setattr(happywan, "create_happywan_job", job)
     state = AsyncMock()
@@ -80,7 +81,7 @@ async def test_photo_result_preserves_grok_and_happywan_prefills_owned_reference
     draft = state.set_data.await_args.args[0]["draft"]
     assert draft["scenario"] == "reference" and draft["image_urls"] == [upload.return_value["url"]]
     upload.assert_awaited_once_with(b"synthetic-photo", "source.png", user_id=7)
-    quote.assert_not_awaited()
+    quote.assert_awaited()
     job.assert_not_awaited()
     await happywan.animate_own_photo(callback("hw:animate:81"), object(), SimpleNamespace(id=8), state)
     assert upload.await_count == 1
@@ -101,7 +102,8 @@ async def test_owner_repeat_prefills_exact_recipe_but_not_charge(monkeypatch):
     monkeypatch.setattr(happywan.repo, "get_public_feed_generation", AsyncMock(return_value=gen))
     monkeypatch.setattr(Message, "answer", AsyncMock())
     monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
-    paid, quote = AsyncMock(), AsyncMock()
+    paid = AsyncMock()
+    quote = AsyncMock(return_value={"cost_credits": 10, "billable_seconds": 5, "can_run": True})
     monkeypatch.setattr(happywan, "create_happywan_job", paid)
     monkeypatch.setattr(happywan, "happywan_quote_response", quote)
     state = AsyncMock()
@@ -115,11 +117,11 @@ async def test_owner_repeat_prefills_exact_recipe_but_not_charge(monkeypatch):
     assert draft["prompt"] == recipe["prompt"] and draft["draft"]["duration"] == 7
     assert draft["draft"]["image_urls"] == recipe["image_urls"] and "quote" not in draft
     paid.assert_not_awaited()
-    quote.assert_not_awaited()
+    quote.assert_awaited()
     assert happywan.own_repeat_recipe(SimpleNamespace(**{**vars(gen), "source_feed_gen_id": 121}), 7) is None
     await video_gen.cb_regen_video(callback("regen:video:91"), session, state, DB_USER, AsyncMock())
     paid.assert_not_awaited()
-    quote.assert_not_awaited()
+    quote.assert_awaited()
 
 
 @pytest.mark.asyncio
@@ -146,7 +148,7 @@ async def test_dispatcher_supplies_db_user_and_quote_only_never_submits(monkeypa
                              db_user=DB_USER, session=session)
         quote.assert_awaited_once()
         assert quote.await_args.args[-1] is DB_USER
-        assert buttons(sent.await_args.kwargs["reply_markup"]) == ["hw:go:fixture-current-intent"]
+        assert not any(item.startswith(("hw:go:", "hw:quote")) for item in buttons(sent.await_args.kwargs["reply_markup"]))
         await dp.feed_update(bot, Update(update_id=2, callback_query=callback("hw:go:old-intent")),
                              db_user=DB_USER, session=session)
         runner.assert_not_awaited()
@@ -200,11 +202,13 @@ async def test_owner_curated_history_repeat_reopens_native_form_without_launch(m
     monkeypatch.setattr(happywan, "create_happywan_job", job)
     admit = AsyncMock()
     monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
+    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend",
+                        AsyncMock(return_value={"cost_credits": 10, "billable_seconds": 5, "can_run": True}))
     await video_gen.cb_regen_video(callback("regen:video:91"), object(), state, DB_USER, AsyncMock())
     state.set_state.assert_awaited_once_with(happywan.HappyWanFSM.curated)
     assert state.set_data.await_args.args[0]["source"] == 25
     assert "hidden fixture" not in repr(state.set_data.await_args)
-    assert "hwc:quote" in buttons(sent.await_args.kwargs["reply_markup"])
+    assert any(item.startswith("hwc:run:") for item in buttons(sent.await_args.kwargs["reply_markup"]))
     restore.assert_awaited_once()
     job.assert_not_awaited()
     admit.assert_not_awaited()

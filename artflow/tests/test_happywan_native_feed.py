@@ -27,7 +27,8 @@ async def test_public_happywan_repeat_in_chat_opens_native_form(monkeypatch):
     monkeypatch.setattr(happywan, "happywan_is_open", AsyncMock(return_value=True))
     monkeypatch.setattr(happywan_feed, "load_feed", AsyncMock(return_value=bound))
     monkeypatch.setattr(happywan_trend_public, "authorize_public_checkout", AsyncMock(return_value=(bound, None)))
-    quote = AsyncMock()
+    quote = AsyncMock(return_value={"cost_credits": 20, "billable_seconds": 7,
+                                    "can_run": True, "confirmation": "a" * 100})
     admit = AsyncMock()
     monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend", quote)
     monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
@@ -48,12 +49,13 @@ async def test_public_happywan_repeat_in_chat_opens_native_form(monkeypatch):
     assert "hidden author recipe" not in repr(sent.await_args_list)
     assert all(not button.url and not button.web_app
                for row in sent.await_args.kwargs["reply_markup"].inline_keyboard for button in row)
+    # The required viewer photo was not attached; no quote or launch yet.
     quote.assert_not_awaited()
     admit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_native_repeat_upload_quote_and_explicit_confirmation(monkeypatch):
+async def test_native_repeat_upload_estimate_and_single_explicit_launch(monkeypatch):
     from aiogram.fsm.context import FSMContext
     from aiogram.fsm.storage.base import StorageKey
     from aiogram.fsm.storage.memory import MemoryStorage
@@ -78,8 +80,15 @@ async def test_native_repeat_upload_quote_and_explicit_confirmation(monkeypatch)
         return CallbackQuery(id="fixture", chat_instance="fixture", data=data,
                              from_user=User(id=33, is_bot=False, first_name="Synthetic"), message=message)
 
-    await happywan._start_curated(call("feed:use:42"), state, user, bound)
+    quote = AsyncMock(return_value={"cost_credits": 20, "billable_seconds": 7,
+                                    "can_run": True, "confirmation": "a" * 100})
+    admit = AsyncMock(return_value={"task": {"id": 123}, "replayed": False})
+    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend", quote)
+    monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
+    await happywan._start_curated(call("feed:use:42"), state, user, bound, session)
     assert (await state.get_data())["public_recipe"]["duration"] == 7
+    quote.assert_not_awaited()
+    admit.assert_not_awaited()
     upload = AsyncMock(return_value={"asset_id": "signed-viewer-asset-0123456789"})
     monkeypatch.setattr(happywan_trend_public, "upload_happywan_reader_asset", upload)
     bot = AsyncMock()
@@ -93,25 +102,19 @@ async def test_native_repeat_upload_quote_and_explicit_confirmation(monkeypatch)
     await happywan.curated_upload(photo, state, session, user, bot)
     assert upload.await_count == 1
 
-    quote = AsyncMock(return_value={"cost_credits": 20, "billable_seconds": 7,
-                                    "can_run": True, "confirmation": "a" * 100})
-    admit = AsyncMock(return_value={"task": {"id": 123}, "replayed": False})
-    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend", quote)
-    monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
-    await happywan.curated_action(call("hwc:quote"), session, user, state)
     body = quote.await_args.args[1]
     assert quote.await_args.args[0] == -42
     assert (body.owner_id, body.revision, body.reader_assets) == (7, 3, {"image_1": "signed-viewer-asset-0123456789"})
-    first = sent.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+    first = f'hwc:run:{(await state.get_data())["intent"]}'
+    assert (await state.get_data())["shown_price"] == 20
     admit.assert_not_awaited()
 
     await happywan.curated_action(call("hwc:seconds:1"), session, user, state)
     assert (await state.get_data())["options"]["duration"] == 8
     await happywan.curated_action(call(first), session, user, state)
     admit.assert_not_awaited()
-    await happywan.curated_action(call("hwc:quote"), session, user, state)
     assert quote.await_args.args[1].options.duration == 8
-    second = sent.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data
+    second = f'hwc:run:{(await state.get_data())["intent"]}'
     assert first != second
     await happywan.curated_action(call(second), session, user, state)
     admit.assert_awaited_once()
@@ -132,11 +135,35 @@ async def test_native_repeat_revision_error_cannot_admit(monkeypatch):
     from api import happywan_trend_public
 
     state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=33, user_id=33))
-    user, session = SimpleNamespace(id=7), AsyncMock()
+    session = AsyncMock()
+    from sqlalchemy.exc import MissingGreenlet
+
+    expired = False
+
+    class Actor:
+        @property
+        def id(self):
+            if expired:
+                raise MissingGreenlet("attribute expired by rollback")
+            return 7
+
+    async def rollback():
+        nonlocal expired
+        expired = True
+
+    async def refresh(actor):
+        nonlocal expired
+        assert actor is user and expired
+        expired = False
+
+    user = Actor()
+    session.rollback = AsyncMock(side_effect=rollback)
+    session.refresh = AsyncMock(side_effect=refresh)
     await state.set_state(happywan.HappyWanFSM.curated)
+    recipe = FeedRecipe(prompt="fixture", options=HappyWanInput(duration=5), slots=())
     await state.set_data({"source": -42, "owner_id": 7, "revision": 3, "reader_assets": {},
-                          "options": {}, "intent": "fixture", "quote": "b" * 100})
-    call = CallbackQuery(id="fixture", chat_instance="fixture", data="hwc:go:fixture",
+                          "options": {}, "intent": "fixture", "shown_price": 20, "public_recipe": recipe.public()})
+    call = CallbackQuery(id="fixture", chat_instance="fixture", data="hwc:run:fixture",
                          from_user=User(id=33, is_bot=False, first_name="Synthetic"),
                          message=Message(message_id=7, date=datetime.now(timezone.utc),
                                          chat=Chat(id=33, type=ChatType.PRIVATE)))
@@ -145,9 +172,17 @@ async def test_native_repeat_revision_error_cannot_admit(monkeypatch):
     monkeypatch.setattr(CallbackQuery, "answer", AsyncMock())
     admit = AsyncMock(side_effect=HTTPException(409, "Рецепт изменился"))
     monkeypatch.setattr(happywan_trend_public, "admit_happywan_trend", admit)
+    async def read_actor(_source, _body, _session, actor, **_kwargs):
+        assert actor.id == 7
+        return {"cost_credits": 20, "billable_seconds": 5,
+                "can_run": True, "confirmation": "b" * 100}
+
+    monkeypatch.setattr(happywan_trend_public, "quote_happywan_trend", AsyncMock(side_effect=read_actor))
     await happywan.curated_action(call, session, user, state)
     session.rollback.assert_awaited_once()
-    assert (await state.get_data())["quote"] is None
+    session.refresh.assert_awaited_once_with(user)
+    assert user.id == 7
+    assert (await state.get_data())["pending_confirmation"] is None
     assert "Рецепт изменился" in sent.await_args.args[0]
     await happywan.curated_action(call, session, user, state)
     admit.assert_awaited_once()
