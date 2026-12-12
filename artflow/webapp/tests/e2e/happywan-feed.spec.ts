@@ -58,6 +58,38 @@ test("HappyWan public feed does not launch on open and retries the same confirme
   expect(sent[0]).toEqual({ options: { personalization: "Снег" }, owner_id: 8, revision: 3, reader_assets: { own: "only-current-account-fixture" }, confirmation: "signed-confirmation-fixture" });
 });
 
+test("a viewer switch cannot restore or send another account's pending repeat", async ({ page }) => {
+  let viewer = 8;
+  let submits = 0;
+  let quotes = 0;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: { data: { id: viewer, credits: 100 } } }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: { data: [{ key: "happywan" }] } }));
+  await page.route("**/api/web/trends/-19/happywan/prepare", route => route.fulfill({ json: {
+    owner_id: viewer, revision: 3, requires_confirmation: true, trend: { title: "Тренд движения" },
+    recipe: { scenario: "reference", generate_audio: true, duration: 5, resolution: "720p",
+      slots: [{ id: "own", kind: "image", title: "Своё фото", replaceable: true, required: true }] },
+  } }));
+  await page.route("**/api/web/trends/-19/happywan/run", route => { submits++; return route.abort(); });
+  await page.route("**/api/web/trends/-19/happywan/quote", route => { quotes++; return route.abort(); });
+  await page.goto("/app/?service=happywan&feed_generation=19");
+  await expect(page.getByRole("dialog", { name: "Тренд движения" })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("apix:happywan-feed:8:-19:3", JSON.stringify({
+    quote: { cost_credits: 20, billable_seconds: 7, reference_seconds: 2, can_run: true, confirmation: "first-viewer-token" },
+    assets: { own: "first-viewer-private-asset" }, options: { personalization: "Текст только первого аккаунта" },
+  })));
+  viewer = 9;
+  await page.reload();
+  const dialog = page.getByRole("dialog", { name: "Тренд движения" });
+  await expect(dialog.getByLabel("Пожелания к ролику")).toHaveValue("");
+  await expect(dialog).not.toContainText("Материал добавлен");
+  await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Создать видео" })).toBeDisabled();
+  expect(submits).toBe(0);
+  expect(quotes).toBe(0);
+});
+
 test("Telegram opens public HappyWan without calling the legacy paid trend route", async ({ page }) => {
   const trend = { id: 77, kind: "video", title: "Тренд движения", studio: "happywan-curated" };
   let paidCalls = 0;

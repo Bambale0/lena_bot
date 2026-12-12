@@ -99,6 +99,29 @@ export function HappyWanWebStudio() {
   }, [trendId]);
 
   useEffect(() => {
+    if (!user || account !== "ready") return;
+    let controller: AbortController | undefined;
+    function revoke() {
+      setUser(null); setAccount("signed-out"); setCuratedOpen(false); setTask(null);
+      setDraft(defaultHappyWan()); setPrompt(""); setQuoteState(null);
+      setNotice("Аккаунт изменился. Откройте студию заново.");
+    }
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      controller?.abort();
+      const request = new AbortController();
+      controller = request;
+      void cookieRequest<UserProfile>("/me", { signal: request.signal }).then(current => {
+        if (!request.signal.aborted && current.id !== user.id) revoke();
+      }).catch((error: { status?: number }) => {
+        if (!request.signal.aborted && (error.status === 401 || error.status === 403)) revoke();
+      });
+    };
+    document.addEventListener("visibilitychange", check);
+    return () => { controller?.abort(); document.removeEventListener("visibilitychange", check); };
+  }, [account, user]);
+
+  useEffect(() => {
     if (!task || !["pending", "processing", "queued"].includes(task.status)) return;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -184,7 +207,8 @@ export function HappyWanWebStudio() {
     {account === "unavailable" ? <p>HappyWan сейчас недоступен для этого аккаунта.</p> : null}
     {account === "ready" && user ? <>
       {manage ? <HappyWanPermissions id={manage} request={cookieRequest} /> : trendId ? <>
-        {curatedOpen ? <HappyWanCuratedTrend id={trendId} restoreFrom={restoreFrom ?? task?.id}
+        {curatedOpen ? <HappyWanCuratedTrend key={`${user.id}:${trendId}`} viewerId={user.id}
+          id={trendId} restoreFrom={restoreFrom ?? task?.id}
           request={cookieRequest} onClose={() => setCuratedOpen(false)}
           onTask={generation => { setTask(generation); setCuratedOpen(false); }} /> :
           <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт</Button>}

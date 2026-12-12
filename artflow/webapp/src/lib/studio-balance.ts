@@ -7,6 +7,20 @@ export interface StudioBalance {
   readonly onOpen: () => void;
 }
 
+// Checkout identity also applies to the standard skin (without a balance sheet).
+let actor: number | null = null;
+const actorListeners = new Set<() => void>();
+export const readStudioActor = () => actor;
+export function subscribeStudioActor(listener: () => void) {
+  actorListeners.add(listener);
+  return () => { actorListeners.delete(listener); };
+}
+export function publishStudioActor(id: number | null) {
+  if (actor === id) return;
+  actor = id;
+  actorListeners.forEach(listener => listener());
+}
+
 let snapshot: StudioBalance | null = null;
 const listeners = new Set<() => void>();
 export const readStudioBalance = () => snapshot;

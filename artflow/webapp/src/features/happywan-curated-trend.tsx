@@ -21,11 +21,12 @@ type Quote = {
 
 const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: ".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus" };
 
-export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask }: {
-  id: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
+export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask }: {
+  id: number; viewerId: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
 }) {
   const [options, setOptions] = useState<Record<string, string | number | boolean>>({});
-  const [form, setForm] = useState<Prepared | null>(null);
+  const [prepared, setForm] = useState<Prepared | null>(null);
+  const form = prepared?.owner_id === viewerId ? prepared : null;
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [quote, setQuote] = useState<Quote | null>(null);
   const [shownPrice, setShownPrice] = useState<{ key: string; quote: Quote } | null>(null);
@@ -42,7 +43,7 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
   const visibleQuote = uncertain ? quote : shownPrice?.key === bodyKey ? shownPrice.quote : null;
 
   function pendingKey(value: Prepared) {
-    return `apix:happywan-feed:${value.owner_id}:${id}:${value.revision}`;
+    return `apix:happywan-feed:${viewerId}:${id}:${value.revision}`;
   }
   function forgetPending(value: Prepared) {
     try { sessionStorage.removeItem(pendingKey(value)); } catch { /* No persistent storage. */ }
@@ -52,7 +53,9 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     const controller = new AbortController();
     const query = restoreFrom ? `?from_generation=${restoreFrom}` : "";
     request<Prepared>(`${url}/prepare${query}`, { signal: controller.signal }).then(value => {
-      if (!controller.signal.aborted && value.requires_confirmation) {
+      if (controller.signal.aborted) return;
+      if (value.owner_id !== viewerId) throw new Error("Аккаунт изменился. Откройте рецепт заново.");
+      if (value.requires_confirmation) {
         setForm(value);
         setOptions(value.options || {});
         setAssets(value.reader_assets || {});
@@ -68,7 +71,7 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
       if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Не удалось открыть рецепт.");
     }).finally(() => { if (!controller.signal.aborted) setStep("idle"); });
     return () => { controller.abort(); operation.current?.abort(); };
-  }, [request, url, restoreFrom]);
+  }, [request, url, restoreFrom, viewerId]);
 
   useEffect(() => {
     if (!bodyKey || missing || uncertain) return;

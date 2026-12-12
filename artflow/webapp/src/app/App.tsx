@@ -35,7 +35,7 @@ import { LilacAdminSystemPanel } from "@/features/lilac/admin/system-panel";
 import { LilacAccountEditor } from "@/features/lilac/account-editor";
 import { LilacImageSeries } from "@/features/lilac/image-series";
 import { lilacRequested } from "@/lib/lilac";
-import { publishStudioBalance } from "@/lib/studio-balance";
+import { publishStudioActor, publishStudioBalance } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import { isInsufficientCreditError } from "@/lib/credit-recovery";
 import { creditErrorToast } from "@/lib/credit-error-toast";
@@ -223,6 +223,10 @@ function App() {
   const submissionLock = useRef(false);
   const latestActor = useRef<number | null>(null);
   latestActor.current = mode === "live" ? data?.user.id ?? null : null;
+  useLayoutEffect(() => {
+    publishStudioActor(mode === "live" ? data?.user.id ?? null : null);
+    return () => publishStudioActor(null);
+  }, [mode, data?.user.id]);
 
   const [selectedTask, setSelectedTask] = useState<GenerationTask | null>(null);
   const latestSelectedTask = useRef(selectedTask);
@@ -312,6 +316,7 @@ function App() {
     setLilac(false); setUx2(false); setTaskOpen(false); setSelectedTask(null); setBalanceOpen(false);
     setData(null); setApi(null);
     publishStudioBalance(null);
+    publishStudioActor(null);
     setErrorMessage("Сессия недоступна. Откройте приложение заново из бота."); setMode("locked");
   }), []);
 
