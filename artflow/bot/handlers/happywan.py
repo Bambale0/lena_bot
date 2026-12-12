@@ -25,6 +25,7 @@ from api.happywan_checkout import (
 )
 from api.kling4_assets import EXTENSIONS, MAX_ASSET_BYTES, store_happywan_asset
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
+from api.video_prompt_limits import TELEGRAM_TEXT_MESSAGE_MAX_CHARS
 from db import repository as repo
 from db.models import GenerationStatus, GenerationType
 
@@ -39,19 +40,21 @@ class HappyWanFSM(StatesGroup):
     curated = State()
 
 
-def _keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def _keyboard(data: dict | None = None) -> InlineKeyboardMarkup:
+    rows = [
         [InlineKeyboardButton(text=label, callback_data=f"hw:mode:{value}") for value, label in _MODES.items()],
         [InlineKeyboardButton(text=value, callback_data=f"hw:res:{value}") for value in ("480p", "720p", "1080p")],
-        [InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hw:audio"),
-         InlineKeyboardButton(text="Проверить цену", callback_data="hw:quote")],
+        [InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hw:audio")],
         [InlineKeyboardButton(text="Отмена", callback_data="hw:cancel")],
-    ])
+    ]
+    if data and data.get("ready_recipe") and data.get("prompt"):
+        rows.insert(-1, [InlineKeyboardButton(text="Создать видео", callback_data=f'hw:run:{data["intent"]}')])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 async def _start(
     target: Message, session, state: FSMContext, *,
-    draft: HappyWanInput | None = None, prompt_text: str = "",
+    draft: HappyWanInput | None = None, prompt_text: str = "", db_user=None,
 ) -> None:
     if not await happywan_is_open(session):
         await target.answer("HappyWan пока недоступен.")
@@ -60,12 +63,30 @@ async def _start(
     await state.set_state(HappyWanFSM.compose)
     await state.set_data({
         "draft": (draft or HappyWanInput(duration=5)).model_dump(),
-        "intent": str(uuid4()), "prompt": prompt_text,
+        "intent": str(uuid4()), "prompt": prompt_text, "ready_recipe": bool(prompt_text),
     })
-    await _show(target, await state.get_data())
+    await _show_compose(target, state, session, db_user)
 
 
-async def _show(message: Message, data: dict) -> None:
+async def _show_compose(message: Message, state: FSMContext, session, db_user) -> None:
+    data = await state.get_data()
+    quote = None
+    if db_user is not None:
+        try:
+            # Price depends on measured media and settings, not the text itself.
+            preview = _body({**data, "prompt": "Проверка стоимости"})
+            quote = await happywan_quote_response(preview, preview.prompt, session, db_user)
+        except (HTTPException, ValueError):
+            pass
+    await _show(message, data, quote)
+    await state.update_data(shown_price=quote["cost_credits"] if quote else None)
+
+
+def _cost_text(quote) -> str:
+    return f'Резерв: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек. Неиспользованный резерв вернётся.'
+
+
+async def _show(message: Message, data: dict, quote=None) -> None:
     d = data["draft"]
     audio = "со звуком" if d["generate_audio"] else "без звука"
     ref = "формат и время первого видео" if d["scenario"] == "edit" else f'{d["duration"]}с · {d["aspect_ratio"]}'
@@ -74,23 +95,25 @@ async def _show(message: Message, data: dict) -> None:
     ))
     await message.answer(
         f'HappyWan · {_MODES[d["scenario"]]} · {d["resolution"]} · {ref} · {audio}\n'
-        f'{materials}\n\nПришли промпт и, для PRO, файлы. Слоты: @Image 1, @Video 1, @Audio 1.\n'
+        f'{materials}\n\n'
         '/hwseconds 5 — длительность (2–45 сек), /hwratio 9:16 — формат.\n'
-        'Цена появится перед отдельным подтверждением.',
-        reply_markup=_keyboard(), parse_mode=None,
+        'В PRO сначала пришли материалы. Слоты: @Image 1, @Video 1, @Audio 1.\n'
+        f'{_cost_text(quote) if quote else "Цена появится, когда настройки и материалы готовы."}\n'
+        'Отправь промпт — видео запустится по указанной цене.',
+        reply_markup=_keyboard(data), parse_mode=None,
     )
 
 
 @router.message(Command("happywan"), F.chat.type == ChatType.PRIVATE)
-async def start_happywan(message: Message, session, state: FSMContext) -> None:
-    await _start(message, session, state)
+async def start_happywan(message: Message, session, state: FSMContext, db_user=None) -> None:
+    await _start(message, session, state, db_user=db_user)
 
 
 @router.callback_query(F.data == "hw:start", F.message.chat.type == ChatType.PRIVATE)
-async def start_happywan_callback(call: CallbackQuery, session, state: FSMContext) -> None:
+async def start_happywan_callback(call: CallbackQuery, session, state: FSMContext, db_user=None) -> None:
     await call.answer()
     if isinstance(call.message, Message):
-        await _start(call.message, session, state)
+        await _start(call.message, session, state, db_user=db_user)
 
 
 def add_entry(markup: InlineKeyboardMarkup, button: InlineKeyboardButton) -> InlineKeyboardMarkup:
@@ -106,10 +129,10 @@ async def with_photo_entry(markup: InlineKeyboardMarkup, call: CallbackQuery, se
 
 
 @router.callback_query(F.data == "hw:photo", F.message.chat.type == ChatType.PRIVATE)
-async def start_happywan_photo(call: CallbackQuery, session, state: FSMContext) -> None:
+async def start_happywan_photo(call: CallbackQuery, session, state: FSMContext, db_user=None) -> None:
     await call.answer()
     if isinstance(call.message, Message):
-        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5))
+        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5), db_user=db_user)
 
 
 def _read_own_photo(url: str) -> tuple[bytes, str]:
@@ -154,11 +177,11 @@ async def animate_own_photo(call: CallbackQuery, session, db_user, state: FSMCon
             raise ValueError("wrong asset kind")
     except (HTTPException, OSError, ValueError):
         await call.message.answer("Не удалось перенести исходное фото. Загрузи его в HappyWan заново; ничего не списано.")
-        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5))
+        await _start(call.message, session, state, draft=HappyWanInput(scenario="reference", duration=5), db_user=db_user)
         return
     await _start(call.message, session, state, draft=HappyWanInput(
         scenario="reference", duration=5, image_urls=[asset["url"]],
-    ))
+    ), db_user=db_user)
 
 
 def own_repeat_recipe(generation, owner_id: int) -> tuple[HappyWanInput, str] | None:
@@ -222,7 +245,7 @@ async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContex
     if recipe:
         await call.answer()
         draft, prompt_text = recipe
-        await _start(call.message, session, state, draft=draft, prompt_text=prompt_text)
+        await _start(call.message, session, state, draft=draft, prompt_text=prompt_text, db_user=db_user)
         return
     bound = await _curated_repeat_bound(session, db_user, generation)
     if bound is None:
@@ -240,7 +263,7 @@ async def repeat_owned_generation(call: CallbackQuery, session, state: FSMContex
         return
     if bound.trend_id > 0:
         restored = {"reader_assets": restored}
-    await _start_curated(call, state, db_user, bound, restored=restored)
+    await _start_curated(call, state, db_user, bound, session, restored=restored)
 
 
 async def repeat_feed_generation(call: CallbackQuery, session, state: FSMContext, generation, db_user) -> None:
@@ -252,7 +275,7 @@ async def repeat_feed_generation(call: CallbackQuery, session, state: FSMContext
     # author inputs may only be restored through the owner's history.
     bound = await _curated_repeat_bound(session, db_user, generation, public_only=True)
     if bound is not None:
-        await _start_curated(call, state, db_user, bound)
+        await _start_curated(call, state, db_user, bound, session)
         return
     if own_repeat_recipe(generation, db_user.id):
         await repeat_owned_generation(call, session, state, generation, db_user)
@@ -296,7 +319,7 @@ async def repeat_public_own_happywan(call: CallbackQuery, session, db_user, stat
         await repeat_feed_generation(call, session, state, gen, db_user)
 
 
-async def _start_curated(call, state, db_user, bound, *, restored=None) -> None:
+async def _start_curated(call, state, db_user, bound, session, *, restored=None) -> None:
     if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
         await call.answer("Повтор доступен в личном чате.", show_alert=True)
         return
@@ -311,7 +334,7 @@ async def _start_curated(call, state, db_user, bound, *, restored=None) -> None:
     })
     logger.info("HappyWan native repeat opened user_id=%s source=%s revision=%s",
                 db_user.id, bound.trend_id, bound.revision)
-    await _show_curated(call.message, await state.get_data())
+    await _show_curated(call.message, state, session, db_user)
 
 
 def _curated_keyboard(data) -> InlineKeyboardMarkup:
@@ -330,14 +353,23 @@ def _curated_keyboard(data) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hwc:audio")])
     if data["reader_assets"]:
         rows.append([InlineKeyboardButton(text="Заменить мои материалы", callback_data="hwc:clear")])
-    rows.extend([
-        [InlineKeyboardButton(text="Проверить цену", callback_data="hwc:quote")],
-        [InlineKeyboardButton(text="Отмена", callback_data="hwc:cancel")],
-    ])
+    missing = any(slot["replaceable"] and slot["required"] and slot["id"] not in data["reader_assets"]
+                  for slot in recipe["slots"])
+    if not missing:
+        rows.append([InlineKeyboardButton(text="Создать видео", callback_data=f'hwc:run:{data["intent"]}')])
+    rows.append([InlineKeyboardButton(text="Отмена", callback_data="hwc:cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _show_curated(message: Message, data: dict) -> None:
+async def _show_curated(message: Message, state: FSMContext, session, db_user) -> None:
+    from api.happywan_trend_public import quote_happywan_trend
+
+    data = await state.get_data()
+    quote = None
+    try:
+        quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
+    except (HTTPException, ValueError):
+        pass
     recipe = {**data["public_recipe"], **data["options"]}
     labels = {"image": "Фото", "video": "Видео", "audio": "Аудио"}
     details = []
@@ -357,11 +389,12 @@ async def _show_curated(message: Message, data: dict) -> None:
     else:
         text += "\nДополнительные материалы не требуются."
     if data["source"] < 0:
-        text += "\nМожно написать свои пожелания к видео (или −, чтобы очистить)."
+        text += "\nОтправь пожелания, чтобы запустить видео, или нажми «Создать видео»."
     if recipe.get("personalization"):
         text += "\nТвои пожелания сохранены."
-    text += "\n\nПроверь цену перед запуском. Без подтверждения ничего не списывается."
+    text += "\n\n" + (_cost_text(quote) if quote else "Цена появится, когда материалы готовы.")
     await message.answer(text, reply_markup=_curated_keyboard(data), parse_mode=None)
+    await state.update_data(shown_price=quote["cost_credits"] if quote else None)
 
 
 def _curated_body(data):
@@ -372,10 +405,39 @@ def _curated_body(data):
                         options=data["options"] if data["source"] < 0 else None)
 
 
-@router.callback_query(HappyWanFSM.curated, F.data.startswith("hwc:"))
-async def curated_action(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+async def _submit_curated(message, state, session, db_user, data) -> None:
     from api.happywan_trend_public import ConfirmBody, admit_happywan_trend, quote_happywan_trend
 
+    try:
+        confirmation = data.get("pending_confirmation")
+        if not confirmation:
+            quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
+            if not quote["can_run"]:
+                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                return
+            price = data.get("shown_price")
+            if price is None or quote["cost_credits"] > price:
+                await message.answer(_cost_text(quote) + "\nНажми «Создать видео», если цена подходит.",
+                                     reply_markup=_curated_keyboard(data), parse_mode=None)
+                await state.update_data(shown_price=quote["cost_credits"])
+                return
+            confirmation = quote["confirmation"]
+            await state.update_data(pending_confirmation=confirmation)
+        body = ConfirmBody(**_curated_body(data).model_dump(), confirmation=confirmation)
+        result = await admit_happywan_trend(data["source"], body, session, db_user, surface="telegram")
+    except (HTTPException, ValueError) as exc:
+        await session.rollback()
+        if not isinstance(exc, HTTPException) or exc.status_code < 500:
+            await state.update_data(pending_confirmation=None)
+            await _show_curated(message, state, session, db_user)
+        await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
+        return
+    await state.clear()
+    await message.answer(f'HappyWan №{result["task"]["id"]} в очереди. Бот пришлёт ролик по готовности.')
+
+
+@router.callback_query(HappyWanFSM.curated, F.data.startswith("hwc:"))
+async def curated_action(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
     await call.answer()
     if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
         return
@@ -386,48 +448,23 @@ async def curated_action(call: CallbackQuery, session, db_user, state: FSMContex
         await message.answer("Открой работу заново.")
         return
     choice = call.data or ""
+    if choice == f'hwc:run:{data["intent"]}':
+        await _submit_curated(message, state, session, db_user, data)
+        return
+    if data.get("pending_confirmation"):
+        await message.answer("Не удалось подтвердить предыдущую отправку. Повтори «Создать видео» без второго списания.",
+                             reply_markup=_curated_keyboard(data))
+        return
     if choice == "hwc:cancel":
         await state.clear()
         await message.answer("Повтор отменён. Ничего не списано.")
         return
-    if choice == "hwc:quote":
-        await _update(state)
-        data = await state.get_data()
-        try:
-            quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
-        except (HTTPException, ValueError) as exc:
-            await message.answer(str(getattr(exc, "detail", "Проверь материалы и настройки.")), parse_mode=None)
-            return
-        text = f'Стоимость резерва: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек.\n'
-        text += "Неиспользованный резерв вернётся."
-        if quote["can_run"]:
-            await state.update_data(quote=quote["confirmation"])
-            markup = InlineKeyboardMarkup(inline_keyboard=[
-                [InlineKeyboardButton(text="Подтвердить запуск", callback_data=f'hwc:go:{data["intent"]}')],
-                [InlineKeyboardButton(text="Назад к настройкам", callback_data="hwc:settings")],
-            ])
-            await message.answer(text, reply_markup=markup, parse_mode=None)
-        else:
-            await message.answer(text + "\nНедостаточно кредитов.", reply_markup=_curated_keyboard(data))
-        return
-    if choice.startswith("hwc:go:"):
-        if choice != f'hwc:go:{data["intent"]}' or not data.get("quote"):
-            await message.answer("Параметры изменились. Снова проверь цену.")
-            return
-        try:
-            body = ConfirmBody(**_curated_body(data).model_dump(), confirmation=data["quote"])
-            result = await admit_happywan_trend(data["source"], body, session, db_user, surface="telegram")
-        except (HTTPException, ValueError) as exc:
-            await session.rollback()
-            await _update(state)
-            await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
-            return
-        await state.clear()
-        await message.answer(f'HappyWan №{result["task"]["id"]} в очереди. Бот пришлёт ролик по готовности.')
+    if choice in {"hwc:quote", "hwc:go"} or choice.startswith(("hwc:go:", "hwc:run:")):
+        await _show_curated(message, state, session, db_user)
         return
     if choice == "hwc:settings":
         await _update(state)
-        await _show_curated(message, await state.get_data())
+        await _show_curated(message, state, session, db_user)
         return
     if choice == "hwc:clear":
         await _update(state, reader_assets={})
@@ -448,23 +485,34 @@ async def curated_action(call: CallbackQuery, session, db_user, state: FSMContex
         await _update(state, options=options)
     else:
         return
-    await _show_curated(message, await state.get_data())
+    await _show_curated(message, state, session, db_user)
 
 
 @router.message(HappyWanFSM.curated, F.chat.type == ChatType.PRIVATE, F.text & ~F.text.startswith("/"))
-async def curated_personalization(message: Message, state: FSMContext, db_user) -> None:
+async def curated_personalization(message: Message, state: FSMContext, db_user, session) -> None:
     data = await state.get_data()
     if data.get("owner_id") != db_user.id:
         return
     if data["source"] >= 0:
         await message.answer("У этого тренда настройки автора зафиксированы.", reply_markup=_curated_keyboard(data))
         return
+    if data.get("pending_confirmation"):
+        await message.answer("Повтори «Создать видео» для предыдущей попытки.", reply_markup=_curated_keyboard(data))
+        return
+    if data.get("last_prompt_message_id") == message.message_id:
+        return
+    await state.update_data(last_prompt_message_id=message.message_id)
     note = (message.text or "").strip()
     if len(note) > 500:
         await message.answer("Сократи пожелания до 500 символов.")
         return
-    await _update(state, options={**data["options"], "personalization": "" if note in {"-", "−"} else note})
-    await _show_curated(message, await state.get_data())
+    if note in {"-", "−"}:
+        await _update(state, options={**data["options"], "personalization": ""})
+        await _show_curated(message, state, session, db_user)
+        return
+    await _update(state, options={**data["options"], "personalization": note})
+    await state.update_data(shown_price=data.get("shown_price"))
+    await _submit_curated(message, state, session, db_user, await state.get_data())
 
 
 @router.message(HappyWanFSM.curated, F.chat.type == ChatType.PRIVATE, F.photo | F.video | F.audio | F.document | F.voice)
@@ -475,6 +523,9 @@ async def curated_upload(message: Message, state: FSMContext, session, db_user, 
 
     data = await state.get_data()
     if data.get("owner_id") != db_user.id:
+        return
+    if data.get("pending_confirmation"):
+        await message.answer("Повтори «Создать видео» для предыдущей попытки.", reply_markup=_curated_keyboard(data))
         return
     parsed = _telegram_media(message)
     if parsed is None:
@@ -505,7 +556,7 @@ async def curated_upload(message: Message, state: FSMContext, session, db_user, 
         await message.answer("Не удалось загрузить файл. Попробуй файл меньшего размера.")
         return
     await _update(state, reader_assets={**data["reader_assets"], slot["id"]: asset["asset_id"]})
-    await _show_curated(message, await state.get_data())
+    await _show_curated(message, state, session, db_user)
 
 
 def _body(data: dict, *, confirmed: float | None = None):
@@ -525,21 +576,26 @@ def _body(data: dict, *, confirmed: float | None = None):
 
 
 async def _update(state: FSMContext, **changes) -> None:
-    await state.update_data(intent=str(uuid4()), quote=None, **changes)
+    await state.update_data(intent=str(uuid4()), quote=None, shown_price=None, pending_confirmation=None, **changes)
 
 
 @router.callback_query(HappyWanFSM.compose, F.data.startswith("hw:"))
 async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
     await call.answer()
-    if not isinstance(call.message, Message):
+    if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
         return
     message = call.message
     choice = call.data or ""
+    data = await state.get_data()
+    if not data.get("draft"):
+        return
+    if data.get("pending_prompt") is not None and choice != f'hw:run:{data["intent"]}':
+        await message.answer("Повтори тот же промпт, чтобы проверить отправку без второго списания.")
+        return
     if choice == "hw:cancel":
         await state.clear()
         await message.answer("Создание HappyWan отменено. Запрос не отправлен.")
         return
-    data = await state.get_data()
     draft = dict(data["draft"])
     if choice.startswith("hw:mode:") and choice.rsplit(":", 1)[-1] in _MODES:
         draft["scenario"] = choice.rsplit(":", 1)[-1]
@@ -547,51 +603,27 @@ async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> No
         draft["resolution"] = choice.rsplit(":", 1)[-1]
     elif choice == "hw:audio":
         draft["generate_audio"] = not draft["generate_audio"]
-    elif choice == "hw:quote":
-        try:
-            body = _body(data)
-            quote = await happywan_quote_response(body, body.prompt, session, db_user)
-        except (HTTPException, ValueError) as exc:
-            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None)
-            return
-        await state.update_data(quote=quote["cost_credits"])
-        title = f'Резерв: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек.\n'
-        title += 'Учитываются выход и входные видео. Неиспользованный резерв вернётся.'
-        if quote["can_run"]:
-            reply = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(text="Подтвердить запуск", callback_data=f'hw:go:{data["intent"]}')
-            ]])
-            await message.answer(title, reply_markup=reply, parse_mode=None)
-        else:
-            await message.answer(title + "\nНедостаточно кредитов.", parse_mode=None)
+    elif choice in {"hw:quote", "hw:go"} or choice.startswith("hw:go:"):
+        await _show_compose(message, state, session, db_user)
         return
-    elif choice.startswith("hw:go:"):
-        if choice != f'hw:go:{data["intent"]}' or data.get("quote") is None:
-            await message.answer("Параметры изменились. Снова проверь цену.")
-            return
-        try:
-            from api.miniapp_routes import MAX_CONCURRENT
-
-            body = _body(data, confirmed=data["quote"])
-            gen = await create_happywan_job(
-                body, body.prompt, session, db_user, surface="telegram", max_active=MAX_CONCURRENT,
-            )
-        except (HTTPException, ValueError) as exc:
-            await session.rollback()
-            await message.answer(str(getattr(exc, "detail", "Не удалось поставить HappyWan в очередь.")), parse_mode=None)
-            return
-        await state.clear()
-        await message.answer(f"HappyWan №{gen.id} в очереди. Бот пришлёт ролик по готовности.")
+    elif choice == f'hw:done:{data["intent"]}' and data.get("prompt_buffer"):
+        await _submit_compose(message, state, session, db_user, data["prompt_buffer"].strip())
+        return
+    elif choice == f'hw:run:{data["intent"]}' and data.get("ready_recipe") and data.get("prompt"):
+        await _submit_compose(message, state, session, db_user, data["prompt"])
         return
     else:
         return
     await _update(state, draft=draft)
-    await _show(message, await state.get_data())
+    await _show_compose(message, state, session, db_user)
 
 
 @router.message(HappyWanFSM.compose, Command("hwseconds", "hwratio"))
-async def control(message: Message, command: CommandObject, state: FSMContext) -> None:
+async def control(message: Message, command: CommandObject, state: FSMContext, session, db_user) -> None:
     data = await state.get_data()
+    if data.get("pending_prompt") is not None:
+        await message.answer("Повтори тот же промпт, чтобы проверить отправку без второго списания.")
+        return
     draft = dict(data["draft"])
     value = (command.args or "").strip()
     if command.command.lower() == "hwseconds" and value.isascii() and value.isdigit() and len(value) <= 2 and 2 <= int(value) <= 45:
@@ -602,17 +634,81 @@ async def control(message: Message, command: CommandObject, state: FSMContext) -
         await message.answer("Длительность 2–45 с, формат: adaptive, 1:1, 16:9, 9:16, 4:3, 3:4 или 21:9.")
         return
     await _update(state, draft=draft)
-    await _show(message, await state.get_data())
+    await _show_compose(message, state, session, db_user)
 
 
-@router.message(HappyWanFSM.compose, F.text & ~F.text.startswith("/"))
-async def prompt(message: Message, state: FSMContext) -> None:
-    text = (message.text or "").strip()
-    if not text or len(text) > 20_000:
+async def _submit_compose(message, state, session, db_user, text: str) -> None:
+    from api.miniapp_routes import MAX_CONCURRENT
+
+    data = await state.get_data()
+    if not data.get("draft"):
+        return
+    pending_prompt = data.get("pending_prompt")
+    if pending_prompt is not None and text != pending_prompt:
+        await message.answer("Повтори тот же промпт, чтобы проверить отправку без второго списания.")
+        return
+    if text != data.get("prompt"):
+        await state.update_data(intent=str(uuid4()), prompt=text)
+    await state.update_data(prompt_buffer="")
+    data = await state.get_data()
+    try:
+        confirmed = data.get("pending_credits")
+        if confirmed is None:
+            body = _body(data)
+            quote = await happywan_quote_response(body, body.prompt, session, db_user)
+            if not quote["can_run"]:
+                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                return
+            price = data.get("shown_price")
+            if price is None or quote["cost_credits"] > price:
+                await message.answer(_cost_text(quote) + "\nОтправь промпт ещё раз, если цена подходит.", parse_mode=None)
+                await state.update_data(shown_price=quote["cost_credits"])
+                return
+            confirmed = quote["cost_credits"]
+            await state.update_data(pending_prompt=text, pending_credits=confirmed)
+        body = _body(data, confirmed=confirmed)
+        gen = await create_happywan_job(
+            body, body.prompt, session, db_user, surface="telegram", max_active=MAX_CONCURRENT,
+        )
+    except (HTTPException, ValueError) as exc:
+        await session.rollback()
+        if not isinstance(exc, HTTPException) or exc.status_code < 500:
+            await state.update_data(pending_prompt=None, pending_credits=None)
+        if isinstance(exc, HTTPException) and exc.status_code == 409:
+            await _show_compose(message, state, session, db_user)
+            await message.answer("Цена или параметры изменились. Отправь промпт ещё раз, если всё подходит.")
+        else:
+            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None)
+        return
+    await state.clear()
+    await message.answer(f"HappyWan №{gen.id} в очереди. Бот пришлёт ролик по готовности.")
+
+
+@router.message(HappyWanFSM.compose, F.chat.type == ChatType.PRIVATE, F.text & ~F.text.startswith("/"))
+async def prompt(message: Message, state: FSMContext, session, db_user) -> None:
+    data = await state.get_data()
+    previous_ids = data.get("prompt_message_ids") or []
+    if not data.get("draft") or message.message_id in previous_ids:
+        return
+    await state.update_data(prompt_message_ids=[*previous_ids[-31:], message.message_id])
+    raw = message.text or ""
+    if data.get("pending_prompt") is not None and raw.strip() == data["pending_prompt"]:
+        await _submit_compose(message, state, session, db_user, raw.strip())
+        return
+    combined = str(data.get("prompt_buffer") or "") + raw
+    if not combined.strip() or len(combined) > 20_000:
+        await state.update_data(prompt_buffer="")
         await message.answer("Напиши промпт до 20 000 символов.")
         return
-    await _update(state, prompt=text)
-    await message.answer("Промпт сохранён.", reply_markup=_keyboard())
+    if len(raw) >= TELEGRAM_TEXT_MESSAGE_MAX_CHARS:
+        await state.update_data(prompt_buffer=combined)
+        markup = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="Готово", callback_data=f'hw:done:{data["intent"]}')
+        ]])
+        await message.answer("Принял часть промпта. Пришли продолжение или нажми «Готово», если это всё.",
+                             reply_markup=markup)
+        return
+    await _submit_compose(message, state, session, db_user, combined.strip())
 
 
 def _telegram_media(message: Message):
@@ -637,6 +733,9 @@ async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot
         await message.answer("HappyWan пока недоступен.")
         return
     data = await state.get_data()
+    if data.get("pending_prompt") is not None:
+        await message.answer("Повтори тот же промпт, чтобы проверить отправку без второго списания.")
+        return
     draft = dict(data["draft"])
     if draft["scenario"] == "text":
         await message.answer("Сначала выбери PRO-режим для файлов.", reply_markup=_keyboard())
@@ -668,4 +767,5 @@ async def upload(message: Message, state: FSMContext, session, db_user, bot: Bot
     draft[field] = [*refs, asset["url"]]
     await _update(state, draft=draft)
     token = {"image": "Image", "video": "Video", "audio": "Audio"}[kind]
-    await message.answer(f"Материал сохранён: @{token} {len(refs) + 1}", reply_markup=_keyboard())
+    await message.answer(f"Материал сохранён: @{token} {len(refs) + 1}")
+    await _show_compose(message, state, session, db_user)
