@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     WEBHOOK_URL: str = "https://testapi.chillcreative.ru"
     WEBHOOK_PATH: str = "/webhook/telegram"
     WEBHOOK_SECRET: str = ""
+    TELEGRAM_WEBHOOK_INBOX_ENABLED: bool = False
     TELEGRAM_WEBHOOK_PROCESSING_LEASE_SECONDS: int = Field(default=600, ge=60, le=3600)
     TELEGRAM_WEBHOOK_DEDUPE_TTL_SECONDS: int = Field(default=86400, ge=3600, le=172800)
     TELEGRAM_STARTUP_COMMANDS_ENABLED: bool = False
