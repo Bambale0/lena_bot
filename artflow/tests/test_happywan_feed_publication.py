@@ -82,10 +82,17 @@ async def test_unpublished_hidden_and_opted_out_remain_closed(monkeypatch):
 def test_telegram_happywan_feed_buttons_open_native_repeat_only_when_available():
     from bot.keyboards.feed import feed_card_kb
 
-    active = feed_card_kb(8, index=0, happywan=True)
-    buttons = [button for row in active.inline_keyboard for button in row]
-    assert any("service=happywan&feed_generation=8" in button.web_app.url for button in buttons if button.web_app)
-    assert any(button.callback_data == "feed:use:8" for button in buttons)
-    hidden = feed_card_kb(8, index=0, happywan=True, can_repeat=False)
-    assert not any(button.web_app or button.callback_data == "feed:use:8"
-                   for row in hidden.inline_keyboard for button in row)
+    def repeat_buttons(**kwargs):
+        markup = feed_card_kb(8, index=0, **kwargs)
+        return [button for row in markup.inline_keyboard for button in row
+                if button.web_app is not None or "Повторить" in button.text]
+
+    native, = repeat_buttons(happywan=True)
+    assert native.text == "💬 Повторить в чате"
+    assert native.callback_data == "hw:feed:8"
+    assert native.url is None and native.web_app is None
+    assert repeat_buttons(happywan=True, can_repeat=False) == []
+
+    app, chat = repeat_buttons(happywan=False)
+    assert app.web_app is not None and "remix=8" in app.web_app.url
+    assert chat.callback_data == "feed:use:8"

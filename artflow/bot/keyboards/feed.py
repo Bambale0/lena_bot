@@ -25,12 +25,13 @@ def feed_card_kb(
             callback_data=f"feed:next:{source}:{index + 1}" if has_next else f"feed:next:{source}:0",
         ),
     )
-    if can_repeat:
-        params = f"service=happywan&feed_generation={gen_id}&feed={gen_id}" if happywan else f"remix={gen_id}"
+    if can_repeat and happywan:
+        builder.row(InlineKeyboardButton(text="💬 Повторить в чате", callback_data=f"hw:feed:{gen_id}"))
+    elif can_repeat:
         builder.row(
             InlineKeyboardButton(
-                text="✨ Повторить со своими материалами" if happywan else "✨ Повторить со своим фото",
-                web_app=WebAppInfo(url=f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?{params}"),
+                text="✨ Повторить со своим фото",
+                web_app=WebAppInfo(url=f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?remix={gen_id}"),
             ),
         )
         builder.row(
