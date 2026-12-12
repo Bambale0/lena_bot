@@ -337,6 +337,11 @@ async def _start_curated(call, state, db_user, bound, session, *, restored=None)
     await _show_curated(call.message, state, session, db_user)
 
 
+def _curated_missing(data) -> bool:
+    return any(slot["replaceable"] and slot["required"] and slot["id"] not in data["reader_assets"]
+               for slot in data["public_recipe"]["slots"])
+
+
 def _curated_keyboard(data) -> InlineKeyboardMarkup:
     recipe = data["public_recipe"]
     rows = []
@@ -353,9 +358,7 @@ def _curated_keyboard(data) -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hwc:audio")])
     if data["reader_assets"]:
         rows.append([InlineKeyboardButton(text="Заменить мои материалы", callback_data="hwc:clear")])
-    missing = any(slot["replaceable"] and slot["required"] and slot["id"] not in data["reader_assets"]
-                  for slot in recipe["slots"])
-    if not missing:
+    if not _curated_missing(data):
         rows.append([InlineKeyboardButton(text="Создать видео", callback_data=f'hwc:run:{data["intent"]}')])
     rows.append([InlineKeyboardButton(text="Отмена", callback_data="hwc:cancel")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -366,10 +369,11 @@ async def _show_curated(message: Message, state: FSMContext, session, db_user) -
 
     data = await state.get_data()
     quote = None
-    try:
-        quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
-    except (HTTPException, ValueError):
-        pass
+    if not _curated_missing(data):
+        try:
+            quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
+        except (HTTPException, ValueError):
+            pass
     recipe = {**data["public_recipe"], **data["options"]}
     labels = {"image": "Фото", "video": "Видео", "audio": "Аудио"}
     details = []
@@ -428,7 +432,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
     except (HTTPException, ValueError) as exc:
         await session.rollback()
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
-            await state.update_data(pending_confirmation=None)
+            await _update(state)
             await _show_curated(message, state, session, db_user)
         await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
         return
@@ -443,7 +447,7 @@ async def curated_action(call: CallbackQuery, session, db_user, state: FSMContex
         return
     message = call.message
     data = await state.get_data()
-    if data.get("owner_id") != db_user.id:
+    if data.get("owner_id") != db_user.id or not data.get("public_recipe") or not data.get("intent"):
         await state.clear()
         await message.answer("Открой работу заново.")
         return
