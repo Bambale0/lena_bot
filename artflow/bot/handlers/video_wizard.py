@@ -137,7 +137,7 @@ async def open_video_wizard(call: CallbackQuery, state: FSMContext, session: Asy
         "Сначала выбери задачу — APIX сам сузит список моделей и выставит безопасные настройки. "
         "Название нейросети знать не нужно.\n\n"
         "После промпта ты увидишь итоговые параметры и точную стоимость до списания.",
-        reply_markup=await _with_happywan_entry(_home_kb(), call, session),
+        reply_markup=_home_kb(),
     )
     await safe_answer_callback(call)
 
