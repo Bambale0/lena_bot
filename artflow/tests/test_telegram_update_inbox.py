@@ -219,3 +219,31 @@ async def test_webhook_retries_when_inbox_persistence_fails(monkeypatch):
 
     assert response.status_code == 503
     dispatch.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy_receipt,expected", [(b"done", 200), (b"1", 200), (b"processing:old", 503)])
+async def test_inbox_cutover_respects_legacy_telegram_receipts(
+    inbox_store, monkeypatch, legacy_receipt, expected
+):
+    from unittest.mock import AsyncMock
+
+    from httpx import ASGITransport, AsyncClient
+
+    import main
+
+    monkeypatch.setattr(main.settings, "TELEGRAM_WEBHOOK_INBOX_ENABLED", True)
+    redis = AsyncMock()
+    redis.get.return_value = legacy_receipt
+    monkeypatch.setattr(main, "redis_client", redis)
+    monkeypatch.setattr(main, "_recent_telegram_updates", {})
+    monkeypatch.setattr(main, "_processing_telegram_updates", {})
+    dispatch = AsyncMock()
+    monkeypatch.setattr(main, "_process_telegram_update", dispatch)
+    headers = {"X-Telegram-Bot-Api-Secret-Token": main.settings.WEBHOOK_SECRET}
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post(main.settings.WEBHOOK_PATH, headers=headers, json={"update_id": 104})
+
+    assert response.status_code == expected
+    assert await _row(inbox_store, main._telegram_inbox_bot_name(), 104) is None
+    dispatch.assert_not_awaited()
