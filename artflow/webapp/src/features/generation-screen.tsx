@@ -337,6 +337,7 @@ function GenerationScreen({
 
   const missingHappyWanAssets = happyWanMissingAssets(happyWan);
   const happyQuoteKey = JSON.stringify({ model: HAPPYWAN, prompt: "Проверка стоимости", happywan: happyWanBody(happyWan) });
+  const [happyQuoteRefresh, setHappyQuoteRefresh] = useState(0);
   const [happyQuoteState, setHappyQuoteState] = useState<{ key: string; owner: number; quote?: HappyWanPrice; error?: string } | null>(null);
   const happyQuote = happyQuoteState?.owner === user.id && happyQuoteState.key === happyQuoteKey ? happyQuoteState : null;
   useEffect(() => {
@@ -354,7 +355,7 @@ function GenerationScreen({
         });
     }, 280);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [happyWanSelected, onQuoteHappyWan, missingHappyWanAssets, happyWanUploading, happyQuoteKey, user.id]);
+  }, [happyWanSelected, onQuoteHappyWan, missingHappyWanAssets, happyWanUploading, happyQuoteKey, user.id, user.credits, happyQuoteRefresh]);
   const disabled = submitting || mediaUploading || !selectedModel || missingPrompt || (happyWanSelected
     ? missingHappyWanAssets || !happyQuote || happyQuote.quote?.can_run === false
     : missingReference || missingVideo || tooManyRefs || advancedInvalid || unsupportedSettings || !quoteReady || (preserveMedia && mediaInspection.issues.length > 0));
@@ -856,7 +857,8 @@ function GenerationScreen({
             <div className="flex flex-wrap gap-x-2 gap-y-0.5" aria-live="polite">
               {preserveMedia && mediaInspection.issues.length > 0 ? <ValidationError>Проверьте сохранённые материалы</ValidationError> : null}
               {happyWanSelected && happyQuote?.error ? <ValidationError>{happyQuote.error}</ValidationError> : null}
-              {happyWanSelected && happyQuote?.quote && !happyQuote.quote.can_run ? <ValidationError>Недостаточно кредитов</ValidationError> : null}
+              {happyWanSelected && happyQuote?.quote && !happyQuote.quote.can_run ? <><ValidationError>Недостаточно кредитов</ValidationError>
+                <Button type="button" variant="ghost" size="sm" disabled={submitting || happyWanUploading} onClick={() => setHappyQuoteRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
               {missingPrompt ? <ValidationError>Нужен промпт</ValidationError> : null}
               {missingReference ? <ValidationError>{kind === "motion" ? "Нужно фото персонажа" : "Нужен референс"}</ValidationError> : null}
               {tooManyRefs ? <ValidationError>Лишние референсы</ValidationError> : null}

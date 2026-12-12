@@ -73,6 +73,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
     return () => { controller.abort(); operation.current?.abort(); };
   }, [request, url, restoreFrom, viewerId]);
 
+  const [priceRefresh, setPriceRefresh] = useState(0);
   useEffect(() => {
     if (!bodyKey || missing || uncertain) return;
     const controller = new AbortController();
@@ -86,7 +87,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
       });
     }, 280);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [bodyKey, missing, uncertain, request, url]);
+  }, [bodyKey, missing, uncertain, request, url, priceRefresh]);
 
   async function act(phase: "uploading" | "run", callback: (signal: AbortSignal, markSubmitted: () => void) => Promise<void>) {
     if (operation.current) return;
@@ -188,7 +189,8 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
       {visibleQuote ? <section aria-label="Стоимость" className="grid gap-2 rounded-lg border p-3">
         <p>Резерв: <strong>{visibleQuote.cost_credits} кр.</strong> · {visibleQuote.billable_seconds} сек.</p>
         <p className="text-sm">Входное видео: {visibleQuote.reference_seconds} сек. Неиспользованный резерв вернётся.</p>
-        {!visibleQuote.can_run ? <p>Не хватает кредитов.</p> : null}
+        {!visibleQuote.can_run ? <><p>Не хватает кредитов.</p>
+          <Button type="button" variant="ghost" size="sm" disabled={busy || uncertain} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missing ? "Добавьте обязательные материалы." : priceError || "Проверяем стоимость…"}</p>}
       <Button type="button" disabled={busy || missing || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
         {uncertain ? "Повторить отправку без второго списания" : "Создать видео"}

@@ -119,3 +119,32 @@ test("duration accepts deletion and intermediate digits before quoting the new v
   await expect.poll(() => quotes.at(-1)).toMatchObject({ happywan: { duration: 10 } });
   await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("20 кр.");
 });
+
+test("top-up rechecks an insufficient quote without starting a job", async ({ page }) => {
+  let credits = 3;
+  let submissions = 0;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: yes({ ...fixture, credits }) }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/generate/video/quote", route => route.fulfill({ json: yes({
+    cost_credits: 10, balance_credits: credits, billable_seconds: 5, output_seconds: 5,
+    reference_seconds: 0, can_run: credits >= 10,
+  }) }));
+  await page.route("**/api/web/generate/video", route => {
+    submissions++;
+    return route.fulfill({ status: 202, json: yes({ id: 33, status: "done" }) });
+  });
+  await page.goto("/app/?service=happywan");
+  await page.getByLabel("Промпт").fill("Тестовый ролик");
+  const create = page.getByRole("button", { name: "Создать видео" });
+  await expect(page.getByText("Недостаточно кредитов.")).toBeVisible();
+  await expect(create).toBeDisabled();
+  credits = 20;
+  await page.getByRole("button", { name: "Обновить баланс" }).click();
+  await expect(create).toBeEnabled();
+  expect(submissions).toBe(0);
+  await create.click();
+  await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("33");
+  expect(submissions).toBe(1);
+});

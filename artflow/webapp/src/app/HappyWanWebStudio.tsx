@@ -112,7 +112,9 @@ export function HappyWanWebStudio() {
       const request = new AbortController();
       controller = request;
       void cookieRequest<UserProfile>("/me", { signal: request.signal }).then(current => {
-        if (!request.signal.aborted && current.id !== user.id) revoke();
+        if (request.signal.aborted) return;
+        if (current.id !== user.id) revoke();
+        else if (current.credits !== user.credits) setUser(current);
       }).catch((error: { status?: number }) => {
         if (!request.signal.aborted && (error.status === 401 || error.status === 403)) revoke();
       });
@@ -145,6 +147,7 @@ export function HappyWanWebStudio() {
     return cookieRequest<{ url: string; kind: string }>("/happywan/assets", { method: "POST", body: form, signal });
   }
 
+  const [priceRefresh, setPriceRefresh] = useState(0);
   useEffect(() => {
     if (account !== "ready" || !user || manage || trendId || missingAssets || uploading) return;
     const abort = new AbortController();
@@ -160,7 +163,7 @@ export function HappyWanWebStudio() {
       });
     }, 280);
     return () => { abort.abort(); window.clearTimeout(timer); };
-  }, [account, user, manage, trendId, priceKey, missingAssets, uploading]);
+  }, [account, user, manage, trendId, priceKey, missingAssets, uploading, priceRefresh]);
 
   async function submit() {
     if (!user || action.current || uploading || missingAssets || !prompt.trim()) return;
@@ -224,6 +227,8 @@ export function HappyWanWebStudio() {
       {quote ? <section aria-label="Подтверждение стоимости" className="grid gap-2 rounded-lg border p-3 text-sm">
         <p>Максимальный резерв: <strong>{quote.cost_credits} кр.</strong> · {quote.billable_seconds} сек.</p>
         <p>Баланс: {quote.balance_credits} кр. Неиспользованный резерв вернётся.</p>
+        {!quote.can_run ? <><p>Недостаточно кредитов.</p>
+          <Button type="button" variant="ghost" size="sm" disabled={waiting || uploading} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
       <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}
         onClick={() => void submit()}>Создать видео</Button>

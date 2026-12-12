@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("HappyWan restored trend does not launch on open and retries the same confirmed intent", async ({ page }) => {
   const sent: Record<string, unknown>[] = [];
   let quotes = 0;
+  let credits = 3;
   let opens = 0;
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({
     contentType: "application/javascript", body: "",
@@ -23,7 +24,7 @@ test("HappyWan restored trend does not launch on open and retries the same confi
   await page.route("**/api/web/trends/19/happywan/quote", route => {
     quotes += 1;
     return route.fulfill({ json: {
-      cost_credits: 28, billable_seconds: 7, reference_seconds: 2, can_run: true, confirmation: "signed-confirmation-fixture",
+      cost_credits: 28, billable_seconds: 7, reference_seconds: 2, can_run: credits >= 28, confirmation: "signed-confirmation-fixture",
     } });
   });
   await page.route("**/api/web/trends/19/happywan/run", route => {
@@ -41,7 +42,13 @@ test("HappyWan restored trend does not launch on open and retries the same confi
   await expect(dialog.getByRole("region", { name: "Стоимость" })).toContainText("28 кр.");
   expect(quotes).toBeGreaterThanOrEqual(1);
   expect(sent).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Создать видео" }).click();
+  const create = dialog.getByRole("button", { name: "Создать видео" });
+  await expect(create).toBeDisabled();
+  credits = 100;
+  await dialog.getByRole("button", { name: "Обновить баланс" }).click();
+  await expect(create).toBeEnabled();
+  expect(sent).toHaveLength(0);
+  await create.click();
   await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toBeVisible();
   await dialog.getByRole("button", { name: "Повторить отправку без второго списания" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("Задача №31");

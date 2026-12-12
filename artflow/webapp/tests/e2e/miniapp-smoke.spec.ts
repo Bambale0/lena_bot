@@ -547,6 +547,7 @@ test("new Wan Prime draft quotes native-compatible defaults and retains explicit
 for (const available of [true, false]) {
 test(available ? "owner photo opens HappyWan and only an explicit create queues the job" : "unavailable HappyWan photo reports the error in the standard skin", async ({ page }) => {
   const calls: string[] = [];
+  let happyWanCredits = 3;
   const original = "https://example.test/completed.png";
   const assetUrl = "https://example.test/owned-happywan-material.png";
   const task = { id: 740, model: "nano-banana-2", gen_type: "image", status: "done",
@@ -560,7 +561,7 @@ test(available ? "owner photo opens HappyWan and only an explicit create queues 
   await page.route(/\/api\/(v1|web)\/generate\/video(?:\/quote)?$/, route => {
     if (route.request().url().endsWith("/quote")) {
       calls.push("quote");
-      return route.fulfill({ json: { cost_credits: 10, balance_credits: 100, can_run: true,
+      return route.fulfill({ json: { cost_credits: 10, balance_credits: happyWanCredits, can_run: happyWanCredits >= 10,
         output_seconds: 5, reference_seconds: 0, billable_seconds: 5 } });
     }
     calls.push("paid");
@@ -592,7 +593,13 @@ test(available ? "owner photo opens HappyWan and only an explicit create queues 
   await expect.poll(() => calls.filter(c => c === "quote").length).toBeGreaterThan(0);
   expect(calls.filter(c => c === "paid")).toEqual([]);
   await page.getByPlaceholder("Сцена, стиль, свет, движение, детали").fill("Оживи портрет");
-  await page.getByRole("button", { name: "Создать видео" }).click();
+  const create = page.getByRole("button", { name: "Создать видео" });
+  await expect(create).toBeDisabled();
+  happyWanCredits = 100;
+  await page.getByRole("button", { name: "Обновить баланс" }).click();
+  await expect(create).toBeEnabled();
+  expect(calls.filter(c => c === "paid")).toEqual([]);
+  await create.click();
   await expect.poll(() => calls.filter(c => c === "paid")).toEqual(["paid"]);
   await expect(page.getByRole("dialog", { name: "Стоимость видео" })).toHaveCount(0);
 });
