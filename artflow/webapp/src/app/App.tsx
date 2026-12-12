@@ -1,5 +1,5 @@
 import { HappyWanPermissions } from "@/features/happywan-permissions";
-import { decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, singleHappyWanPhoto } from "@/lib/happywan";
+import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, singleHappyWanPhoto } from "@/lib/happywan";
 import { isKling4, kling4Body, kling4Intent } from "@/lib/kling4";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BookOpenText, CircleHelp, CreditCard, LoaderCircle, Settings, ShieldCheck, UserRoundCog } from "lucide-react";
@@ -759,7 +759,12 @@ function App() {
     return parseReferenceAvailability(await api.checkReferenceAvailability(url, signal));
   }, [api, data?.user.id, referenceCheckVersion]);
 
-  const submitGeneration = useCallback(async (kind: "image" | "video" | "motion", confirmed?: VideoConfirmation) => {
+  const quoteHappyWan = useCallback(async (body: Record<string, unknown>, signal: AbortSignal) => {
+    if (!api) throw new Error("Стоимость недоступна.");
+    return api.quoteVideo(body, signal);
+  }, [api]);
+
+  const submitGeneration = useCallback(async (kind: "image" | "video" | "motion", confirmed?: VideoConfirmation, shownHappyWanPrice?: number) => {
     if (!api || !data || submitting || submissionLock.current) return;
     const sourceDraft = currentDraft[kind];
     if (!isKling4(sourceDraft.model) && sourceDraft.model !== HAPPYWAN && photoQueue.hasPending(kind)) return;
@@ -880,9 +885,11 @@ function App() {
         const latest = latestGenerationContext.current;
         if (latestActor.current !== data.user.id || latest.owner !== data.user.id || JSON.stringify(latest.drafts[kind]) !== JSON.stringify(sourceDraft)) return;
         if (!Number.isFinite(quote.cost_credits) || quote.cost_credits < 0 || !Number.isFinite(quote.balance_credits) || typeof quote.can_run !== "boolean") throw new Error("Стоимость видео недоступна. Повторите попытку.");
-        if (!quote.can_run || quote.balance_credits < quote.cost_credits * taskCount || !confirmed || confirmed.owner !== data.user.id || confirmed.kind !== kind
-            || confirmed.bodyKey !== bodyKey || confirmed.quote.cost_credits !== quote.cost_credits
-            || confirmed.count !== taskCount) {
+        const exactConfirmation = confirmed?.owner === data.user.id && confirmed.kind === kind
+          && confirmed.bodyKey === bodyKey && confirmed.quote.cost_credits === quote.cost_credits
+          && confirmed.count === taskCount;
+        const authorized = exactConfirmation || (draft.model === HAPPYWAN && acceptsHappyWanPrice(shownHappyWanPrice, quote));
+        if (!quote.can_run || quote.balance_credits < quote.cost_credits * taskCount || !authorized) {
           setVideoConfirmation({ kind, bodyKey, owner: data.user.id, quote, count: taskCount });
           if (confirmed) toast.info("Цена или параметры изменились. Проверьте расчёт ещё раз.");
           return;
@@ -1430,7 +1437,8 @@ function App() {
           if (latestActor.current !== data.user.id) throw new Error("Аккаунт изменился. Выберите аудио заново.");
           return audioId;
         }}
-        onQuoteWan={quoteWan} onSubmit={() => void submitGeneration("video")} onResetPreset={() => resetPreset("video")} />;
+        onQuoteWan={quoteWan} onQuoteHappyWan={quoteHappyWan} onSubmit={() => void submitGeneration("video")}
+        onSubmitHappyWan={price => void submitGeneration("video", undefined, price)} onResetPreset={() => resetPreset("video")} />;
     }
     if (activeTab === "motion") {
       return <GenerationScreen checkReference={ux2 ? checkReference : undefined} ux2={ux2} kind="motion" user={data.user} models={data.videoModels} draft={motionDraft} submitting={submitting} referenceUploading={referenceUploadingKind === "motion" || photoUploading(motionDraft)} photoUploads={ux2 && motionDraft.promptId === null ? photoQueue.controls("motion") : undefined} videoUploading={videoUploadingKind === "motion"} onChange={(patch) => setMotionDraft((current) => applyDraftPatch(current, patch))} onUploadReferenceFiles={(files) => void uploadReferenceFiles("motion", files)} onUploadVideoFile={(file) => void uploadVideoFile("motion", file)} onSubmit={() => void submitGeneration("motion")} onResetPreset={() => resetPreset("motion")} />;

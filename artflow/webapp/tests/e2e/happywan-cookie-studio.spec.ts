@@ -36,18 +36,47 @@ test("cookie web portal quotes before a single confirmed native HappyWan job", a
     name: "video.mp4", mimeType: "video/mp4", buffer: Buffer.from("bounded synthetic upload fixture"),
   });
   await expect(page.getByText("@Video 1", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Проверить цену" }).click();
   await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("14 кр.");
   expect(submitted).toHaveLength(0);
-  await page.getByRole("button", { name: "Подтвердить запуск" }).click();
+  await page.getByRole("button", { name: "Создать видео" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("31");
   expect(submitted).toHaveLength(1);
-  expect(quotes).toHaveLength(2);
+  expect(quotes.at(-1)).toMatchObject({ prompt: "Animate @Video 1" });
+  expect(quotes.some(value => value.prompt === "Проверка стоимости")).toBe(true);
   expect(submitted[0]).toMatchObject({
     model: "happywan", quoted_credits: 14, happywan_owner_id: 7,
     happywan: { scenario: "reference", video_urls: ["https://media.example/happywan/7/video.mp4"] },
   });
   expect(submitted[0].intent_id).toMatch(/^[a-f0-9-]{36}$/);
+});
+
+test("rising live price cannot charge the amount before it is shown", async ({ page }) => {
+  const submitted: number[] = [];
+  let livePrice = 10;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: yes(fixture) }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/generate/video/quote", route => route.fulfill({ json: yes({
+    cost_credits: livePrice, balance_credits: 100, billable_seconds: 5, output_seconds: 5,
+    reference_seconds: 0, can_run: true,
+  }) }));
+  await page.route("**/api/web/generate/video", route => {
+    submitted.push(route.request().postDataJSON().quoted_credits);
+    return route.fulfill({ status: 202, json: yes({ id: 32, status: "done" }) });
+  });
+  await page.goto("/app/?service=happywan");
+  await page.getByLabel("Промпт").fill("Тестовый ролик");
+  const amount = page.getByRole("region", { name: "Подтверждение стоимости" });
+  await expect(amount).toContainText("10 кр.");
+  livePrice = 12;
+  const create = page.getByRole("button", { name: "Создать видео" });
+  await create.click();
+  await expect(amount).toContainText("12 кр.");
+  expect(submitted).toEqual([]);
+  await create.click();
+  await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("32");
+  expect(submitted).toEqual([12]);
 });
 
 test("signed-out browser cannot reach quote and existing Telegram auth is not faked", async ({ page }) => {
@@ -58,7 +87,7 @@ test("signed-out browser cannot reach quote and existing Telegram auth is not fa
   await page.route("**/api/web/generate/video/quote", route => { quote += 1; return route.abort(); });
   await page.goto("/app/?service=happywan");
   await expect(page.getByText(/Войдите через/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Проверить цену" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Создать видео" })).toHaveCount(0);
   expect(quote).toBe(0);
 });
 
@@ -87,8 +116,6 @@ test("duration accepts deletion and intermediate digits before quoting the new v
   await seconds.fill("46");
   await seconds.press("Tab");
   await expect(seconds).toHaveValue("10");
-  await page.getByRole("button", { name: "Проверить цену" }).click();
+  await expect.poll(() => quotes.at(-1)).toMatchObject({ happywan: { duration: 10 } });
   await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("20 кр.");
-  expect(quotes).toHaveLength(1);
-  expect(quotes[0]).toMatchObject({ happywan: { duration: 10 } });
 });

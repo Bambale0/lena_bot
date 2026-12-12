@@ -38,12 +38,10 @@ test("HappyWan restored trend does not launch on open and retries the same confi
   await expect(dialog).toContainText("Материал добавлен");
   await expect(dialog.getByLabel("Загрузить: Движение")).toHaveCount(0);
   expect(opens).toBe(1);
-  expect(quotes).toBe(0);
+  await expect(dialog.getByRole("region", { name: "Стоимость" })).toContainText("28 кр.");
+  expect(quotes).toBeGreaterThanOrEqual(1);
   expect(sent).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Проверить цену" }).click();
-  await expect(dialog.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("28 кр.");
-  expect(sent).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Подтвердить запуск" }).click();
+  await dialog.getByRole("button", { name: "Создать видео" }).click();
   await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toBeVisible();
   await dialog.getByRole("button", { name: "Повторить отправку без второго списания" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("Задача №31");
@@ -82,7 +80,7 @@ test("Telegram opens curated HappyWan without calling the legacy paid trend rout
   await page.goto("/?tgWebAppData=test&startapp=trend_77");
   const dialog = page.getByRole("dialog", { name: "Тренд движения" });
   await expect(dialog.getByLabel("Загрузить: Своё фото")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Проверить цену" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Создать видео" })).toBeDisabled();
   expect(opens).toBe(1);
   expect(paidCalls).toBe(0);
 });

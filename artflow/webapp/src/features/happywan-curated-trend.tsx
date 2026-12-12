@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
+import { acceptsHappyWanPrice, hasHappyWanPrice } from "@/lib/happywan";
 import type { GenerationTask } from "@/lib/types";
 import { safeExternalUrl } from "@/lib/utils";
 
@@ -27,11 +28,18 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
   const [form, setForm] = useState<Prepared | null>(null);
   const [assets, setAssets] = useState<Record<string, string>>({});
   const [quote, setQuote] = useState<Quote | null>(null);
+  const [shownPrice, setShownPrice] = useState<{ key: string; quote: Quote } | null>(null);
+  const [priceError, setPriceError] = useState("");
   const [error, setError] = useState("");
-  const [step, setStep] = useState<"opening" | "uploading" | "quote" | "run" | "idle">("opening");
+  const [step, setStep] = useState<"opening" | "uploading" | "run" | "idle">("opening");
   const [uncertain, setUncertain] = useState(false);
   const operation = useRef<AbortController | null>(null);
   const url = `/trends/${id}/happywan`;
+  const missing = form?.recipe.slots.some(slot => slot.replaceable && slot.required && !assets[slot.id]);
+  const bodyKey = form ? JSON.stringify({
+    owner_id: form.owner_id, revision: form.revision, reader_assets: assets, ...(id < 0 ? { options } : {}),
+  }) : "";
+  const visibleQuote = uncertain ? quote : shownPrice?.key === bodyKey ? shownPrice.quote : null;
 
   function pendingKey(value: Prepared) {
     return `apix:happywan-feed:${value.owner_id}:${id}:${value.revision}`;
@@ -48,15 +56,13 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
         setForm(value);
         setOptions(value.options || {});
         setAssets(value.reader_assets || {});
-        if (id < 0) {
-          try {
-            const saved = JSON.parse(sessionStorage.getItem(pendingKey(value)) || "null");
-            if (saved?.quote?.confirmation && saved.quote.can_run && saved.assets && saved.options) {
-              setAssets(saved.assets); setOptions(saved.options); setQuote(saved.quote); setUncertain(true);
-              setError("Отправка не подтверждена. Проверьте историю или повторите ту же попытку.");
-            }
-          } catch { /* No prior attempt in this tab. */ }
-        }
+        try {
+          const saved = JSON.parse(sessionStorage.getItem(pendingKey(value)) || "null");
+          if (saved?.quote?.confirmation && saved.quote.can_run && saved.assets && saved.options) {
+            setAssets(saved.assets); setOptions(saved.options); setQuote(saved.quote); setUncertain(true);
+            setError("Отправка не подтверждена. Проверьте историю или повторите ту же попытку.");
+          }
+        } catch { /* No prior attempt in this tab. */ }
       }
     }).catch(caught => {
       if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Не удалось открыть рецепт.");
@@ -64,19 +70,35 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     return () => { controller.abort(); operation.current?.abort(); };
   }, [request, url, restoreFrom]);
 
-  async function act(phase: "uploading" | "quote" | "run", callback: (signal: AbortSignal) => Promise<void>) {
+  useEffect(() => {
+    if (!bodyKey || missing || uncertain) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      setPriceError("");
+      void request<Quote>(`${url}/quote`, { method: "POST", body: bodyKey, signal: controller.signal }).then(value => {
+        if (!value.confirmation || !hasHappyWanPrice(value)) throw new Error("Сервер не подтвердил резерв.");
+        if (!controller.signal.aborted) setShownPrice({ key: bodyKey, quote: value });
+      }).catch((cause: Error) => {
+        if (!controller.signal.aborted) setPriceError(cause.message || "Стоимость недоступна.");
+      });
+    }, 280);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [bodyKey, missing, uncertain, request, url]);
+
+  async function act(phase: "uploading" | "run", callback: (signal: AbortSignal, markSubmitted: () => void) => Promise<void>) {
     if (operation.current) return;
     const controller = new AbortController();
     operation.current = controller; setStep(phase); setError("");
-    try { await callback(controller.signal); }
+    let submitted = false;
+    try { await callback(controller.signal, () => { submitted = true; }); }
     catch (caught) {
       if (controller.signal.aborted) return;
       const status = (caught as { status?: number }).status;
-      if (phase === "run" && (!status || status >= 500)) {
+      if (submitted && (!status || status >= 500)) {
         setUncertain(true);
         setError("Не удалось получить подтверждение. Можно повторить отправку той же попытки: второго списания не будет.");
       } else {
-        if (phase === "run") { if (id < 0 && form) forgetPending(form); setUncertain(false); setQuote(null); }
+        if (phase === "run") { if (form) forgetPending(form); setUncertain(false); setQuote(null); }
         setError(caught instanceof Error ? caught.message : "Не удалось выполнить действие.");
       }
     } finally { if (!controller.signal.aborted) { operation.current = null; setStep("idle"); } }
@@ -96,36 +118,41 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
     });
   }
 
-  function checkout(run: boolean) {
-    if (!form || (run && !quote?.can_run)) return;
-    const body = { owner_id: form.owner_id, revision: form.revision, reader_assets: assets, ...(id < 0 ? { options } : {}) };
-    if (!run) {
-      return act("quote", async signal => {
-        const value = await request<Quote>(`${url}/quote`, { method: "POST", body: JSON.stringify(body), signal });
-        if (!value.confirmation || !Number.isFinite(value.cost_credits)) throw new Error("Сервер не подтвердил резерв.");
-        if (!signal.aborted) setQuote(value);
-      });
-    }
-    const confirmation = quote!.confirmation;
-    return act("run", async signal => {
-      if (id < 0) {
-        try { sessionStorage.setItem(pendingKey(form), JSON.stringify({ quote, assets, options })); }
-        catch { throw Object.assign(new Error("Не удалось сохранить подтверждение. Разрешите хранение данных вкладки."), { status: 409 }); }
+  function checkout() {
+    if (!form || missing || !bodyKey || (uncertain && !quote?.can_run)) return;
+    return act("run", async (signal, markSubmitted) => {
+      let approved = quote;
+      if (!uncertain) {
+        const value = await request<Quote>(`${url}/quote`, { method: "POST", body: bodyKey, signal });
+        if (!value.confirmation || !hasHappyWanPrice(value)) {
+          throw Object.assign(new Error("Сервер не подтвердил резерв."), { status: 422 });
+        }
+        if (signal.aborted) return;
+        if (!acceptsHappyWanPrice(visibleQuote?.cost_credits, value)) {
+          setShownPrice({ key: bodyKey, quote: value });
+          if (value.can_run) setError("Проверьте новую цену перед запуском.");
+          return;
+        }
+        approved = value;
       }
+      if (!approved || signal.aborted) return;
+      try { sessionStorage.setItem(pendingKey(form), JSON.stringify({ quote: approved, assets, options })); }
+      catch { throw Object.assign(new Error("Не удалось сохранить подтверждение. Разрешите хранение данных вкладки."), { status: 409 }); }
+      setQuote(approved);
+      markSubmitted();
       const result = await request<{ task: GenerationTask }>(`${url}/run`, {
-        method: "POST", body: JSON.stringify({ ...body, confirmation }), signal,
+        method: "POST", body: JSON.stringify({ ...JSON.parse(bodyKey), confirmation: approved.confirmation }), signal,
       });
       if (!result.task?.id) throw new Error("Не получили номер задачи.");
-      if (id < 0) forgetPending(form);
+      forgetPending(form);
       if (!signal.aborted) { setQuote(null); setUncertain(false); onTask(result.task); }
     });
   }
 
   const preview = safeExternalUrl(form?.trend.preview_url || "");
-  const missing = form?.recipe.slots.some(slot => slot.replaceable && slot.required && !assets[slot.id]);
   const busy = step !== "idle";
   return <Sheet open title={form?.trend.title || "Тренд HappyWan"}
-    description="Проверьте материалы и подтвердите стоимость. При открытии ничего не запускается."
+    description="Проверьте материалы и стоимость. При открытии ничего не запускается."
     onOpenChange={open => { if (!open && step !== "run") onClose(); }}>
     {step === "opening" ? <p role="status">Открываем рецепт…</p> : null}
     {form ? <div className="grid gap-3">
@@ -155,14 +182,14 @@ export function HappyWanCuratedTrend({ id, restoreFrom, request, onClose, onTask
         </label> : <strong>{slot.title} · {id < 0 ? "закреплено автором" : "сохранён в тренде"}</strong>}
         {assets[slot.id] ? <p>Материал добавлен</p> : null}
       </div>)}
-      {quote ? <section aria-label="Подтверждение стоимости" className="grid gap-2 rounded-lg border p-3">
-        <p>Резерв: <strong>{quote.cost_credits} кр.</strong> · {quote.billable_seconds} сек.</p>
-        <p className="text-sm">Входное видео: {quote.reference_seconds} сек. Неиспользованный резерв вернётся.</p>
-        {!quote.can_run ? <p>Не хватает кредитов.</p> : null}
-        <Button type="button" disabled={busy || !quote.can_run} onClick={() => void checkout(true)}>
-          {uncertain ? "Повторить отправку без второго списания" : "Подтвердить запуск"}
-        </Button>
-      </section> : <Button type="button" disabled={busy || missing} onClick={() => void checkout(false)}>Проверить цену</Button>}
+      {visibleQuote ? <section aria-label="Стоимость" className="grid gap-2 rounded-lg border p-3">
+        <p>Резерв: <strong>{visibleQuote.cost_credits} кр.</strong> · {visibleQuote.billable_seconds} сек.</p>
+        <p className="text-sm">Входное видео: {visibleQuote.reference_seconds} сек. Неиспользованный резерв вернётся.</p>
+        {!visibleQuote.can_run ? <p>Не хватает кредитов.</p> : null}
+      </section> : <p role="status">{missing ? "Добавьте обязательные материалы." : priceError || "Проверяем стоимость…"}</p>}
+      <Button type="button" disabled={busy || missing || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
+        {uncertain ? "Повторить отправку без второго списания" : "Создать видео"}
+      </Button>
     </div> : null}
     {error ? <p className="mt-2 text-sm text-destructive" role="alert">{error}</p> : null}
   </Sheet>;

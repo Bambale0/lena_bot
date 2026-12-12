@@ -545,7 +545,7 @@ test("new Wan Prime draft quotes native-compatible defaults and retains explicit
 });
 
 for (const available of [true, false]) {
-test(available ? "owner photo opens an unquoted HappyWan draft" : "unavailable HappyWan photo reports the error in the standard skin", async ({ page }) => {
+test(available ? "owner photo opens HappyWan and only an explicit create queues the job" : "unavailable HappyWan photo reports the error in the standard skin", async ({ page }) => {
   const calls: string[] = [];
   const original = "https://example.test/completed.png";
   const assetUrl = "https://example.test/owned-happywan-material.png";
@@ -557,9 +557,15 @@ test(available ? "owner photo opens an unquoted HappyWan draft" : "unavailable H
   }] }));
   await page.route("**/api/v1/generations/740", route => route.fulfill({ json: task }));
   await page.route("**/api/v1/history?**", route => route.fulfill({ json: [task] }));
-  await page.route(/\/api\/(v1|web)\/(generate\/video|quote\/video|video\/quote)/, route => {
-    calls.push("paid-or-quote");
-    return route.abort();
+  await page.route(/\/api\/(v1|web)\/generate\/video(?:\/quote)?$/, route => {
+    if (route.request().url().endsWith("/quote")) {
+      calls.push("quote");
+      return route.fulfill({ json: { cost_credits: 10, balance_credits: 100, can_run: true,
+        output_seconds: 5, reference_seconds: 0, billable_seconds: 5 } });
+    }
+    calls.push("paid");
+    expect(route.request().postDataJSON()).toMatchObject({ model: "happywan", quoted_credits: 10 });
+    return route.fulfill({ status: 202, json: { ...task, id: 741, model: "happywan", gen_type: "video" } });
   });
   await page.route("**/api/web/happywan/generations/740/import-photo", route => {
     calls.push("import");
@@ -583,6 +589,11 @@ test(available ? "owner photo opens an unquoted HappyWan draft" : "unavailable H
   const studio = page.getByRole("region", { name: "Студия HappyWan" });
   await expect(studio.getByLabel("Режим HappyWan")).toHaveValue("reference");
   await expect(studio.getByText("@Image 1", { exact: true })).toBeVisible();
-  expect(calls).toEqual(["import"]);
+  await expect.poll(() => calls.filter(c => c === "quote").length).toBeGreaterThan(0);
+  expect(calls.filter(c => c === "paid")).toEqual([]);
+  await page.getByPlaceholder("Сцена, стиль, свет, движение, детали").fill("Оживи портрет");
+  await page.getByRole("button", { name: "Создать видео" }).click();
+  await expect.poll(() => calls.filter(c => c === "paid")).toEqual(["paid"]);
+  await expect(page.getByRole("dialog", { name: "Стоимость видео" })).toHaveCount(0);
 });
 }

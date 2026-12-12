@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody } from "@/lib/happywan";
+import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice } from "@/lib/happywan";
 import { kling4Intent } from "@/lib/kling4";
 import { safeExternalUrl } from "@/lib/utils";
 import type { GenerationTask, ModelInfo, UserProfile } from "@/lib/types";
@@ -47,7 +47,12 @@ export function HappyWanWebStudio() {
   const [prompt, setPrompt] = useState("");
   const [uploading, setUploading] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const [quote, setQuote] = useState<Quote | null>(null);
+  const [quoteState, setQuoteState] = useState<{ key: string; quote: Quote } | null>(null);
+  const [quoteError, setQuoteError] = useState("");
+  const priceKey = JSON.stringify({ model: HAPPYWAN, prompt: "Проверка стоимости",
+    happywan: happyWanBody(draft), happywan_owner_id: user?.id });
+  const quote = quoteState?.key === priceKey ? quoteState.quote : null;
+  const missingAssets = happyWanMissingAssets(draft);
   const [task, setTask] = useState<GenerationTask | null>(null);
   const [notice, setNotice] = useState("");
   const action = useRef(false);
@@ -117,8 +122,25 @@ export function HappyWanWebStudio() {
     return cookieRequest<{ url: string; kind: string }>("/happywan/assets", { method: "POST", body: form, signal });
   }
 
-  async function confirm(run: boolean) {
-    if (!user || action.current || uploading || !prompt.trim()) return;
+  useEffect(() => {
+    if (account !== "ready" || !user || manage || trendId || missingAssets || uploading) return;
+    const abort = new AbortController();
+    const timer = window.setTimeout(() => {
+      setQuoteError("");
+      void cookieRequest<Quote>("/generate/video/quote", {
+        method: "POST", body: priceKey, signal: abort.signal,
+      }).then(value => {
+        if (!hasHappyWanPrice(value)) throw new Error("Сервер не подтвердил стоимость.");
+        if (!abort.signal.aborted) setQuoteState({ key: priceKey, quote: value });
+      }).catch((error: Error) => {
+        if (!abort.signal.aborted) setQuoteError(error.message);
+      });
+    }, 280);
+    return () => { abort.abort(); window.clearTimeout(timer); };
+  }, [account, user, manage, trendId, priceKey, missingAssets, uploading]);
+
+  async function submit() {
+    if (!user || action.current || uploading || missingAssets || !prompt.trim()) return;
     action.current = true;
     setWaiting(true);
     setNotice("");
@@ -129,12 +151,10 @@ export function HappyWanWebStudio() {
       const current = await cookieRequest<Quote>("/generate/video/quote", {
         method: "POST", body: JSON.stringify(body),
       });
-      if (!Number.isFinite(current.cost_credits) || current.cost_credits <= 0 ||
-          typeof current.can_run !== "boolean") throw new Error("Стоимость не подтверждена.");
-      if (!run || !current.can_run || quote?.cost_credits !== current.cost_credits ||
-          quote?.billable_seconds !== current.billable_seconds) {
-        if (run) setNotice("Цена изменилась. Подтвердите новый резерв.");
-        setQuote(current);
+      if (!hasHappyWanPrice(current)) throw new Error("Стоимость не подтверждена.");
+      if (!acceptsHappyWanPrice(quote?.cost_credits, current)) {
+        setNotice(current.can_run ? "Проверьте новую цену перед запуском." : "Недостаточно кредитов.");
+        setQuoteState({ key: priceKey, quote: current });
         return;
       }
       const intent = await kling4Intent(body, user.id, 0);
@@ -142,11 +162,11 @@ export function HappyWanWebStudio() {
         method: "POST", body: JSON.stringify({ ...body, quoted_credits: current.cost_credits, intent_id: intent.id }),
       });
       intent.clear();
-      setTask(gen); setQuote(null);
+      setTask(gen);
       setNotice(`Задача №${gen.id} принята.`);
     } catch (error) {
       if ((error as {status?: number}).status === 401) {
-        setUser(null); setAccount("signed-out"); setDraft(defaultHappyWan()); setPrompt(""); setQuote(null);
+        setUser(null); setAccount("signed-out"); setDraft(defaultHappyWan()); setPrompt(""); setQuoteState(null);
       }
       setNotice(error instanceof Error ? error.message : "Не удалось подтвердить запуск.");
     } finally { action.current = false; setWaiting(false); }
@@ -171,17 +191,18 @@ export function HappyWanWebStudio() {
       </> : <>
       <label className="grid gap-1 text-sm">Промпт
         <Textarea className="min-h-24" value={prompt} maxLength={20_000} disabled={uploading || waiting}
-          onChange={event => { setPrompt(event.target.value); setQuote(null); }} />
+          onChange={event => setPrompt(event.target.value)} />
       </label>
       <HappyWanMaterials key={user.id} value={draft} prompt={prompt} busy={uploading || waiting}
         onBusyChange={setUploading} onUpload={upload} onChange={(next, updatedPrompt) => {
-          setDraft(next); setQuote(null); if (updatedPrompt !== undefined) setPrompt(updatedPrompt);
+          setDraft(next); if (updatedPrompt !== undefined) setPrompt(updatedPrompt);
         }} />
       {quote ? <section aria-label="Подтверждение стоимости" className="grid gap-2 rounded-lg border p-3 text-sm">
         <p>Максимальный резерв: <strong>{quote.cost_credits} кр.</strong> · {quote.billable_seconds} сек.</p>
         <p>Баланс: {quote.balance_credits} кр. Неиспользованный резерв вернётся.</p>
-        <Button type="button" disabled={!quote.can_run || waiting || uploading} onClick={() => void confirm(true)}>Подтвердить запуск</Button>
-      </section> : <Button type="button" disabled={waiting || uploading || !prompt.trim()} onClick={() => void confirm(false)}>Проверить цену</Button>}
+      </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
+      <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}
+        onClick={() => void submit()}>Создать видео</Button>
       </>}
       {task ? <section aria-label="Результат HappyWan" className="grid gap-1 rounded-lg border p-3 text-sm">
         <p>Задача №{task.id} · {task.status === "done" ? "готова" : task.status === "failed" ? "не выполнена" : "обрабатывается"}</p>

@@ -333,7 +333,7 @@ export class MiniAppApi {
     });
   }
 
-  quoteVideo(body: Record<string, unknown>): Promise<{
+  quoteVideo(body: Record<string, unknown>, signal?: AbortSignal): Promise<{
     cost_credits: number;
     balance_credits: number;
     can_run: boolean;
@@ -346,7 +346,7 @@ export class MiniAppApi {
     return this.request("/generate/video/quote", {
       method: "POST",
       body: JSON.stringify(body),
-    });
+    }, signal);
   }
 
   async checkReferenceAvailability(url: string, signal?: AbortSignal): Promise<unknown> {

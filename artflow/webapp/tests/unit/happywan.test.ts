@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeHappyWan, defaultHappyWan, happyWanBody, singleHappyWanPhoto } from "../../src/lib/happywan.ts";
+import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, happyWanBody, singleHappyWanPhoto } from "../../src/lib/happywan.ts";
 
 test("text never forwards parked refs unlike PRO", () => {
   const options = { ...defaultHappyWan(), image_urls: ["https://media.example/first.jpg"] };
@@ -30,4 +30,14 @@ test("owner photo shortcut requires precisely one completed image result", () =>
   assert.equal(singleHappyWanPhoto({ ...photo, result_urls: [url, "https://apix.example/static/second.png"] }), undefined);
   assert.equal(singleHappyWanPhoto({ ...photo, gen_type: "video" }), undefined);
   assert.equal(singleHappyWanPhoto({ ...photo, status: "pending" }), undefined);
+});
+
+test("HappyWan accepts only a charge no higher than the visible price", () => {
+  const quote = { cost_credits: 12, billable_seconds: 5, can_run: true };
+  assert.equal(acceptsHappyWanPrice(undefined, quote), false);
+  assert.equal(acceptsHappyWanPrice(10, quote), false);
+  assert.equal(acceptsHappyWanPrice(12, quote), true);
+  assert.equal(acceptsHappyWanPrice(15, quote), true);
+  assert.equal(acceptsHappyWanPrice(15, { ...quote, can_run: false }), false);
+  assert.equal(acceptsHappyWanPrice(15, { ...quote, cost_credits: Number.NaN }), false);
 });
