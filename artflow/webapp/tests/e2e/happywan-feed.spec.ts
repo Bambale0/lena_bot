@@ -21,7 +21,8 @@ test("HappyWan public feed does not launch on open and retries the same confirme
     } });
   });
   await page.route("**/api/web/trends/-19/happywan/quote", route => {
-    expect(route.request().postDataJSON().options.personalization).toBe("Снег");
+    const options = route.request().postDataJSON().options;
+    if (options.personalization) expect(options.personalization).toBe("Снег");
     quotes += 1;
     return route.fulfill({ json: {
       cost_credits: 28, billable_seconds: 7, reference_seconds: 2, can_run: true, confirmation: "signed-confirmation-fixture",
@@ -40,22 +41,53 @@ test("HappyWan public feed does not launch on open and retries the same confirme
   await expect(dialog.getByLabel("Загрузить: Движение")).toHaveCount(0);
   await dialog.getByLabel("Пожелания к ролику").fill("Снег");
   expect(opens).toBe(1);
-  expect(quotes).toBe(0);
+  await expect(dialog.getByRole("region", { name: "Стоимость" })).toContainText("28 кр.");
+  expect(quotes).toBeGreaterThanOrEqual(1);
   expect(sent).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Проверить цену" }).click();
-  await expect(dialog.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("28 кр.");
-  expect(sent).toHaveLength(0);
-  await dialog.getByRole("button", { name: "Подтвердить запуск" }).click();
+  await dialog.getByRole("button", { name: "Создать видео" }).click();
   await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toBeVisible();
   await page.reload();
   await expect(dialog.getByLabel("Пожелания к ролику")).toHaveValue("Снег");
   expect(sent).toHaveLength(1);
-  expect(quotes).toBe(1);
+  const quoteCount = quotes;
   await dialog.getByRole("button", { name: "Повторить отправку без второго списания" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("Задача №31");
   expect(sent).toHaveLength(2);
+  expect(quotes).toBe(quoteCount);
   expect(sent[0]).toEqual(sent[1]);
   expect(sent[0]).toEqual({ options: { personalization: "Снег" }, owner_id: 8, revision: 3, reader_assets: { own: "only-current-account-fixture" }, confirmation: "signed-confirmation-fixture" });
+});
+
+test("a viewer switch cannot restore or send another account's pending repeat", async ({ page }) => {
+  let viewer = 8;
+  let submits = 0;
+  let quotes = 0;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: { data: { id: viewer, credits: 100 } } }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: { data: [{ key: "happywan" }] } }));
+  await page.route("**/api/web/trends/-19/happywan/prepare", route => route.fulfill({ json: {
+    owner_id: viewer, revision: 3, requires_confirmation: true, trend: { title: "Тренд движения" },
+    recipe: { scenario: "reference", generate_audio: true, duration: 5, resolution: "720p",
+      slots: [{ id: "own", kind: "image", title: "Своё фото", replaceable: true, required: true }] },
+  } }));
+  await page.route("**/api/web/trends/-19/happywan/run", route => { submits++; return route.abort(); });
+  await page.route("**/api/web/trends/-19/happywan/quote", route => { quotes++; return route.abort(); });
+  await page.goto("/app/?service=happywan&feed_generation=19");
+  await expect(page.getByRole("dialog", { name: "Тренд движения" })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem("apix:happywan-feed:8:-19:3", JSON.stringify({
+    quote: { cost_credits: 20, billable_seconds: 7, reference_seconds: 2, can_run: true, confirmation: "first-viewer-token" },
+    assets: { own: "first-viewer-private-asset" }, options: { personalization: "Текст только первого аккаунта" },
+  })));
+  viewer = 9;
+  await page.reload();
+  const dialog = page.getByRole("dialog", { name: "Тренд движения" });
+  await expect(dialog.getByLabel("Пожелания к ролику")).toHaveValue("");
+  await expect(dialog).not.toContainText("Материал добавлен");
+  await expect(dialog.getByRole("button", { name: "Повторить отправку без второго списания" })).toHaveCount(0);
+  await expect(dialog.getByRole("button", { name: "Создать видео" })).toBeDisabled();
+  expect(submits).toBe(0);
+  expect(quotes).toBe(0);
 });
 
 test("Telegram opens public HappyWan without calling the legacy paid trend route", async ({ page }) => {
@@ -89,7 +121,7 @@ test("Telegram opens public HappyWan without calling the legacy paid trend route
   await page.goto("/?tgWebAppData=test&feed=77");
   const dialog = page.getByRole("dialog", { name: "Тренд движения" });
   await expect(dialog.getByLabel("Загрузить: Своё фото")).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Проверить цену" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Создать видео" })).toBeDisabled();
   expect(opens).toBe(1);
   expect(paidCalls).toBe(0);
 });

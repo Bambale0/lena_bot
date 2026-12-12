@@ -49,6 +49,23 @@ export function decodeHappyWan(raw: unknown): HappyWanOptions | undefined {
   return draft;
 }
 
+export type HappyWanPrice = { cost_credits: number; billable_seconds: number; can_run: boolean };
+
+export function hasHappyWanPrice(quote: HappyWanPrice | null | undefined): quote is HappyWanPrice {
+  return Boolean(quote && Number.isFinite(quote.cost_credits) && quote.cost_credits > 0
+    && Number.isFinite(quote.billable_seconds) && quote.billable_seconds > 0 && typeof quote.can_run === "boolean");
+}
+
+export function acceptsHappyWanPrice(shown: number | undefined, current: HappyWanPrice): boolean {
+  return hasHappyWanPrice(current) && current.can_run && typeof shown === "number"
+    && Number.isFinite(shown) && current.cost_credits <= shown;
+}
+
+export function happyWanMissingAssets(options: HappyWanOptions): boolean {
+  return options.scenario === "edit" ? options.video_urls.length === 0
+    : options.scenario === "reference" && options.image_urls.length + options.video_urls.length + options.audio_urls.length === 0;
+}
+
 export function happyWanBody(value?: HappyWanOptions): Record<string, unknown> {
   const options = decodeHappyWan(value) || defaultHappyWan();
   if (options.scenario === "text") {

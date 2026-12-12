@@ -1,0 +1,6 @@
+# HappyWan single-submit checkout on site and Mini App
+- Exact baseline `56277495be20f68ccdb5e180fa6a8963a9166a90` on protected `main`; no Telegram handler changes here.
+- Baseline standalone web studio and shared curated replay had a dedicated quote button followed by launch; main Mini App generic video confirmation included HappyWan.
+- Read-only live quote is rendered inline for ready draft settings. Main Next action is «Создать видео». Click rechecks on shared server quote; only debit when the cost is no higher than displayed and credits suffice. If the cost increases, show the new cap before a fresh explicit action. Do not change other models' confirmation policy.
+- Curated forms never launch when opened, edited or receiving refs; owned inputs, recipe revision, signed receipt and nonce are unchanged. Reuse an ambiguous signed attempt including after tab reload. User cookie/Telegram identities remain existing API authority.
+- Contract, schema, tariffs, admin and provider paths unchanged. Unit price-boundary cases and in-memory TypeScript typecheck complete. Added/updated browser cases for one-click launch, a higher price with no debit, native photo draft, and retry reuse. Protected GitHub WebApp/browser CI still required; no physical iPhone or paid smoke.

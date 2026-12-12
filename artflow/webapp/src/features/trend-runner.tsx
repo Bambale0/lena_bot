@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { TaskDetailSheet } from "@/components/task-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { readStudioBalance, subscribeStudioBalance } from "@/lib/studio-balance";
+import { readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import { canReopenPayment, paymentFromResponse, paymentResolution, type RepeatPayment, type PaymentProvider } from "@/features/feed-repeat-payment";
 import { isPinterestServiceTrend } from "@/features/pinterest-service";
@@ -161,6 +161,7 @@ function openTrendRunnerById(trendId: number): void {
 
 function TrendRunnerPortal() {
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
+  const viewerId = useSyncExternalStore(subscribeStudioActor, readStudioActor, () => null);
   const previousBalance = useRef(balance);
   const [trend, setTrend] = useState<TrendPublic | null>(null);
   const [curatedTrend, setCuratedTrend] = useState<{ id: number; restoreFrom?: number } | null>(null);
@@ -982,8 +983,8 @@ function TrendRunnerPortal() {
         ) : null}
       </Sheet>
 
-      {curatedTrend ? <HappyWanCuratedTrend key={`${curatedTrend.id}:${curatedTrend.restoreFrom || 0}`}
-        id={curatedTrend.id} restoreFrom={curatedTrend.restoreFrom} request={apiJson}
+      {curatedTrend && viewerId ? <HappyWanCuratedTrend key={`${viewerId}:${curatedTrend.id}:${curatedTrend.restoreFrom || 0}`}
+        viewerId={viewerId} id={curatedTrend.id} restoreFrom={curatedTrend.restoreFrom} request={apiJson}
         onClose={() => setCuratedTrend(null)} onTask={task => {
           setCuratedTrend(null); setSelectedTask(task); setTaskOpen(true);
         }} /> : null}

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { readStudioBalance, subscribeStudioBalance } from "@/lib/studio-balance";
+import { readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import type { FeedItem, GenerationTask, ModelInfo } from "@/lib/types";
 import { notifyHaptic, openExternalUrl } from "@/lib/telegram";
@@ -205,6 +205,7 @@ function itemLooksVideo(item: FeedItem): boolean {
 function FeedRemixRunnerPortal() {
   const [happySource, setHappySource] = useState<number | null>(null);
   const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
+  const viewerId = useSyncExternalStore(subscribeStudioActor, readStudioActor, () => null);
   const previousBalance = useRef(balance);
   const [item, setItem] = useState<FeedItem | null>(null);
   const [sourceMediaUrl, setSourceMediaUrl] = useState("");
@@ -925,9 +926,10 @@ function FeedRemixRunnerPortal() {
     return "Добавь свои материалы, проверь стоимость и нажми «Запустить повтор».";
   }, [phase]);
 
-  if (happySource) return <HappyWanCuratedTrend key={happySource} id={-happySource} request={apiJson}
+  if (happySource) return viewerId ? <HappyWanCuratedTrend key={`${viewerId}:${happySource}`}
+    viewerId={viewerId} id={-happySource} request={apiJson}
     onClose={() => { setHappySource(null); cancelPending(); }}
-    onTask={task => { setHappySource(null); pendingRemix?.resolve(task); pendingRemix = null; }} />;
+    onTask={task => { setHappySource(null); pendingRemix?.resolve(task); pendingRemix = null; }} /> : null;
 
   return (
     <Sheet

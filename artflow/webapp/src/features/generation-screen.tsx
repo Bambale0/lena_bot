@@ -1,5 +1,5 @@
 import { HappyWanMaterials } from "@/components/happywan-materials";
-import { defaultHappyWan, HAPPYWAN } from "@/lib/happywan";
+import { defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice, type HappyWanPrice } from "@/lib/happywan";
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
 import { SeedanceAudioInput } from "@/components/seedance-audio-input";
 import { Kling4Materials } from "@/components/kling4-materials";
@@ -37,6 +37,8 @@ interface GenerationScreenProps {
   onUploadReferenceFiles: (files: File[]) => void;
   onUploadVideoFile: (file: File) => void;
   onSubmit: () => void;
+  onSubmitHappyWan?: (shownPrice: number | undefined) => void;
+  onQuoteHappyWan?: (body: Record<string, unknown>, signal: AbortSignal) => Promise<HappyWanPrice>;
   onResetPreset: () => void;
   onUploadHappyWan?: (file: File, signal: AbortSignal) => Promise<{ url: string; kind: string }>;
   onUploadKling4?: (file: File) => Promise<{ url: string; kind?: string }>;
@@ -177,6 +179,8 @@ function GenerationScreen({
   onUploadReferenceFiles,
   onUploadVideoFile,
   onSubmit,
+  onSubmitHappyWan,
+  onQuoteHappyWan,
   onResetPreset,
   onQuoteWan,
   onUploadKling4,
@@ -331,10 +335,29 @@ function GenerationScreen({
     });
   };
 
-  const happyWanMissingAssets = happyWan.scenario === "edit" ? happyWan.video_urls.length === 0
-    : happyWan.scenario === "reference" && happyWan.image_urls.length + happyWan.video_urls.length + happyWan.audio_urls.length === 0;
+  const missingHappyWanAssets = happyWanMissingAssets(happyWan);
+  const happyQuoteKey = JSON.stringify({ model: HAPPYWAN, prompt: "Проверка стоимости", happywan: happyWanBody(happyWan) });
+  const [happyQuoteRefresh, setHappyQuoteRefresh] = useState(0);
+  const [happyQuoteState, setHappyQuoteState] = useState<{ key: string; owner: number; quote?: HappyWanPrice; error?: string } | null>(null);
+  const happyQuote = happyQuoteState?.owner === user.id && happyQuoteState.key === happyQuoteKey ? happyQuoteState : null;
+  useEffect(() => {
+    if (!happyWanSelected || !onQuoteHappyWan || missingHappyWanAssets || happyWanUploading) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void onQuoteHappyWan(JSON.parse(happyQuoteKey) as Record<string, unknown>, controller.signal)
+        .then(quote => {
+          if (!hasHappyWanPrice(quote)) throw new Error("Сервер не подтвердил стоимость.");
+          if (!controller.signal.aborted) setHappyQuoteState({ key: happyQuoteKey, owner: user.id, quote });
+        })
+        .catch((cause: Error) => {
+          if (!controller.signal.aborted) setHappyQuoteState({ key: happyQuoteKey, owner: user.id,
+            error: cause.message || "Стоимость недоступна." });
+        });
+    }, 280);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [happyWanSelected, onQuoteHappyWan, missingHappyWanAssets, happyWanUploading, happyQuoteKey, user.id, user.credits, happyQuoteRefresh]);
   const disabled = submitting || mediaUploading || !selectedModel || missingPrompt || (happyWanSelected
-    ? happyWanMissingAssets
+    ? missingHappyWanAssets || !happyQuote || happyQuote.quote?.can_run === false
     : missingReference || missingVideo || tooManyRefs || advancedInvalid || unsupportedSettings || !quoteReady || (preserveMedia && mediaInspection.issues.length > 0));
   const showReferenceUploader = !happyWanSelected && !kling4Selected && (kind === "image" || draft.mode === "image" || kind === "motion" || (isWan30 && draft.mode === "video") || selectedModel?.key === SEEDANCE_25_MODEL || (preserveMedia && (allReferences.length > 0 || (mediaInspection.referenceInputsSupported && (selectedModel?.auto_route_by_inputs === true || modes.includes("multimodal"))))));
   const showVideoUploader = !happyWanSelected && !kling4Selected && (draft.mode === "video" || kind === "motion" || Boolean(selectedModel?.supports_video_input && !isWan30) || (preserveMedia && Boolean(draft.videoUrl)));
@@ -810,8 +833,10 @@ function GenerationScreen({
               <div>
                 <p className="text-[10px] text-muted-foreground">Стоимость</p>
                 <p className="text-lg font-bold leading-none">
-                  {isWan30 && !quoteReady ? "Проверяем цену…" :
-                    referenceVideoPricePending ? "После проверки видео" : `${formatCredits(estimate)} кр.`}
+                  {happyWanSelected ? (happyQuote?.quote ? `${formatCredits(happyQuote.quote.cost_credits)} кр.`
+                    : happyQuote?.error || missingHappyWanAssets ? "Стоимость недоступна" : "Проверяем цену…")
+                    : isWan30 && !quoteReady ? "Проверяем цену…" :
+                      referenceVideoPricePending ? "После проверки видео" : `${formatCredits(estimate)} кр.`}
                 </p>
                 {isWan30 && quoteReady ? <p className="mt-1 text-[10px] text-muted-foreground">
                   {wanQuote?.billableSeconds} сек к оплате
@@ -820,14 +845,20 @@ function GenerationScreen({
                 {selectedModel?.is_per_second && !happyWanSelected ? <p className="mt-1 text-[10px] text-muted-foreground">{formatCredits(selectedModel.credits_per_sec ?? selectedModel.credits)} кр./сек</p> : null}
                 {taskCount > 1 ? <p className="mt-1 text-[10px] text-muted-foreground">{taskCount} задачи подряд</p> : null}
               </div>
-              <Button className="apix-submit-button w-full min-[430px]:w-auto min-[430px]:min-w-[56%]" disabled={disabled} onClick={onSubmit}>
+              <Button className="apix-submit-button w-full min-[430px]:w-auto min-[430px]:min-w-[56%]" disabled={disabled} onClick={() => {
+                  if (!happyWanSelected) onSubmit();
+                  else onSubmitHappyWan?.(happyQuote?.quote?.cost_credits);
+                }}>
                 {submitting ? <span className="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" /> : <WandSparkles />}
-                {submitting ? "Запуск…" : taskCount > 1 ? `Создать ${taskCount}` : "Создать"}
+                {submitting ? "Запуск…" : happyWanSelected ? "Создать видео" : taskCount > 1 ? `Создать ${taskCount}` : "Создать"}
               </Button>
             </div>
 
             <div className="flex flex-wrap gap-x-2 gap-y-0.5" aria-live="polite">
               {preserveMedia && mediaInspection.issues.length > 0 ? <ValidationError>Проверьте сохранённые материалы</ValidationError> : null}
+              {happyWanSelected && happyQuote?.error ? <ValidationError>{happyQuote.error}</ValidationError> : null}
+              {happyWanSelected && happyQuote?.quote && !happyQuote.quote.can_run ? <><ValidationError>Недостаточно кредитов</ValidationError>
+                <Button type="button" variant="ghost" size="sm" disabled={submitting || happyWanUploading} onClick={() => setHappyQuoteRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
               {missingPrompt ? <ValidationError>Нужен промпт</ValidationError> : null}
               {missingReference ? <ValidationError>{kind === "motion" ? "Нужно фото персонажа" : "Нужен референс"}</ValidationError> : null}
               {tooManyRefs ? <ValidationError>Лишние референсы</ValidationError> : null}
