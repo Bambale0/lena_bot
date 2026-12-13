@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import {
-  happyWanRatios, happyWanResolutions, happyWanSlots,
+  happyWanDuration, happyWanRatios, happyWanResolutions, happyWanSlots,
   type HappyWanOptions, type HappyWanSlot,
 } from "@/lib/happywan";
 
@@ -24,8 +23,6 @@ const slotData = {
 export function HappyWanMaterials({value, prompt, busy, onBusyChange, onChange, onUpload}: Props) {
   const transfer = useRef<AbortController | null>(null);
   const [notice, setNotice] = useState("");
-  // Keep the text being edited separate from the last duration valid for quoting.
-  const [durationDraft, setDurationDraft] = useState<string | null>(null);
   useEffect(() => () => {
     transfer.current?.abort();
     onBusyChange(false);
@@ -97,20 +94,28 @@ export function HappyWanMaterials({value, prompt, busy, onBusyChange, onChange, 
           ...value, resolution: event.target.value as HappyWanOptions["resolution"],
         })}>{happyWanResolutions.map(item => <option key={item}>{item}</option>)}</Select>
       </label>
-      {value.scenario !== "edit" ? <div className="grid grid-cols-2 gap-2">
-        <label className="grid gap-1 text-xs">Длительность, сек
-          <Input type="number" inputMode="numeric" min={2} max={45}
-            value={durationDraft ?? value.duration}
-            onBlur={() => setDurationDraft(null)}
-            onChange={event => {
-              const raw = event.currentTarget.value;
-              setDurationDraft(raw);
-              const seconds = Number(raw);
-              if (Number.isInteger(seconds) && seconds >= 2 && seconds <= 45) {
-                onChange({ ...value, duration: seconds });
-              }
-            }}/>
-        </label>
+      {value.scenario !== "edit" ? <div className="grid gap-3">
+        <div className="grid gap-1 rounded-lg border border-border p-3">
+          <label className="grid gap-1 text-xs">
+            <span className="flex items-center justify-between gap-2">
+              <span>Длительность</span>
+              <output className="font-semibold tabular-nums">{value.duration} с</output>
+            </span>
+            <input aria-label="Длительность HappyWan" aria-valuetext={`${value.duration} с`}
+              className="h-11 w-full accent-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+              type="range" min={happyWanDuration.min} max={happyWanDuration.max} step={1} value={value.duration}
+              onChange={event => onChange({ ...value, duration: event.currentTarget.valueAsNumber })}/>
+          </label>
+          <div className="flex justify-between text-xs text-muted-foreground" aria-hidden="true">
+            <span>{happyWanDuration.min} с</span><span>{happyWanDuration.max} с</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Быстрый выбор длительности">
+            {happyWanDuration.presets.map(seconds => <button key={seconds} type="button"
+              aria-pressed={seconds === value.duration}
+              className="min-h-11 min-w-11 rounded-md border border-border px-2 text-xs tabular-nums aria-pressed:border-primary aria-pressed:bg-primary/15"
+              onClick={() => onChange({ ...value, duration: seconds })}>{seconds} с</button>)}
+          </div>
+        </div>
         <label className="grid gap-1 text-xs">Формат
           <Select value={value.aspect_ratio} onChange={event => onChange({
             ...value, aspect_ratio: event.target.value as HappyWanOptions["aspect_ratio"],
