@@ -1124,6 +1124,29 @@ class PromptLike(Base):
     prompt: Mapped["UserPrompt"] = relationship(lazy="noload")
 
 
+class WinterThemePolicy(Base):
+    __tablename__ = "winter_theme_policy"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="ck_winter_theme_singleton"),
+        CheckConstraint("revision >= 0", name="ck_winter_theme_revision"),
+    )
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    updated_by_admin_tg_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+
+class WinterThemeAudit(Base):
+    __tablename__ = "winter_theme_audit"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    previous_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    new_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False, unique=True)
+    changed_by_admin_tg_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class Kling4AccessPolicy(Base):
     """Kling 4 rollout; absence is an admin-only preview."""
     __tablename__ = 'kling4_access_policy'

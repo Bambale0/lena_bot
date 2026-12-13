@@ -2451,6 +2451,15 @@ def _user_profile(user: User) -> UserProfile:
     )
 
 
+@router.get("/theme/winter")
+async def get_public_winter_theme(response: Response, session: AsyncSession = Depends(get_session)) -> dict:
+    """Only the public appearance flag; no administrative metadata."""
+    from core.winter_theme import get_winter_theme
+
+    response.headers["Cache-Control"] = "no-store"
+    return {"enabled": (await get_winter_theme(session))["enabled"]}
+
+
 @router.get("/auth/config")
 async def web_auth_config() -> dict[str, str]:
     """Public auth config for the standalone website."""
