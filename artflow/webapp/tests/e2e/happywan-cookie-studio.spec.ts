@@ -91,8 +91,10 @@ test("signed-out browser cannot reach quote and existing Telegram auth is not fa
   expect(quote).toBe(0);
 });
 
-test("duration accepts deletion and intermediate digits before quoting the new value", async ({ page }) => {
+test("duration slider and presets requote without creating a job", async ({ page }) => {
   const quotes: Record<string, unknown>[] = [];
+  let submissions = 0;
+  await page.route("**/api/web/generate/video", route => { submissions++; return route.abort(); });
   await page.route("https://telegram.org/js/telegram-web-app.js", route =>
     route.fulfill({ contentType: "application/javascript", body: "" }));
   await page.route("**/api/web/me", route => route.fulfill({ json: yes(fixture) }));
@@ -104,20 +106,21 @@ test("duration accepts deletion and intermediate digits before quoting the new v
   });
   await page.goto("/app/?service=happywan");
   await page.getByLabel("Промпт").fill("A city at night");
-  const seconds = page.getByLabel("Длительность, сек");
+  const seconds = page.getByRole("slider", { name: "Длительность HappyWan" });
   await expect(seconds).toHaveValue("5");
+  await seconds.press("Home");
+  await expect(seconds).toHaveValue("2");
   await seconds.press("End");
-  await seconds.press("Backspace");
-  await expect(seconds).toHaveValue("");
-  await seconds.pressSequentially("1");
-  await expect(seconds).toHaveValue("1");
-  await seconds.pressSequentially("0");
-  await expect(seconds).toHaveValue("10");
-  await seconds.fill("46");
-  await seconds.press("Tab");
+  await expect(seconds).toHaveValue("45");
+  await seconds.press("ArrowLeft");
+  await expect(seconds).toHaveValue("44");
+  await page.getByRole("button", { name: "10 с", exact: true }).click();
   await expect(seconds).toHaveValue("10");
   await expect.poll(() => quotes.at(-1)).toMatchObject({ happywan: { duration: 10 } });
   await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("20 кр.");
+  await page.getByLabel("Режим HappyWan").selectOption("edit");
+  await expect(seconds).toHaveCount(0);
+  expect(submissions).toBe(0);
 });
 
 test("top-up rechecks an insufficient quote without starting a job", async ({ page }) => {

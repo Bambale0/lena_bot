@@ -11,7 +11,8 @@ from uuid import uuid4
 
 from aiogram import Bot, F, Router
 from aiogram.enums import ChatType
-from aiogram.filters import Command, CommandObject
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.filters import Command
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -33,6 +34,16 @@ router = Router(name="happywan")
 logger = logging.getLogger(__name__)
 _MODES = {"text": "По описанию", "reference": "PRO · референсы", "edit": "PRO · монтаж"}
 _LIMITS = {"image": 50, "video": 10, "audio": 10}
+_DURATION_MIN, _DURATION_MAX = 2, 45
+_RATIOS = ("adaptive", "9:16", "16:9", "1:1", "3:4", "4:3", "21:9")
+
+
+def _duration(draft: dict) -> int:
+    return draft.get("duration") or 5
+
+
+def _ratio_label(value: str | None) -> str:
+    return value if value and value != "adaptive" else "Авто"
 
 
 class HappyWanFSM(StatesGroup):
@@ -41,12 +52,52 @@ class HappyWanFSM(StatesGroup):
 
 
 def _keyboard(data: dict | None = None) -> InlineKeyboardMarkup:
+    draft = (data or {}).get("draft", {})
+    panel = (data or {}).get("settings_panel")
     rows = [
-        [InlineKeyboardButton(text=label, callback_data=f"hw:mode:{value}") for value, label in _MODES.items()],
-        [InlineKeyboardButton(text=value, callback_data=f"hw:res:{value}") for value in ("480p", "720p", "1080p")],
-        [InlineKeyboardButton(text="Звук вкл/выкл", callback_data="hw:audio")],
-        [InlineKeyboardButton(text="Отмена", callback_data="hw:cancel")],
+        [InlineKeyboardButton(
+            text=("✓ " if draft.get("scenario") == value else "") + label,
+            callback_data=f"hw:mode:{value}",
+        ) for value, label in _MODES.items()],
+        [InlineKeyboardButton(
+            text=("✓ " if draft.get("resolution") == value else "") + value,
+            callback_data=f"hw:res:{value}",
+        ) for value in ("480p", "720p", "1080p")],
     ]
+    if draft and draft["scenario"] != "edit":
+        seconds = _duration(draft)
+        rows.append([
+            InlineKeyboardButton(text=f"Длительность · {seconds} с", callback_data="hw:settings:seconds"),
+            InlineKeyboardButton(text=f'Формат · {_ratio_label(draft["aspect_ratio"])}',
+                                 callback_data="hw:settings:ratio"),
+        ])
+        if panel == "seconds":
+            notch = round((seconds - _DURATION_MIN) * 7 / (_DURATION_MAX - _DURATION_MIN))
+            bar = "━" * notch + "●" + "━" * (7 - notch)
+            rows.extend([
+                [InlineKeyboardButton(text="−1 с", callback_data="hw:step:-1"),
+                 InlineKeyboardButton(text=f"{bar} {seconds} с", callback_data="hw:settings:seconds"),
+                 InlineKeyboardButton(text="+1 с", callback_data="hw:step:1")],
+                [InlineKeyboardButton(text=f"{value} с", callback_data=f"hw:seconds:{value}")
+                 for value in (2, 5, 10, 15)],
+                [InlineKeyboardButton(text=f"{value} с", callback_data=f"hw:seconds:{value}")
+                 for value in (20, 30, 45)],
+            ])
+        elif panel == "ratio":
+            ratios = [
+                InlineKeyboardButton(
+                    text=("✓ " if (draft["aspect_ratio"] or "adaptive") == value else "") + _ratio_label(value),
+                    callback_data=f"hw:ratio:{value}",
+                ) for value in _RATIOS
+            ]
+            rows.extend([ratios[:4], ratios[4:]])
+    rows.extend([
+        [InlineKeyboardButton(
+            text=("Звук: вкл." if draft.get("generate_audio", True) else "Звук: выкл."),
+            callback_data="hw:audio",
+        )],
+        [InlineKeyboardButton(text="Отмена", callback_data="hw:cancel")],
+    ])
     if data and data.get("ready_recipe") and data.get("prompt"):
         rows.insert(-1, [InlineKeyboardButton(text="Создать видео", callback_data=f'hw:run:{data["intent"]}')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -68,7 +119,7 @@ async def _start(
     await _show_compose(target, state, session, db_user)
 
 
-async def _show_compose(message: Message, state: FSMContext, session, db_user) -> None:
+async def _show_compose(message: Message, state: FSMContext, session, db_user, *, edit=False) -> None:
     data = await state.get_data()
     quote = None
     if db_user is not None:
@@ -78,30 +129,43 @@ async def _show_compose(message: Message, state: FSMContext, session, db_user) -
             quote = await happywan_quote_response(preview, preview.prompt, session, db_user)
         except (HTTPException, ValueError):
             pass
-    await _show(message, data, quote)
-    await state.update_data(shown_price=quote["cost_credits"] if quote else None)
+    sent = await _show(message, data, quote, edit=edit)
+    panel_id = message.message_id if edit else getattr(sent, "message_id", None)
+    await state.update_data(
+        shown_price=quote["cost_credits"] if quote else None,
+        panel_message_id=panel_id if type(panel_id) is int else None,
+    )
 
 
 def _cost_text(quote) -> str:
     return f'Резерв: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек. Неиспользованный резерв вернётся.'
 
 
-async def _show(message: Message, data: dict, quote=None) -> None:
+async def _show(message: Message, data: dict, quote=None, *, edit=False):
     d = data["draft"]
     audio = "со звуком" if d["generate_audio"] else "без звука"
-    ref = "формат и время первого видео" if d["scenario"] == "edit" else f'{d["duration"]}с · {d["aspect_ratio"]}'
+    ref = "как у исходного видео" if d["scenario"] == "edit" else f'{_duration(d)} с · {_ratio_label(d["aspect_ratio"])}'
     materials = " · ".join(f"{key}: {len(d[name])}" for key, name in (
         ("Фото", "image_urls"), ("Видео", "video_urls"), ("Аудио", "audio_urls"),
     ))
-    await message.answer(
-        f'HappyWan · {_MODES[d["scenario"]]} · {d["resolution"]} · {ref} · {audio}\n'
+    text = (
+        f'HappyWan · {_MODES[d["scenario"]]}\n'
+        f'{d["resolution"]} · {ref} · {audio}\n'
         f'{materials}\n\n'
-        '/hwseconds 5 — длительность (2–45 сек), /hwratio 9:16 — формат.\n'
-        'В PRO сначала пришли материалы. Слоты: @Image 1, @Video 1, @Audio 1.\n'
-        f'{_cost_text(quote) if quote else "Цена появится, когда настройки и материалы готовы."}\n'
-        'Отправь промпт — видео запустится по указанной цене.',
-        reply_markup=_keyboard(data), parse_mode=None,
+        + ('Сначала пришли материалы. Слоты: @Image 1, @Video 1, @Audio 1.\n'
+           if d["scenario"] != "text" else "")
+        + f'{_cost_text(quote) if quote else "Цена появится, когда настройки и материалы готовы."}\n'
+        + 'Отправь промпт — видео запустится по указанной цене.'
     )
+    kwargs = {"reply_markup": _keyboard(data), "parse_mode": None}
+    if not edit:
+        return await message.answer(text, **kwargs)
+    try:
+        return await message.edit_text(text, **kwargs)
+    except TelegramBadRequest as exc:
+        if "message is not modified" not in str(exc).casefold():
+            raise
+        return message
 
 
 @router.message(Command("happywan"), F.chat.type == ChatType.PRIVATE)
@@ -602,8 +666,26 @@ async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> No
         await message.answer("Создание HappyWan отменено. Запрос не отправлен.")
         return
     draft = dict(data["draft"])
-    if choice.startswith("hw:mode:") and choice.rsplit(":", 1)[-1] in _MODES:
-        draft["scenario"] = choice.rsplit(":", 1)[-1]
+    panel = data.get("settings_panel")
+    action_name, _, value = choice.removeprefix("hw:").partition(":")
+    if action_name in {"settings", "step", "seconds", "ratio"}:
+        if draft["scenario"] == "edit" or data.get("panel_message_id") != message.message_id:
+            return
+    if action_name == "settings" and value in {"seconds", "ratio"}:
+        await state.update_data(settings_panel=None if panel == value else value)
+        await _show_compose(message, state, session, db_user, edit=True)
+        return
+    if action_name == "step" and value in {"-1", "1"}:
+        draft["duration"] = min(_DURATION_MAX, max(_DURATION_MIN, _duration(draft) + int(value)))
+    elif action_name == "seconds" and value.isascii() and value.isdigit() and len(value) <= 2:
+        if not _DURATION_MIN <= int(value) <= _DURATION_MAX:
+            return
+        draft["duration"] = int(value)
+    elif action_name == "ratio" and value in _RATIOS:
+        draft["aspect_ratio"] = value
+    elif action_name == "mode" and value in _MODES:
+        draft["scenario"] = value
+        panel = None
     elif choice.startswith("hw:res:") and choice.rsplit(":", 1)[-1] in {"480p", "720p", "1080p"}:
         draft["resolution"] = choice.rsplit(":", 1)[-1]
     elif choice == "hw:audio":
@@ -619,27 +701,12 @@ async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> No
         return
     else:
         return
-    await _update(state, draft=draft)
-    await _show_compose(message, state, session, db_user)
-
-
-@router.message(HappyWanFSM.compose, Command("hwseconds", "hwratio"))
-async def control(message: Message, command: CommandObject, state: FSMContext, session, db_user) -> None:
-    data = await state.get_data()
-    if data.get("pending_prompt") is not None:
-        await message.answer("Повтори тот же промпт, чтобы проверить отправку без второго списания.")
+    if draft == data["draft"]:
         return
-    draft = dict(data["draft"])
-    value = (command.args or "").strip()
-    if command.command.lower() == "hwseconds" and value.isascii() and value.isdigit() and len(value) <= 2 and 2 <= int(value) <= 45:
-        draft["duration"] = int(value)
-    elif command.command.lower() == "hwratio" and value in {"adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"}:
-        draft["aspect_ratio"] = value
-    else:
-        await message.answer("Длительность 2–45 с, формат: adaptive, 1:1, 16:9, 9:16, 4:3, 3:4 или 21:9.")
-        return
-    await _update(state, draft=draft)
-    await _show_compose(message, state, session, db_user)
+    await _update(state, draft=draft, settings_panel=panel)
+    await _show_compose(
+        message, state, session, db_user, edit=data.get("panel_message_id") == message.message_id,
+    )
 
 
 async def _submit_compose(message, state, session, db_user, text: str) -> None:

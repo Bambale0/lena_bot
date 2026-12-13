@@ -1,4 +1,5 @@
 export const HAPPYWAN = "happywan";
+export const happyWanDuration = { min: 2, max: 45, presets: [5, 10, 15, 20, 30, 45] } as const;
 export const happyWanResolutions = ["480p", "720p", "1080p"] as const;
 export const happyWanRatios = ["adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"] as const;
 export const happyWanSlots = { image_urls: 50, video_urls: 10, audio_urls: 10 } as const;
@@ -37,7 +38,7 @@ export function decodeHappyWan(raw: unknown): HappyWanOptions | undefined {
   if (!["text", "reference", "edit"].includes(item.scenario)
     || !happyWanResolutions.includes(item.resolution) || !happyWanRatios.includes(item.aspect_ratio)
     || typeof item.generate_audio !== "boolean" || !Number.isInteger(item.duration)
-    || item.duration < 2 || item.duration > 45) return;
+    || item.duration < happyWanDuration.min || item.duration > happyWanDuration.max) return;
   const draft = { ...defaultHappyWan(), scenario: item.scenario, duration: item.duration, resolution: item.resolution,
     aspect_ratio: item.aspect_ratio, generate_audio: item.generate_audio };
   for (const field of Object.keys(happyWanSlots) as HappyWanSlot[]) {
