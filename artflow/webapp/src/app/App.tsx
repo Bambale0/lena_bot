@@ -209,12 +209,18 @@ function App() {
   const [activeTab, setActiveTab] = useState<AppTab>("feed");
   const [ux2, setUx2] = useState(false);
   const [lilac, setLilac] = useState(false);
+  const winter = lilac && new URLSearchParams(location.search).get("winter") === "1";
   const [previewBusy, setPreviewBusy] = useState(false);
   useEffect(() => {
     if (lilac) document.documentElement.dataset.apixStudio = "lilac";
     else delete document.documentElement.dataset.apixStudio;
     return () => { delete document.documentElement.dataset.apixStudio; };
   }, [lilac]);
+  useLayoutEffect(() => {
+    if (winter) document.documentElement.dataset.apixSeason = "winter";
+    else delete document.documentElement.dataset.apixSeason;
+    return () => { delete document.documentElement.dataset.apixSeason; };
+  }, [winter]);
   useEffect(() => lilac ? configureStudioChrome() : undefined, [lilac]);
   useEffect(() => configureTelegramWebApp(), []);
   const [worksRefreshing, setWorksRefreshing] = useState(false);
@@ -1367,7 +1373,7 @@ function App() {
       }} />}<WorksScreen tasks={data.recentTasks} models={[...data.imageModels, ...data.videoModels]} language={data.user.language} unavailable={data.historyUnavailable} refreshing={worksRefreshing} onOpenTask={openTask} onCreate={() => setActiveTab("create")} onRefresh={() => void refreshWorks()} /></>;
   const screen = (() => {
     if (lilac && api) {
-      if (activeTab === "home") return <LilacHome data={data} drafts={[imageDraft, videoDraft, motionDraft]} onNavigate={navigateStudio} onResume={setActiveTab} onTask={openTask} />;
+      if (activeTab === "home") return <LilacHome winter={winter} data={data} drafts={[imageDraft, videoDraft, motionDraft]} onNavigate={navigateStudio} onResume={setActiveTab} onTask={openTask} />;
       if (activeTab === "create") return <LilacCreate onNavigate={navigateStudio} />;
       if (activeTab === "ideas") return <LilacIdeas onNavigate={setActiveTab} />;
       if (activeTab === "assistant") return <LilacAssistant messages={assistantMessages} busy={assistantBusy} onSend={message => void sendAssistant(message)} />;
@@ -1484,7 +1490,7 @@ function App() {
 
   return (
     <>
-      <AppShell ux2={ux2} lilac={lilac} previewBusy={previewBusy} onNewStudio={() => void openLilac()} onExitStudio={exitLilac} activeTab={showFeed ? "feed" : activeTab} user={data.user} onTabChange={setActiveTab} onBalanceOpen={() => setBalanceOpen(true)}>
+      <AppShell ux2={ux2} lilac={lilac} winter={winter} previewBusy={previewBusy} onNewStudio={() => void openLilac()} onExitStudio={exitLilac} activeTab={showFeed ? "feed" : activeTab} user={data.user} onTabChange={setActiveTab} onBalanceOpen={() => setBalanceOpen(true)}>
         {ux2 && draftStorageUnavailable && <div className="ux2-inline-notice" role="status">{data.user.language === "en" ? "Browser storage is unavailable. Keep this tab open to retain your draft." : "Хранилище браузера недоступно. Не закрывайте вкладку, чтобы не потерять черновик."}</div>}
         {screen}
       </AppShell>

@@ -16,6 +16,7 @@ import "@/styles/lilac.css";
 import "@/styles/creation-menu.css";
 import "@/styles/creation-studio.css";
 import "@/styles/feed-gallery.css";
+import "@/features/winter/winter-theme.css";
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Mini App root element is missing");

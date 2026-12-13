@@ -861,3 +861,45 @@ test("lost owner mutation response blocks retry across reopening and reload", as
   await expect(page.getByRole("button", { name: "Проверить изменение баланса", exact: true })).toBeDisabled();
   expect(posts).toBe(1);
 });
+
+test("winter preview keeps real creation, trends, works and balance workflows", async ({ page }) => {
+  await prepare(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/api/v1/trend-categories?**", route => route.fulfill({ json: { items: [], has_more: false, next_cursor: null } }));
+  await page.goto("/?ux=3&winter=1");
+  await expect(page.locator("html")).toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByRole("heading", { name: "С Новым годом!" })).toBeVisible();
+  const home = page.locator("[data-winter-home]");
+  await expect(home.getByTestId("winter-hero")).toBeVisible();
+  const launch = home.getByRole("navigation", { name: "Быстрый запуск" });
+  await expect(launch.getByRole("button")).toHaveCount(3);
+  const dock = page.getByRole("navigation", { name: "Основная навигация" });
+  await expect(dock.getByRole("tab")).toHaveCount(5);
+  for (const [label, heading] of [["Создать фото", "Фото"], ["Оживить фото", "Видео"], ["Создать музыку", "Создать музыку"]] as const) {
+    await launch.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
+    await dock.getByRole("tab", { name: "Главная", exact: true }).click();
+  }
+  await dock.getByRole("tab", { name: "Тренды", exact: true }).click();
+  await expect(dock.getByRole("tab", { name: "Тренды", exact: true })).toHaveAttribute("aria-selected", "true");
+  await dock.getByRole("tab", { name: "Мои", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Мои работы", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Баланс — Пополнить", exact: true }).click();
+  await expect(page.getByRole("dialog").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("winter preview respects reduced motion and does not change ordinary Studio", async ({ page }) => {
+  await prepare(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?ux=3&winter=1");
+  await expect(page.locator("html")).toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByTestId("winter-hero")).toBeVisible();
+  await expect(page.locator("[data-winter-home] video[data-winter-hero-video]")).toHaveCount(0);
+  await expect.poll(() => page.locator("[data-winter-motion]").evaluateAll(nodes => nodes.flatMap(n => n.getAnimations()).length)).toBe(0);
+  await page.goto("/?ux=3");
+  await expect(page.getByRole("heading", { name: "Что создадим сегодня?" })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByTestId("winter-scene-decor")).toHaveCount(0);
+});
