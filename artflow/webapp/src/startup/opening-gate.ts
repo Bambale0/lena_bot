@@ -61,15 +61,21 @@ export function startOpening(root: HTMLElement) {
     }
     if (!appReady) return;
     finished = true;
-    cleanup();
+    // Reveal the prepared app behind the final video frame, then fade the
+    // opening out. Never fade up from an empty intermediate screen.
     delete document.body.dataset.apixOpening;
     styles.remove();
-    root.inert = false;
-    root.removeAttribute("aria-hidden");
-    layer.remove();
-    if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      root.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 380, easing: "ease-out" });
-    }
+    const removeLayer = () => {
+      cleanup();
+      root.inert = false;
+      root.removeAttribute("aria-hidden");
+      layer.remove();
+    };
+    if (mediaDone && layer.dataset.phase === "ended" &&
+        !matchMedia("(prefers-reduced-motion: reduce)").matches && typeof layer.animate === "function") {
+      const fade = layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 380, easing: "ease-out", fill: "forwards" });
+      void fade.finished.then(removeLayer, removeLayer);
+    } else removeLayer();
   }
   function finishMedia(reason: "ended" | "error" | "blocked" | "stalled") {
     if (mediaDone) return;
