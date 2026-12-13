@@ -1,5 +1,6 @@
 import { ArrowRight, Bot, Film, ImageIcon, Library, LifeBuoy, Music2, Orbit, Shapes, Sparkles, WandSparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { WinterSceneDecor, WinterCardFrost } from "@/features/winter/winter-decor";
 import { CreationArt } from "@/components/creation-art";
 import { openTrendRunner } from "@/features/trend-runner";
 import { hasDraftInput } from "@/lib/draft-storage";
@@ -119,6 +120,7 @@ export function LilacHome({ data, drafts, onNavigate, onResume, onTask }: HomePr
         <HomeThumbnail url={photoPreview} kind="image" reducedMotion={reducedMotion}
           fallback={<span className="lilac-hero-fallback" aria-hidden="true"><Sparkles /><i /><i /></span>} />
         <span className="lilac-showcase-shade" aria-hidden="true" />
+        <WinterSceneDecor />
         <header className="lilac-showcase-copy">
           <span>Ваша творческая студия</span>
           <h1>Что создадим сегодня?</h1>
@@ -144,6 +146,7 @@ export function LilacHome({ data, drafts, onNavigate, onResume, onTask }: HomePr
     </section>
     <nav className="lilac-service-grid" aria-label="Быстрый запуск">
       {homeLaunchers.map(({ tab, title, Icon }) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
+        <WinterCardFrost />
         <span className="lilac-service-icon">{tab === "video"
           ? <HomeThumbnail url={trendPreview} kind="video" reducedMotion={reducedMotion} fallback={<Icon aria-hidden="true" />} />
           : <Icon aria-hidden="true" />}</span>
