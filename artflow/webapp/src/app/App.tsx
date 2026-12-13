@@ -189,8 +189,12 @@ function mergeFeedPage(current: FeedItem[], incoming: FeedItem[]): FeedItem[] {
   ];
 }
 
-function App() {
+function App({ onStartupSettled }: { onStartupSettled?: () => void } = {}) {
   const [mode, setMode] = useState<AppMode>("booting");
+  const [startupSettled, setStartupSettled] = useState(false);
+  useEffect(() => {
+    if (startupSettled && mode !== "booting") onStartupSettled?.();
+  }, [startupSettled, mode, onStartupSettled]);
   const [errorMessage, setErrorMessage] = useState("");
   const [retrying, setRetrying] = useState(false);
   const [botUsername, setBotUsername] = useState("");
@@ -598,6 +602,7 @@ function App() {
       setMode(error instanceof ApiError && [401, 403].includes(error.status) ? "locked" : "error");
     } finally {
       setRetrying(false);
+      setStartupSettled(true);
     }
   }, [hydrateDraftDefaults, processStartParam]);
 

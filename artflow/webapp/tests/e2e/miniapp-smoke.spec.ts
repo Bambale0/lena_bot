@@ -604,3 +604,52 @@ test(available ? "owner photo opens HappyWan and only an explicit create queues 
   await expect(page.getByRole("dialog", { name: "Стоимость видео" })).toHaveCount(0);
 });
 }
+
+
+test("opening plays to ended even when bootstrap is already ready", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: () => Promise.resolve() });
+  });
+  await page.route("**/winter/opening.mp4", async route => {
+    await new Promise<void>(resolve => page.once("close", () => resolve()));
+    await route.abort().catch(() => undefined);
+  });
+  await page.goto("/?tgWebAppData=test", { waitUntil: "domcontentloaded" });
+  const video = page.getByTestId("apix-opening-video");
+  await expect(video).toBeVisible();
+  await expect(page.locator("#root .apix-shell")).toHaveCount(1);
+  await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+  await expect(video).not.toHaveAttribute("poster", /.+/);
+  await video.dispatchEvent("ended");
+  await expect(page.locator("#apix-opening")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Лента" })).toBeVisible();
+  await page.getByRole("tab", { name: "Фото" }).click();
+  await expect(page.locator("#apix-opening")).toHaveCount(0);
+});
+
+test("opening holds the final frame until bootstrap settles", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(HTMLMediaElement.prototype, "play", { configurable: true, value: () => Promise.resolve() });
+  });
+  await page.route("**/winter/opening.mp4", async route => {
+    await new Promise<void>(resolve => page.once("close", () => resolve()));
+    await route.abort().catch(() => undefined);
+  });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/me", async route => { await pending; await route.fulfill({ json: user }); });
+  await page.goto("/?tgWebAppData=test", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("apix-opening-video").dispatchEvent("ended");
+  await expect(page.locator("#apix-opening")).toHaveAttribute("data-phase", "ended");
+  await expect(page.locator("#root")).toHaveAttribute("aria-hidden", "true");
+  release();
+  await expect(page.locator("#apix-opening")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Лента" })).toBeVisible();
+});
+
+test("opening network error does not lock the application", async ({ page }) => {
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.goto("/?tgWebAppData=test");
+  await expect(page.locator("#apix-opening")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Лента" })).toBeVisible();
+});
