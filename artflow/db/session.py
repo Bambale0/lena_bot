@@ -1,13 +1,11 @@
 # db/session.py
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from core.config import settings
 from core.request_identity import clear_current_user, reset_current_user
 from db import repository as repo
+from db.engine import AsyncSessionLocal as AsyncSessionLocal
+from db.engine import engine as engine
 from db.feed_engagement_guard import install_feed_engagement_guard
-
-engine = create_async_engine(settings.DATABASE_URL, echo=False, pool_pre_ping=True)
-AsyncSessionLocal = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
 
 install_feed_engagement_guard(repo)
 

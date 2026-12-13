@@ -27,7 +27,8 @@ def test_trend_category_migration_is_the_single_expand_only_head() -> None:
     config = Config()
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["063_happywan_feed_revisions"]
+    assert scripts.get_heads() == ["064_telegram_update_inbox"]
+    assert scripts.get_revision("064_telegram_update_inbox").down_revision == "063_happywan_feed_revisions"
     assert scripts.get_revision("063_happywan_feed_revisions").down_revision == "062_happywan_canary_uses"
     assert scripts.get_revision("062_happywan_canary_uses").down_revision == "061_happywan_trend_grants"
     assert scripts.get_revision("061_happywan_trend_grants").down_revision == "060_happywan_intents"
