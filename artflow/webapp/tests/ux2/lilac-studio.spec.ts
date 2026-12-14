@@ -861,3 +861,332 @@ test("lost owner mutation response blocks retry across reopening and reload", as
   await expect(page.getByRole("button", { name: "Проверить изменение баланса", exact: true })).toBeDisabled();
   expect(posts).toBe(1);
 });
+
+test("winter preview keeps real creation, feed, works and balance workflows", async ({ page }) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/api/v1/trend-categories?**", route => route.fulfill({ json: { items: [], has_more: false, next_cursor: null } }));
+  await page.goto("/?ux=3&winter=1");
+  await expect(page.locator("html")).toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByRole("heading", { name: "С Новым годом!" })).toBeVisible();
+  const home = page.locator("[data-winter-home]");
+  await expect(home.getByTestId("winter-hero")).toBeVisible();
+  const launch = home.getByRole("navigation", { name: "Быстрый запуск" });
+  await expect(launch.getByRole("button")).toHaveCount(3);
+  const dock = page.getByRole("navigation", { name: "Основная навигация" });
+  await expect(dock.getByRole("tab")).toHaveCount(5);
+  for (const [label, heading] of [["Создать фото", "Фото"], ["Оживить фото", "Видео"], ["Создать музыку", "Создать музыку"]] as const) {
+    await launch.getByRole("button", { name: label, exact: true }).click();
+    await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
+    await dock.getByRole("tab", { name: "Главная", exact: true }).click();
+  }
+  await expect(dock.getByRole("tab", { name: "Тренды", exact: true })).toHaveCount(0);
+  await dock.getByRole("tab", { name: "Лента", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Лента", exact: true })).toBeVisible();
+  await expect(dock.getByRole("tab", { name: "Лента", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Тренды", exact: true })).toBeVisible();
+  await dock.getByRole("tab", { name: "Мои", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Мои работы", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Баланс — Пополнить", exact: true }).click();
+  await expect(page.getByRole("dialog").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("winter preview respects reduced motion and does not change ordinary Studio", async ({ page }) => {
+  await prepare(page);
+  let enabled = true;
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled } }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?ux=3&winter=1");
+  await expect(page.locator("html")).toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByTestId("winter-hero")).toBeVisible();
+  await expect(page.locator("[data-winter-home] video[data-winter-hero-video]")).toHaveCount(0);
+  await expect.poll(() => page.locator("[data-winter-motion]").evaluateAll(nodes => nodes.flatMap(n => n.getAnimations()).length)).toBe(0);
+  enabled = false;
+  await page.goto("/?ux=3");
+  await expect(page.getByRole("heading", { name: "Что создадим сегодня?" })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-apix-season", "winter");
+  await expect(page.getByTestId("winter-scene-decor")).toHaveCount(0);
+});
+
+
+test("admin winter switch persists on server, enables opening and theme, then disables both", async ({ page }) => {
+  await prepare(page, true, defaultVideoModels, true);
+  let enabled = false, revision = 0, openingRequests = 0;
+  const changes: Array<{ enabled: boolean; expected_revision: number }> = [];
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled } }));
+  await page.route("**/api/web/admin/winter-theme", async route => {
+    if (route.request().method() === "PUT") {
+      const body = route.request().postDataJSON();
+      changes.push(body);
+      if (body.expected_revision !== revision) return route.fulfill({ status: 409, json: { error: "stale" } });
+      enabled = body.enabled; revision++;
+    }
+    return route.fulfill({ json: { ok: true, data: { enabled, revision } } });
+  });
+  await page.route("**/winter/opening.mp4", route => { openingRequests++; return route.abort(); });
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/api/v1/admin/overview", route => route.fulfill({ json: { summary: { users_total: 1 } } }));
+  await page.route("**/api/v1/admin/users?**", route => route.fulfill({ json: { items: [] } }));
+  await page.route("**/api/v1/admin/withdrawals?**", route => route.fulfill({ json: { items: [] } }));
+  const enter = async () => {
+    await page.getByRole("tab", { name: "Профиль", exact: true }).click();
+    await page.getByRole("button", { name: "Управление APIX", exact: true }).click();
+    await page.getByRole("button", { name: "Настройки системы", exact: true }).click();
+    await page.getByRole("button", { name: "Новогодняя тема", exact: true }).click();
+  };
+  const toggle = page.getByRole("switch", { name: "Новогодняя тема", exact: true });
+  await page.goto("/?ux=3");
+  await expect(page.getByRole("heading", { name: "Что создадим сегодня?" })).toBeVisible();
+  expect(openingRequests).toBe(0);
+  await enter();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  await expect(page.getByRole("alertdialog")).toBeVisible();
+  expect(changes).toEqual([]);
+  await page.getByRole("button", { name: "Подтвердить изменение", exact: true }).click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByText("Настройка сохранена и проверена.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "С Новым годом!" })).toBeVisible();
+  expect(openingRequests).toBe(1);
+  await enter();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await toggle.click();
+  await page.getByRole("button", { name: "Подтвердить изменение", exact: true }).click();
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await page.goto("/?ux=3&winter=1"); // query cannot override the server's off switch
+  await expect(page.getByRole("heading", { name: "Что создадим сегодня?" })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveAttribute("data-apix-season", "winter");
+  expect(openingRequests).toBe(1);
+  expect(changes).toEqual([{ enabled: true, expected_revision: 0 }, { enabled: false, expected_revision: 1 }]);
+});
+
+test("winter flag network error opens ordinary Studio without requesting opening media", async ({ page }) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.abort());
+  let requests = 0;
+  await page.route("**/winter/opening.mp4", route => { requests++; return route.abort(); });
+  await page.goto("/?ux=3&winter=1");
+  await expect(page.getByRole("heading", { name: "Что создадим сегодня?" })).toBeVisible();
+  await expect(page.locator("#apix-opening")).toHaveCount(0);
+  expect(requests).toBe(0);
+});
+
+
+test("winter home uses ranked community previews and opens the exact work without a write", async ({ page }) => {
+  const writes = await prepare(page);
+  await page.route("**/winter/art/**", route => route.abort());
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  const top = [
+    {id: 902, gen_type: "video", author: "Автор топового видео", model: "fixture-video", result_url: "/app/fixture-top-video.mp4"},
+    {id: 901, gen_type: "image", author: "Автор топового фото", model: "fixture-image", result_url: "/app/fixture-top-photo.svg", prompt: "Закрытый промпт автора", prompt_hidden: true},
+  ];
+  await page.route("**/api/v1/feed?**", route => route.fulfill({ json: new URL(route.request().url()).searchParams.get("source") === "top" ? top : [
+    {id: 903, gen_type: "image", author: "Автор недавней работы", model: "recent-model", result_url: "/app/fixture-top-photo.svg"},
+  ] }));
+  await page.route("**/api/v1/trends?**", route => route.fulfill({ json: [
+    {id: 904, kind: "image", title: "Админский шаблон", preview_url: "/app/fixture-top-photo.svg"},
+  ] }));
+  await page.route("**/fixture-top-photo.svg", route => route.fulfill({ contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>' }));
+  await page.route("**/fixture-top-video.mp4", route => route.fulfill({ contentType:"video/mp4", body:"fixture" }));
+  await page.goto("/?ux=3");
+  const home = page.locator("[data-winter-home]");
+  await expect(home.getByTestId("winter-hero")).toBeVisible();
+  await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
+  await expect(home.locator("[data-winter-ornament]")).toHaveCount(5);
+  await expect(home.getByTestId("winter-scene-decor").locator(".winter-flake")).toHaveCount(24);
+  await expect(home.getByRole("heading", { name: "Топовые работы", exact: true })).toBeVisible();
+  const rail = home.locator(".lilac-preview-rail");
+  await expect(rail.getByRole("button").first()).toHaveAccessibleName(/Автор топового видео/);
+  const photo = rail.getByRole("button", { name: /Автор топового фото/ });
+  await expect(photo.locator("img")).toHaveAttribute("src", /fixture-top-photo.svg$/);
+  await expect(rail.getByRole("button", { name: /Автор недавней работы|Админский шаблон/ })).toHaveCount(0);
+  await expect(rail.locator("[src*='/winter/']")).toHaveCount(0);
+  expect(await page.getByTestId("winter-snow-field").evaluate(el => getComputedStyle(el).pointerEvents)).toBe("none");
+  await photo.click();
+  const viewer = page.getByRole("dialog", { name: "Просмотр работы" });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator("img.feed-viewer-result")).toHaveAttribute("src", /fixture-top-photo.svg$/);
+  await expect(viewer.getByText("Закрытый промпт автора")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Лента", exact: true })).toHaveAttribute("aria-selected", "true");
+  await viewer.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await expect(viewer).toHaveCount(0);
+  await page.getByRole("tab", { name: "Главная", exact: true }).click();
+  await home.getByRole("button", { name: "Вся лента", exact: false }).click();
+  await expect(page.getByRole("heading", { name: "Лента", exact: true })).toBeVisible();
+  await expect(viewer).toHaveCount(0);
+  await page.getByRole("tab", { name: "Профиль", exact:true }).click();
+  await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(writes).toEqual([]);
+});
+
+for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) {
+  test("winter hero occupies the first screen with centered media and real overlays " + viewport.width, async ({ page }) => {
+    await prepare(page);
+    await page.setViewportSize(viewport);
+    await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
+    await page.route("**/winter/opening.mp4", route => route.abort());
+    await page.route("**/winter/hero.mp4", route => route.abort());
+    await page.goto("/?ux=3");
+    const hero = page.getByTestId("winter-hero");
+    await expect(hero).toBeVisible();
+    if (viewport.width < 700) {
+      const poster = hero.locator(".winter-hero-poster");
+      await expect.poll(async () => {
+        const [frame, scene] = await Promise.all([poster.boundingBox(), hero.boundingBox()]);
+        return frame && scene ? Math.abs(frame.height - scene.height) : Infinity;
+      }).toBeLessThan(1);
+    }
+    await expect(hero.getByRole("navigation", { name: "Быстрый запуск" })).toBeVisible();
+    const geometry = await hero.evaluate(element => {
+      const area = element.getBoundingClientRect();
+      const art = element.querySelector(".winter-hero-art")!.getBoundingClientRect();
+      const buttons = element.querySelector(".winter-primary-grid")!.getBoundingClientRect();
+      const greeting = element.querySelector(".winter-hero-copy")!.getBoundingClientRect();
+      return { w:area.width,h:area.height,x:area.x,y:area.y, bottom:area.bottom,
+        artW:art.width,artH:art.height, center:Math.abs(greeting.x+greeting.width/2-area.x-area.width/2),
+        actionsBottom:buttons.bottom,actionsTop:buttons.top };
+    });
+    expect(geometry.w).toBeGreaterThan(viewport.width*.85);
+    if (viewport.width < 700) {
+      expect(geometry.w / geometry.h).toBeCloseTo(3 / 4, 2);
+    } else {
+      expect(geometry.h).toBeGreaterThan(viewport.height*.65);
+    }
+    expect(geometry.artW).toBeCloseTo(geometry.w,0);
+    expect(geometry.artH).toBeCloseTo(geometry.h,0);
+    expect(geometry.center).toBeLessThan(3);
+    expect(geometry.actionsBottom).toBeLessThanOrEqual(geometry.bottom);
+    expect(geometry.actionsTop).toBeGreaterThan(geometry.y+geometry.h*.62);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await hero.getByRole("button", { name:"Создать фото",exact:true }).click();
+    await expect(page.getByRole("heading",{name:"Фото",exact:true}).first()).toBeVisible();
+  });
+}
+
+
+test("winter home refreshes ranked community works on return", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  let current = {id: 910, gen_type:"image", author:"Старая топовая работа", model:"fixture-image", result_url:"/app/old-ranked.svg"};
+  await page.route("**/api/v1/feed?**", route => route.fulfill({ json:new URL(route.request().url()).searchParams.get("source") === "top" ? [current] : [] }));
+  await page.route("**/*-ranked.svg", route => route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>'}));
+  await page.goto("/?ux=3");
+  const home=page.locator("[data-winter-home]");
+  await expect(home.getByRole("button",{name:/Старая топовая работа/})).toBeVisible();
+  await page.getByRole("tab",{name:"Профиль",exact:true}).click();
+  current={id:911,gen_type:"image",author:"Новая топовая работа",model:"fixture-image",result_url:"/app/new-ranked.svg"};
+  await page.getByRole("tab",{name:"Главная",exact:true}).click();
+  await expect(home.getByRole("button",{name:/Новая топовая работа/}).locator("img")).toHaveAttribute("src",/new-ranked.svg$/);
+  await expect(home.getByRole("button",{name:/Старая топовая работа/})).toHaveCount(0);
+});
+
+test("winter home handles rank API failure, retry and genuine empty response", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  let fail = true;
+  await page.route("**/api/v1/feed?**", route => {
+    if (new URL(route.request().url()).searchParams.get("source") !== "top") return route.fulfill({json:[{id: 999, author:"Не топовая работа",model:"fixture-image",gen_type:"image",result_url:"/app/other.svg"}]});
+    return fail ? route.fulfill({status:503,json:{detail:"Unavailable"}}) : route.fulfill({json:[]});
+  });
+  await page.goto("/?ux=3");
+  const home=page.locator("[data-winter-home]");
+  await expect(home.getByText("Не удалось загрузить топовые работы.",{exact:true})).toBeVisible();
+  await expect(home.getByRole("button",{name:/Не топовая работа/})).toHaveCount(0);
+  fail = false;
+  await home.getByRole("button",{name:"Повторить загрузку",exact:true}).click();
+  await expect(home.getByText("Топовых работ пока нет.",{exact:true})).toBeVisible();
+  await expect(home.getByRole("button",{name:"Вся лента",exact:false})).toBeVisible();
+});
+
+test("approved raster winter art replaces schematic decor only after all assets load", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/winter/art/scene-*.webp", route => route.abort());
+  await page.route("**/winter/art/*.webp", route => {
+    if(route.request().url().includes("scene-")) return route.abort();
+    return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="pink"/></svg>'});
+  });
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toHaveAttribute("data-winter-raster","true");
+  await expect(hero.locator(".winter-raster-art img")).toHaveCount(4);
+  await expect(hero.locator("svg.winter-bough").first()).toBeHidden();
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationDuration)).toBe("5s");
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationTimingFunction)).toBe("steps(75)");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationName)).toBe("none");
+});
+test("missing raster asset keeps the previous visible decor", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/winter/art/**", route => route.abort());
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toHaveAttribute("data-winter-raster","false");
+  await expect(hero.locator("svg.winter-bough").first()).toBeVisible();
+});
+
+test("V4 uses decoded landscape, snow and navigation artwork instead of the blurred poster", async ({page}) => {
+  await prepare(page);
+  await page.setViewportSize({width:1280,height:800});
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({json:{enabled:true}}));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toBeVisible();
+  await expect(hero).toHaveAttribute("data-winter-raster","true");
+  for (const selector of [".winter-landscape-left",".winter-landscape-right",".winter-snow-texture",".winter-nav-frost"]) {
+    const artwork=page.locator(selector);
+    await expect(artwork).toHaveCount(1);
+    await expect.poll(()=>artwork.evaluate((el:HTMLImageElement)=>el.complete && el.naturalWidth>0)).toBe(true);
+    expect(await artwork.evaluate(el=>getComputedStyle(el).pointerEvents)).toBe("none");
+  }
+  await expect(hero.locator(".winter-hero-ambient")).toHaveCount(0);
+  await expect(hero.locator("svg.winter-bough")).toHaveCount(0);
+  const video=hero.locator("video[data-winter-hero-video]");
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+  await expect(video).toHaveAttribute("data-ready","true");
+  await page.getByRole("tab",{name:"Профиль",exact:true}).click();
+  await expect(page.locator(".winter-nav-frost")).toBeVisible();
+  await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
+});
+
+test("approved opening actually decodes and plays to its native end before the live hero", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({json:{enabled:true}}));
+  await page.addInitScript(() => {
+    document.addEventListener("ended", event => {
+      if ((event.target as HTMLElement)?.dataset.testid === "apix-opening-video") {
+        document.documentElement.dataset.winterNativeEnded = "true";
+      }
+    }, true);
+  });
+  await page.goto("/?ux=3");
+  const opening=page.getByTestId("apix-opening-video");
+  await expect(opening).toHaveCount(1);
+  await expect.poll(()=>opening.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+  await expect(opening).toHaveJSProperty("videoWidth",720);
+  await expect(page.locator("#apix-opening")).toHaveCount(0,{timeout:25000});
+  await expect(page.locator("html")).toHaveAttribute("data-winter-native-ended","true");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toBeVisible();
+  const video=hero.locator("video[data-winter-hero-video]");
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+});

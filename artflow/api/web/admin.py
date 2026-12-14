@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import Date, case, cast, desc, func, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
@@ -44,6 +44,7 @@ from core.wan30_routing_policy import (
 from core.wan30_routing_policy import (
     validate_route as validate_wan_route,
 )
+from core.winter_theme import WinterThemeConflict, get_winter_theme, set_winter_theme
 from db import repository as repo
 from db.models import (
     CreditLedgerEntry,
@@ -1191,6 +1192,37 @@ async def admin_save_tribute_product(
     except Exception:
         return error_response(503, "Tribute verification or catalog persistence unavailable")
     return ok(result)
+
+
+class WinterThemeUpdate(BaseModel):
+    enabled: bool = Field(..., strict=True)
+    expected_revision: int = Field(..., ge=0, strict=True)
+
+
+@router.get("/admin/winter-theme")
+async def admin_get_winter_theme(
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    if admin_error := _admin_error(user):
+        return admin_error
+    response.headers["Cache-Control"] = "no-store"
+    return ok(await get_winter_theme(session))
+
+
+@router.put("/admin/winter-theme")
+async def admin_set_winter_theme(
+    body: WinterThemeUpdate,
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    if admin_error := _admin_error(user):
+        return admin_error
+    try:
+        return ok(await set_winter_theme(session, body.enabled, body.expected_revision, admin_tg_id=int(user.tg_id)))
+    except WinterThemeConflict as exc:
+        return error_response(409, str(exc))
 
 
 class Kling4AccessUpdate(BaseModel):

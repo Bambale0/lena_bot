@@ -471,7 +471,7 @@ export class MiniAppApi {
 
   getTrends(kind?: "image" | "video", signal?: AbortSignal): Promise<TrendItem[]> {
     const query = kind ? `?kind=${kind}&limit=64` : "?limit=64";
-    return this.request<unknown>(`/trends${query}`, {}, signal).then((value) => asArray<TrendItem>(value));
+    return this.request<unknown>(`/trends${query}`, { cache: "no-store" }, signal).then((value) => asArray<TrendItem>(value));
   }
 
   getTrendCategories(cursor?: string, signal?: AbortSignal): Promise<TrendCategoryPage> {

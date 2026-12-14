@@ -7,11 +7,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_native_telegram_back_button_tracks_dialogs_and_tabs():
     nav = (ROOT / "webapp/src/lib/telegram-navigation.ts").read_text()
-    main = (ROOT / "webapp/src/main.tsx").read_text()
+    bootstrap = (ROOT / "webapp/src/bootstrap.tsx").read_text()
     assert "BackButton" in nav
     assert "visibleDialog" in nav
     assert 'aria-selected="true"' in nav
-    assert "installTelegramNavigation" in main
+    assert "installTelegramNavigation" in bootstrap
 
 
 def test_sheet_traps_focus_escape_and_restores_previous_focus():
