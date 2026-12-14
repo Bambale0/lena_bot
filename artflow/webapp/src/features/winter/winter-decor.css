@@ -16,3 +16,11 @@ html[data-apix-season="winter"] .lilac-create-action { position:relative; }
 @media(prefers-reduced-motion:reduce) { .winter-flake { opacity:.28; } }
 
 @media (prefers-reduced-motion: reduce) { [data-winter-motion] { animation:none !important; transition:none !important; } }
+
+/* Full-scene winter decor; ornaments and particles never receive input. */
+.winter-bough { width:clamp(120px,35%,280px); top:-4px; left:-6px; }
+.winter-bough-right { left:auto; right:-6px; }
+.winter-snow-field { position:fixed; inset:0; z-index:12; overflow:hidden; pointer-events:none; opacity:.42; }
+.winter-snow-field .winter-flake { color:#fff1ff; }
+.winter-field-flake i { display:block; width:100%; height:100%; border-radius:50%; background:#fff4ff; box-shadow:0 0 5px #f7baff; }
+@media (prefers-reduced-motion: reduce) { .winter-snow-field { opacity:.15; } }

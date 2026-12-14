@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { WinterSceneDecor } from "./winter-decor";
 
 const HERO = import.meta.env.BASE_URL + "winter/hero.mp4";
 const POSTER = import.meta.env.BASE_URL + "winter/hero.webp";
 
 // The approved scene is an independent media layer; all controls remain real DOM.
-export function WinterHero({ reduced, english }: { reduced: boolean; english: boolean }) {
+export function WinterHero({ reduced, english, children }: { reduced: boolean; english: boolean; children: ReactNode }) {
   const host = useRef<HTMLElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [visible, setVisible] = useState(true);
@@ -37,6 +37,7 @@ export function WinterHero({ reduced, english }: { reduced: boolean; english: bo
   }, [visible, reduced, failed]);
   return <article ref={host} className="winter-hero" data-testid="winter-hero">
     <div className="winter-hero-art" aria-hidden="true">
+      {!posterFailed && <img className="winter-hero-ambient" src={POSTER} alt="" />}
       {!posterFailed && <img className="winter-hero-poster" src={POSTER} alt="" onError={() => setPosterFailed(true)} />}
       {!reduced && !failed && <video ref={video} className="winter-hero-video" data-winter-hero-video
         data-ready={ready} src={HERO} muted loop playsInline preload="auto" disablePictureInPicture
@@ -48,5 +49,6 @@ export function WinterHero({ reduced, english }: { reduced: boolean; english: bo
       <h1>{english ? "Happy New Year!" : "С Новым годом!"}</h1>
       <p>{english ? "Create magic with APIX" : "Создавай магию вместе с APIX"}</p>
     </header>
+    <div className="winter-hero-actions">{children}</div>
   </article>;
 }

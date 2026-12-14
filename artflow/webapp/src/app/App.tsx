@@ -1113,6 +1113,21 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
     }
   }, [api, trendsLoading]);
 
+  // Winter decoration does not own trend content. Refresh the actual visible
+  // catalog on each return to Home; keep the last valid response on errors.
+  useEffect(() => {
+    if (!winter || !api || mode !== "live" || activeTab !== "home") return;
+    const owner = latestActor.current;
+    const controller = new AbortController();
+    void api.getTrends(undefined, controller.signal).then(trends => {
+      if (controller.signal.aborted || latestActor.current !== owner) return;
+      setData(current => current?.user.id === owner ? { ...current, trends } : current);
+    }).catch(error => {
+      if (!controller.signal.aborted) console.warn("[apix:home] trend catalog refresh failed", error);
+    });
+    return () => controller.abort();
+  }, [winter, api, mode, activeTab]);
+
   const prepareTrend = useCallback(async (trend: TrendItem) => {
     if (!api || preparingTrendId) return;
     setPreparingTrendId(trend.id);

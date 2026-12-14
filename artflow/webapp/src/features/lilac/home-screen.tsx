@@ -118,7 +118,15 @@ export function LilacHome({ data, drafts, onNavigate, onResume, onTask, winter =
   const en = data.user.language === "en";
   return <div className="lilac-page lilac-home" data-winter-home={winter ? "" : undefined}>
     {data.user.credits === 0 && <div className="lilac-row"><span><strong>Баланс пока 0</strong><small>Можно выбрать пример и добавить фото. Перед платным запуском пополните баланс.</small></span><button className="lilac-primary" onClick={() => readStudioBalance()?.onOpen()}>Пополнить</button></div>}
-    {winter ? <WinterHero reduced={reducedMotion} english={en} /> : <section className="lilac-showcase" aria-label="Витрина APIX">
+    {winter ? <WinterHero reduced={reducedMotion} english={en}>
+      <nav className="winter-primary-grid" aria-label="Быстрый запуск">
+      {homeLaunchers.slice(0,3).map(({ tab, title, Icon }, i) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
+        <WinterCardFrost /><Icon className="winter-action-icon" aria-hidden="true" />
+        <strong>{(en ? ["Photo","Video","Music"] : ["Фото","Видео","Музыка"])[i]}</strong>
+        <small>{(en ? ["Create an image","Animate your idea","Create a track"] : ["Создать образ","Оживить идею","Создать трек"])[i]}</small>
+      </button>)}
+    </nav>
+    </WinterHero> : <section className="lilac-showcase" aria-label="Витрина APIX">
       <article className="lilac-showcase-hero" role="group" aria-label="Главный сценарий">
         <HomeThumbnail url={photoPreview} kind="image" reducedMotion={reducedMotion}
           fallback={<span className="lilac-hero-fallback" aria-hidden="true"><Sparkles /><i /><i /></span>} />
@@ -146,20 +154,14 @@ export function LilacHome({ data, drafts, onNavigate, onResume, onTask, winter =
       </div>
       <span className="lilac-showcase-dots" aria-hidden="true"><i /><i /><i /><i /></span>
     </section>}
-    {winter ? <nav className="winter-primary-grid" aria-label="Быстрый запуск">
-      {homeLaunchers.slice(0,3).map(({ tab, title, Icon }, i) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
-        <WinterCardFrost /><Icon className="winter-action-icon" aria-hidden="true" />
-        <strong>{(en ? ["Photo","Video","Music"] : ["Фото","Видео","Музыка"])[i]}</strong>
-        <small>{(en ? ["Create an image","Animate your idea","Create a track"] : ["Создать образ","Оживить идею","Создать трек"])[i]}</small>
-      </button>)}
-    </nav> : <nav className="lilac-service-grid" aria-label="Быстрый запуск">
+    {!winter ? <nav className="lilac-service-grid" aria-label="Быстрый запуск">
       {homeLaunchers.map(({ tab, title, Icon }) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
         <span className="lilac-service-icon">{tab === "video"
           ? <HomeThumbnail url={trendPreview} kind="video" reducedMotion={reducedMotion} fallback={<Icon aria-hidden="true" />} />
           : <Icon aria-hidden="true" />}</span>
         <span>{title}</span>
       </button>)}
-    </nav>}
+    </nav> : null}
     {saved.length > 0 && <section><div className="lilac-section-title"><h2>Продолжить черновик</h2></div>
       {saved.map(draft => <button className="lilac-row" key={draft.kind} onClick={() => onResume(draft.kind === "image" ? "photo" : draft.kind)}>
         <span className="lilac-mini-icon"><Orbit /></span><span><strong>{draft.kind === "image" ? "Фото" : draft.kind === "video" ? "Видео" : "Движение"}</strong><small>{draft.prompt.trim() || "Материалы уже добавлены"}</small></span><ArrowRight size={18} />

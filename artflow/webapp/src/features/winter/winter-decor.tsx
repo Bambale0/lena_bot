@@ -52,6 +52,35 @@ function Snowflake({ x, y, size }: {x: number; y: number; size: number}) {
   </g>;
 }
 
+function WinterOrnament({x,y,length,r,color,phase}: {x:number;y:number;length:number;r:number;color:string;phase:number}) {
+  const id=useId();
+  const cy=y+length+r+7;
+  return <g data-winter-ornament="" data-winter-motion="sway" data-phase={phase}
+    style={{transformBox:"view-box",transformOrigin:`${x/220*100}% ${y/170*100}%`}}>
+    <defs><radialGradient id={id} cx=".28" cy=".2" r=".9">
+      <stop stopColor="#fff5ff"/><stop offset=".35" stopColor={color}/>
+      <stop offset=".75" stopColor="#8b347e"/><stop offset="1" stopColor="#321139"/>
+    </radialGradient></defs>
+    <path d={`M${x} ${y}v${length}`} stroke="#f8d5ef" strokeWidth="1.25"/>
+    <path d={`M${x} ${y+length}c-14-12-19 0 0 6 19-6 14-18 0-6`} fill="#d94db2" stroke="#ffd1ed"/>
+    <rect x={x-5} y={y+length+2} width="10" height="7" rx="2" fill="#f3d9bb"/>
+    <circle cx={x} cy={cy} r={r} fill={`url(#${id})`} stroke="#ffe0f7" strokeWidth="1.1"/>
+    <ellipse cx={x-r*.36} cy={cy-r*.44} rx={r*.29} ry={r*.11} fill="#fff" opacity=".8" transform={`rotate(-38 ${x-r*.36} ${cy-r*.44})`}/>
+    <g color="#fff4ff" data-winter-motion="frost" data-phase={phase}><Snowflake x={x} y={cy} size={r/18}/></g>
+  </g>;
+}
+
+export function WinterSnowField() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useWinterMotion(ref);
+  return <span ref={ref} className="winter-snow-field" data-testid="winter-snow-field" aria-hidden="true">
+    {Array.from({length:32},(_,i)=><span key={i} className="winter-flake winter-field-flake" data-winter-motion="snow" data-phase={i/32}
+      style={{left:`${(i*37+7)%99}%`,top:`${(i*19+3)%100}%`,width:i%5===0?18:i%3===0?12:5}}>
+      {i%3===0 ? <svg viewBox="0 0 28 28"><Snowflake x={14} y={14} size={1}/></svg> : <i/>}
+    </span>)}
+  </span>;
+}
+
 export function WinterSceneDecor() {
   const ref = useRef<HTMLSpanElement>(null);
   const id = useId();
@@ -74,15 +103,29 @@ export function WinterSceneDecor() {
           </g>
         })}
       </g>
-      <g className="winter-bauble" data-winter-motion="sway">
-        <path d="M84 34V72" stroke="#f6caff" strokeWidth="1.5"/>
-        <path d="M84 72c-15-17-31-3 0 7 31-10 15-24 0-7" fill="#db50bd" stroke="#fba2ee" strokeWidth="1.2"/>
-        <rect x="78" y="77" width="12" height="8" rx="2" fill="#f3c5ed"/>
-        <circle cx="84" cy="106" r="23" fill={`url(#${id}glass)`} stroke="#ffd6ff" strokeWidth="1.4"/>
-        <ellipse cx="76" cy="95" rx="7" ry="3" fill="#fff" opacity=".6" transform="rotate(-35 76 95)"/>
-        <g color="#fff4ff" data-winter-motion="twinkle" data-phase=".2"><Snowflake x={84} y={106} size={1.3}/></g>
+      {[
+        {x:38,y:30,length:43,r:14,color:"#e9a1fa",phase:.1},
+        {x:84,y:34,length:44,r:23,color:"#ec94ff",phase:.36},
+        {x:137,y:45,length:29,r:17,color:"#ffd5f4",phase:.68},
+      ].map(o => <WinterOrnament key={o.x} {...o} />)}
+      {Array.from({length:14},(_,i)=><circle key={i} className="winter-light" data-winter-motion="twinkle" data-phase={i/9} cx={12+i*9} cy={12+Math.sin(i*.65)*8+i*3} r="2.6" fill={i%3===0?"#fff1c8":"#ff8ade"}/>)}
+    </svg>
+    <svg className="winter-bough winter-bough-right" viewBox="0 0 220 170">
+      <g transform="translate(220 0) scale(-1 1)" strokeLinecap="round" fill="none">
+        {Array.from({length:5}, (_,b) => {
+          const len=112-b*11;
+          return <g key={b} transform={`translate(${b*6} ${b*7-7}) rotate(${12+b*13})`}>
+            <path d={`M-12 0 H${len+12}`} stroke="#72537c" strokeWidth="4"/>
+            {Array.from({length:20},(_,i) => {
+              const x=i*len/20, d=27*(1-i/24);
+              return <path key={i} d={`M${x} 0 q10 -4 23 -${d} M${x} 0 q10 4 23 ${d}`} stroke={`url(#${id}needle)`} strokeWidth={2-i*.025}/>;
+            })}
+          </g>;
+        })}
       </g>
-      {Array.from({length:9},(_,i)=><circle key={i} className="winter-light" data-winter-motion="twinkle" data-phase={i/9} cx={14+i*12} cy={12+Math.sin(i*.65)*8+i*3} r="2.6" fill={i%3===0?"#fff1c8":"#ff8ade"}/>)}
+      <WinterOrnament x={173} y={28} length={45} r={20} color="#f0b3e8" phase={.24}/>
+      <WinterOrnament x={112} y={40} length={35} r={15} color="#b9a2ff" phase={.77}/>
+      {Array.from({length:12},(_,i)=><circle key={i} className="winter-light" data-winter-motion="twinkle" data-phase={i/12} cx={210-i*10} cy={11+i*3} r="2.5" fill={i%3===0?"#fff1c8":"#ff8ade"}/>)}
     </svg>
     <svg className="winter-crystals" viewBox="0 0 100 120">
       <defs><linearGradient id={id+"ice"} x1="0" x2="1" y1="0" y2="1"><stop stopColor="#ffe5ff"/><stop offset=".4" stopColor="#ce78f8"/><stop offset="1" stopColor="#592583" stopOpacity=".6"/></linearGradient></defs>
@@ -90,7 +133,7 @@ export function WinterSceneDecor() {
         {[[14,20,45],[48,7,92],[77,27,64]].map(([x,y,h],i)=><g key={i} transform={`translate(${x} ${y})`}><path d={`M0 16L12 0 24 16 24 ${h} 0 ${h}Z`} fill={`url(#${id}ice)`} stroke="#eac4ff"/><path d={`M12 0V${h} M0 16L12 25 24 16`} stroke="#fff1ff" strokeOpacity=".7" fill="none"/></g>)}
       </g>
     </svg>
-    {Array.from({length:12},(_,i)=><span key={i} className="winter-flake" data-winter-motion="snow" data-phase={i/12} style={{left:`${(i*37+9)%96}%`,top:`${(i*23+9)%90}%`,width: i%3===0?18:9}}>
+    {Array.from({length:24},(_,i)=><span key={i} className="winter-flake" data-winter-motion="snow" data-phase={i/24} style={{left:`${(i*37+9)%96}%`,top:`${(i*23+9)%90}%`,width: i%3===0?18:9}}>
       <svg viewBox="0 0 28 28"><Snowflake x={14} y={14} size={1}/></svg>
     </span>)}
   </span>;
