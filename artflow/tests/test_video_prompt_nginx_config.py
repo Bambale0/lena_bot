@@ -172,6 +172,8 @@ def running_nginx(tmp_path):
     feed = uploads / "feed"
     feed.mkdir(parents=True)
     (feed / "clip.mp4").write_bytes(FEED_RANGE_BODY)
+    for clip in ("opening.mp4", "hero.mp4"):
+        (feed / clip).write_bytes(FEED_RANGE_BODY)
     (uploads / "outside-feed.mp4").write_bytes(b"outside-feed-fixture")
     (feed / ".hidden.mp4").write_bytes(b"hidden-fixture")
     hidden_directory = feed / ".internal"
@@ -197,6 +199,10 @@ def running_nginx(tmp_path):
         "        add_header X-Fixture-Requested-Headers $http_access_control_request_headers;\n"
         # Only reflect delegation, without reimplementing the ASGI CORS policy.
         "        if ($request_method = OPTIONS) { return 204; }\n"
+        "    }\n"
+        "    location /app/winter/ {\n"
+        "        alias /var/www/apix-media/uploads/feed/;\n"
+        "        max_ranges 0;\n"
         "    }\n"
         "    location / { return 404; }\n"
         "}\n"
@@ -314,6 +320,18 @@ def _feed_tls_request(running_nginx, host, path, *, method="GET", headers=None, 
 
 def _lower_headers(headers):
     return {name.lower(): value for name, value in headers.items()}
+
+
+@pytest.mark.parametrize("clip", ["opening.mp4", "hero.mp4"])
+def test_winter_video_proxies_byte_ranges(running_nginx, clip):
+    status, raw_headers, body = _feed_tls_request(
+        running_nginx, "apixbotai.com", f"/app/winter/{clip}",
+        headers={"Range": "bytes=37-91"},
+    )
+    headers = _lower_headers(raw_headers)
+    assert status == 206
+    assert headers["content-range"] == f"bytes 37-91/{len(FEED_RANGE_BODY)}"
+    assert body == FEED_RANGE_BODY[37:92]
 
 
 def test_feed_video_range_responses_contain_only_requested_bytes(running_nginx):
