@@ -82,6 +82,38 @@ def test_notice_scheduler_selects_refunded_videos_without_provider_id():
     assert "generations.task_id IS NULL" in sql
 
 
+def test_notice_scheduler_includes_happywan():
+    compiled = scheduler._eligible_notice_query().compile(dialect=postgresql.dialect())
+    assert scheduler.HAPPYWAN_MODEL in compiled.params["model_1"]
+
+
+@pytest.mark.asyncio
+async def test_happywan_submit_rejection_delivers_refund_notice_once(monkeypatch):
+    row = _row(kind="failed")
+    row.model = scheduler.HAPPYWAN_MODEL
+    row.task_id = "neironych-submit:test-request"
+    row.result_url = None
+    row.error_msg = "HappyWan не принял запрос"
+    row.credits_spent = 40
+    params = json.loads(row.input_params)
+    params["refund_applied"] = True
+    row.input_params = json.dumps(params)
+    recipient = SimpleNamespace(tg_id=1234)
+    bot = SimpleNamespace(send_message=AsyncMock(), session=SimpleNamespace(close=AsyncMock()))
+    monkeypatch.setattr(miniapp_routes, "Bot", lambda **kwargs: bot)
+    monkeypatch.setattr(repo, "get_user_by_id", AsyncMock(return_value=recipient))
+
+    session = FakeSession(row)
+    assert await miniapp_routes._deliver_pending_neironych_video_notice(session, row.id)
+    assert not await miniapp_routes._deliver_pending_neironych_video_notice(session, row.id)
+
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.call_args.kwargs["chat_id"] == recipient.tg_id
+    assert "возвращено 40 кредитов" in bot.send_message.call_args.kwargs["text"]
+    assert row.credits_spent == 40
+    assert json.loads(row.input_params)["neironych_video_notice"]["state"] == "sent"
+
+
 @pytest.mark.asyncio
 async def test_notice_retries_with_backoff_and_stale_token_is_rejected():
     row = _row(kind="failed")
