@@ -17,7 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 
-import { WinterCreateOrbit } from "@/features/winter/winter-decor";
+import { WinterCreateOrbit, WinterSnowField } from "@/features/winter/winter-decor";
 import { winterParent, winterPrimaryTab } from "@/features/winter/winter-navigation";
 import winterLogo from "@/features/winter/apix-wordmark.svg";
 import { Button } from "@/components/ui/button";
@@ -180,6 +180,7 @@ function AppShell({ activeTab, user, children, onTabChange, onBalanceOpen, ux2 =
       data-width={viewport.width}
       data-height={viewport.height}
     >
+      {winter && <WinterSnowField />}
       <header className="apix-app-header grid min-h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl border border-border/70 bg-background/95 px-2 py-1.5 shadow-sm">
         {winter ? <button type="button" className="winter-wordmark apix-focus-ring" onClick={() => navigate("home")} aria-label="APIX — главная"><img src={winterLogo} alt="" /></button> : ux2 ? <button type="button" className="ux2-wordmark apix-focus-ring" onClick={() => navigate(lilac ? "home" : "feed")} aria-label={lilac ? "APIX — главная" : en ? "APIX feed" : "APIX — лента"}>
           <strong>APIX</strong><span>{lilac ? "Studio" : en ? "Preview" : "Предпросмотр"}</span>

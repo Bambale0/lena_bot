@@ -61,3 +61,52 @@ html[data-apix-season="winter"] :is(button,input,textarea,select,a):focus-visibl
 @media(min-width:700px) { [data-winter-home] { max-width:900px; } .winter-hero { aspect-ratio:1.65; } .winter-hero-art :is(img,video) { object-fit:contain; object-position:right center; } .winter-primary-grid > button { min-height:118px !important; } }
 @media(max-width:350px) { html[data-apix-season="winter"] .apix-shell[data-ui-version="3"] .apix-app-header { gap:4px; } .winter-primary-grid { gap:5px !important; } .winter-primary-grid > button { font-size:12px !important; } }
 @media(prefers-reduced-motion:reduce) { .winter-hero-video { transition:none; } }
+
+/* One continuous full-height scene, with greeting and real launch buttons layered over it. */
+html[data-apix-season="winter"] [data-winter-home] { width:100%; max-width:none; min-width:0; }
+html[data-apix-season="winter"] .winter-hero {
+  width:100%; aspect-ratio:auto; min-height:440px; height:calc(100vh - 142px);
+  height:calc(100svh - 142px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px));
+  max-height:940px; border-radius:26px; background:#24152f;
+}
+.winter-hero .winter-hero-art { overflow:hidden; }
+.winter-hero .winter-hero-art :is(img,video) {
+  position:absolute; inset:0; width:100%; height:100%; max-width:none;
+  aspect-ratio:auto; object-fit:contain; object-position:50% 50%;
+  -webkit-mask-image:none; mask-image:none;
+}
+.winter-hero .winter-hero-art .winter-hero-ambient {
+  object-fit:cover; transform:scale(1.09); filter:blur(34px) brightness(.53) saturate(1.18);
+}
+.winter-hero .winter-hero-shade {
+  background:linear-gradient(180deg,#10091b70 0%,transparent 24%,transparent 62%,#21132fb8 85%,#21132f 100%);
+}
+.winter-hero .winter-hero-copy {
+  inset:clamp(24px,4.7vh,54px) 12% auto; width:auto; text-align:center;
+  justify-items:center; gap:5px; max-width:540px; margin-inline:auto;
+}
+html[data-apix-season="winter"] .winter-hero-copy h1 { font-size:clamp(24px,4.6vw,48px); text-shadow:0 2px 12px #160927,0 0 22px #ef73d980; }
+.winter-hero .winter-hero-copy p { font-size:clamp(12px,2.4vw,16px); text-shadow:0 2px 8px #170824; }
+.winter-hero-actions { position:absolute; z-index:3; inset:auto clamp(9px,3vw,26px) clamp(10px,2vh,22px); max-width:760px; margin-inline:auto; }
+html[data-apix-season="winter"] .winter-hero-actions .winter-primary-grid > button {
+  min-height:94px; background:linear-gradient(150deg,#6a3b7ab8,#301d40ec 65%,#592e64df);
+  backdrop-filter:blur(10px); box-shadow:0 0 18px #f05bd344,inset 0 0 14px #f6a4ef24;
+}
+html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail { scrollbar-width:none; min-width:0; overscroll-behavior-x:contain; }
+html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail::-webkit-scrollbar { display:none; }
+html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail > button { flex:0 0 clamp(126px,32vw,212px); width:clamp(126px,32vw,212px); }
+@media(max-width:600px) {
+  html[data-apix-season="winter"] .winter-hero { min-height:430px; border-radius:20px; }
+  .winter-hero .winter-hero-art :is(.winter-hero-video,.winter-hero-poster) { object-position:50% 48%; }
+  .winter-hero-actions { inset-inline:7px; }
+  .winter-hero .winter-hero-copy { inset-inline:15%; }
+}
+@media(min-width:700px) {
+  html[data-apix-season="winter"] .winter-hero { min-height:460px; }
+  .winter-hero .winter-hero-art :is(.winter-hero-video,.winter-hero-poster) {
+    inset:0 auto 0 50%; width:auto; height:100%; max-width:100%;
+    aspect-ratio:3/4; transform:translateX(-50%);
+    -webkit-mask-image:linear-gradient(90deg,transparent 0%,#000 15%,#000 85%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0%,#000 15%,#000 85%,transparent 100%);
+  }
+}
