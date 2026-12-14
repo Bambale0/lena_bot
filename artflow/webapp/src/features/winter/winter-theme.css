@@ -75,9 +75,6 @@ html[data-apix-season="winter"] .winter-hero {
   aspect-ratio:auto; object-fit:contain; object-position:50% 50%;
   -webkit-mask-image:none; mask-image:none;
 }
-.winter-hero .winter-hero-art .winter-hero-ambient {
-  object-fit:cover; transform:scale(1.09); filter:blur(34px) brightness(.53) saturate(1.18);
-}
 .winter-hero .winter-hero-shade {
   background:linear-gradient(180deg,#10091b70 0%,transparent 24%,transparent 62%,#21132fb8 85%,#21132f 100%);
 }

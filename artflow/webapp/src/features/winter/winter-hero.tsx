@@ -56,7 +56,8 @@ export function WinterHero({ reduced, english, children }: { reduced: boolean; e
     data-winter-raster={rasterReady} data-winter-static={staticReady}
     data-winter-art-paused={!visible || !documentVisible || reduced}>
     <div className="winter-hero-art" aria-hidden="true">
-      {!posterFailed && <img className="winter-hero-ambient" src={POSTER} alt="" />}
+      <img className="winter-landscape winter-landscape-left" src={ART + "landscape-left.webp"} alt="" decoding="async" />
+      <img className="winter-landscape winter-landscape-right" src={ART + "landscape-right.webp"} alt="" decoding="async" />
       {!posterFailed && <img className="winter-hero-poster" src={POSTER} alt="" onError={() => setPosterFailed(true)} />}
       {!reduced && !failed && <video ref={video} className="winter-hero-video" data-winter-hero-video
         data-ready={ready} src={HERO} muted loop playsInline preload="auto" disablePictureInPicture

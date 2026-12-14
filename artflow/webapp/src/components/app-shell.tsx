@@ -17,7 +17,7 @@ import {
   Wallet,
 } from "lucide-react";
 
-import { WinterCreateOrbit, WinterSnowField } from "@/features/winter/winter-decor";
+import { WinterCreateOrbit, WinterSnowField, WinterNavFrost } from "@/features/winter/winter-decor";
 import { winterParent, winterPrimaryTab } from "@/features/winter/winter-navigation";
 import winterLogo from "@/features/winter/apix-wordmark.svg";
 import { Button } from "@/components/ui/button";
@@ -221,6 +221,7 @@ function AppShell({ activeTab, user, children, onTabChange, onBalanceOpen, ux2 =
       </main>
 
       <nav className="apix-bottom-nav apix-glass rounded-2xl p-1" aria-label="Основная навигация">
+        {winter && <WinterNavFrost />}
         <div className="apix-nav-scroll flex min-w-0 gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label="Разделы Mini App">
           {navigation.map(({ id, label, icon: Icon }) => {
             const active = id === (winter ? winterPrimaryTab(optimisticTab) : lilac ? lilacPrimaryTab(optimisticTab) : ux2 ? primaryTab(optimisticTab) : optimisticTab);

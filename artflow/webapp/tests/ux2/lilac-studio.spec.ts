@@ -977,6 +977,7 @@ test("winter flag network error opens ordinary Studio without requesting opening
 
 test("winter decoration enriches every screen without substituting trend previews", async ({ page }) => {
   await prepare(page);
+  await page.route("**/winter/art/**", route => route.abort());
   await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
   await page.route("**/winter/opening.mp4", route => route.abort());
   await page.route("**/winter/hero.mp4", route => route.abort());
@@ -1084,4 +1085,52 @@ test("missing raster asset keeps the previous visible decor", async ({page}) => 
   const hero=page.getByTestId("winter-hero");
   await expect(hero).toHaveAttribute("data-winter-raster","false");
   await expect(hero.locator("svg.winter-bough").first()).toBeVisible();
+});
+
+test("V4 uses decoded landscape, snow and navigation artwork instead of the blurred poster", async ({page}) => {
+  await prepare(page);
+  await page.setViewportSize({width:1280,height:800});
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({json:{enabled:true}}));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toBeVisible();
+  await expect(hero).toHaveAttribute("data-winter-raster","true");
+  for (const selector of [".winter-landscape-left",".winter-landscape-right",".winter-snow-texture",".winter-nav-frost"]) {
+    const artwork=page.locator(selector);
+    await expect(artwork).toHaveCount(1);
+    await expect.poll(()=>artwork.evaluate((el:HTMLImageElement)=>el.complete && el.naturalWidth>0)).toBe(true);
+    expect(await artwork.evaluate(el=>getComputedStyle(el).pointerEvents)).toBe("none");
+  }
+  await expect(hero.locator(".winter-hero-ambient")).toHaveCount(0);
+  await expect(hero.locator("svg.winter-bough")).toHaveCount(0);
+  const video=hero.locator("video[data-winter-hero-video]");
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+  await expect(video).toHaveAttribute("data-ready","true");
+  await page.getByRole("tab",{name:"Профиль",exact:true}).click();
+  await expect(page.locator(".winter-nav-frost")).toBeVisible();
+  await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
+});
+
+test("approved opening actually decodes and plays to its native end before the live hero", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({json:{enabled:true}}));
+  await page.addInitScript(() => {
+    document.addEventListener("ended", event => {
+      if ((event.target as HTMLElement)?.dataset.testid === "apix-opening-video") {
+        document.documentElement.dataset.winterNativeEnded = "true";
+      }
+    }, true);
+  });
+  await page.goto("/?ux=3");
+  const opening=page.getByTestId("apix-opening-video");
+  await expect(opening).toHaveCount(1);
+  await expect.poll(()=>opening.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
+  await expect(opening).toHaveJSProperty("videoWidth",720);
+  await expect(page.locator("#apix-opening")).toHaveCount(0,{timeout:25000});
+  await expect(page.locator("html")).toHaveAttribute("data-winter-native-ended","true");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toBeVisible();
+  const video=hero.locator("video[data-winter-hero-video]");
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:10000}).toBeGreaterThan(.1);
 });

@@ -2,6 +2,8 @@ import { useEffect, useRef, useId, type RefObject } from "react";
 import { winterFrames, WINTER_DURATION, type WinterTrack } from "./winter-motion";
 import "./winter-decor.css";
 
+const ART = import.meta.env.BASE_URL + "winter/art/";
+
 const tracks = new Set<WinterTrack>(["snow", "sway", "twinkle", "orbit", "frost"]);
 function useWinterMotion(ref: RefObject<HTMLSpanElement | null>, fallback = true) {
   useEffect(() => {
@@ -74,10 +76,19 @@ export function WinterSnowField() {
   const ref = useRef<HTMLSpanElement>(null);
   useWinterMotion(ref);
   return <span ref={ref} className="winter-snow-field" data-testid="winter-snow-field" aria-hidden="true">
+    <img className="winter-snow-texture" src={ART + "snow-field.webp"} alt="" decoding="async" />
     {Array.from({length:32},(_,i)=><span key={i} className="winter-flake winter-field-flake" data-winter-motion="snow" data-phase={i/32}
       style={{left:`${(i*37+7)%99}%`,top:`${(i*19+3)%100}%`,width:i%5===0?18:i%3===0?12:5}}>
       {i%3===0 ? <svg viewBox="0 0 28 28"><Snowflake x={14} y={14} size={1}/></svg> : <i/>}
     </span>)}
+  </span>;
+}
+
+export function WinterNavFrost() {
+  const ref = useRef<HTMLSpanElement>(null);
+  useWinterMotion(ref);
+  return <span className="winter-nav-frost-layer" aria-hidden="true" ref={ref}>
+    <img className="winter-nav-frost" src={ART + "nav-frost.webp"} alt="" decoding="async" data-winter-motion="frost" />
   </span>;
 }
 
