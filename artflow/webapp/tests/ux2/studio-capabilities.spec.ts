@@ -283,7 +283,7 @@ async function prepareOwnedVideo(page: Page, native = true) {
 async function openOwnedVideo(page: Page, ux: number) {
   await page.goto(`/?ux=${ux}`);
   await page.getByRole("tab", { name: "Профиль", exact: true }).click();
-  await page.getByRole("button", { name: "Мой ролик — Готово", exact: true }).click();
+  await page.getByRole("button", { name: ux === 3 ? "Мой ролик — Готово" : /video-fixture/, exact: ux === 3 }).click();
 }
 
 for (const [ux, native] of [[1, true], [3, false]] as const) {
