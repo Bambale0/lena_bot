@@ -3,7 +3,7 @@ import { winterFrames, WINTER_DURATION, type WinterTrack } from "./winter-motion
 import "./winter-decor.css";
 
 const tracks = new Set<WinterTrack>(["snow", "sway", "twinkle", "orbit", "frost"]);
-function useWinterMotion(ref: RefObject<HTMLSpanElement | null>) {
+function useWinterMotion(ref: RefObject<HTMLSpanElement | null>, fallback = true) {
   useEffect(() => {
     const root = ref.current;
     if (!root || typeof Element.prototype.animate !== "function") return;
@@ -41,7 +41,7 @@ function useWinterMotion(ref: RefObject<HTMLSpanElement | null>) {
       document.removeEventListener("visibilitychange", sync);
       animations.forEach(a => a.cancel());
     };
-  }, [ref]);
+  }, [ref, fallback]);
 }
 
 function Snowflake({ x, y, size }: {x: number; y: number; size: number}) {
@@ -81,12 +81,12 @@ export function WinterSnowField() {
   </span>;
 }
 
-export function WinterSceneDecor() {
+export function WinterSceneDecor({ fallback = true }: { fallback?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const id = useId();
-  useWinterMotion(ref);
+  useWinterMotion(ref, fallback);
   return <span ref={ref} className="winter-scene-decor" aria-hidden="true" data-testid="winter-scene-decor">
-    <svg className="winter-bough" viewBox="0 0 220 170">
+    {fallback && <><svg className="winter-bough" viewBox="0 0 220 170">
       <defs>
         <linearGradient id={id+"needle"} x1="0" x2="1" y1="0" y2="1"><stop stopColor="#f5d2ff"/><stop offset=".45" stopColor="#8e6eaf"/><stop offset="1" stopColor="#321847"/></linearGradient>
         <radialGradient id={id+"glass"} cx=".32" cy=".2" r=".82"><stop stopColor="#fff0ff" stopOpacity=".94"/><stop offset=".28" stopColor="#ec94ff" stopOpacity=".6"/><stop offset=".72" stopColor="#79257d" stopOpacity=".8"/><stop offset="1" stopColor="#30133d"/></radialGradient>
@@ -133,6 +133,7 @@ export function WinterSceneDecor() {
         {[[14,20,45],[48,7,92],[77,27,64]].map(([x,y,h],i)=><g key={i} transform={`translate(${x} ${y})`}><path d={`M0 16L12 0 24 16 24 ${h} 0 ${h}Z`} fill={`url(#${id}ice)`} stroke="#eac4ff"/><path d={`M12 0V${h} M0 16L12 25 24 16`} stroke="#fff1ff" strokeOpacity=".7" fill="none"/></g>)}
       </g>
     </svg>
+    </>}
     {Array.from({length:24},(_,i)=><span key={i} className="winter-flake" data-winter-motion="snow" data-phase={i/24} style={{left:`${(i*37+9)%96}%`,top:`${(i*23+9)%90}%`,width: i%3===0?18:9}}>
       <svg viewBox="0 0 28 28"><Snowflake x={14} y={14} size={1}/></svg>
     </span>)}

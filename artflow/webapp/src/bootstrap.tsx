@@ -17,6 +17,7 @@ import "@/styles/creation-menu.css";
 import "@/styles/creation-studio.css";
 import "@/styles/feed-gallery.css";
 import "@/features/winter/winter-theme.css";
+import "@/features/winter/winter-art.css";
 
 
 const search = new URLSearchParams(window.location.search);
