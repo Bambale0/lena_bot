@@ -289,6 +289,7 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
   const previousBalanceOpen = useRef(false);
   const [remixingId, setRemixingId] = useState<number | null>(null);
   const [feedSource, setFeedSource] = useState<FeedSource>("recent");
+  const [homeFeedSelection, setHomeFeedSelection] = useState<{ owner: number; item: FeedItem } | null>(null);
   const [feedLimit, setFeedLimit] = useState(FEED_PAGE_SIZE);
   const [feedHasMore, setFeedHasMore] = useState(true);
   const [feedLoading, setFeedLoading] = useState(false);
@@ -1113,21 +1114,6 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
     }
   }, [api, trendsLoading]);
 
-  // Winter decoration does not own trend content. Refresh the actual visible
-  // catalog on each return to Home; keep the last valid response on errors.
-  useEffect(() => {
-    if (!winter || !api || mode !== "live" || activeTab !== "home") return;
-    const owner = latestActor.current;
-    const controller = new AbortController();
-    void api.getTrends(undefined, controller.signal).then(trends => {
-      if (controller.signal.aborted || latestActor.current !== owner) return;
-      setData(current => current?.user.id === owner ? { ...current, trends } : current);
-    }).catch(error => {
-      if (!controller.signal.aborted) console.warn("[apix:home] trend catalog refresh failed", error);
-    });
-    return () => controller.abort();
-  }, [winter, api, mode, activeTab]);
-
   const prepareTrend = useCallback(async (trend: TrendItem) => {
     if (!api || preparingTrendId) return;
     setPreparingTrendId(trend.id);
@@ -1393,7 +1379,11 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
       }} />}<WorksScreen tasks={data.recentTasks} models={[...data.imageModels, ...data.videoModels]} language={data.user.language} unavailable={data.historyUnavailable} refreshing={worksRefreshing} onOpenTask={openTask} onCreate={() => setActiveTab("create")} onRefresh={() => void refreshWorks()} /></>;
   const screen = (() => {
     if (lilac && api) {
-      if (activeTab === "home") return <LilacHome winter={winter} data={data} drafts={[imageDraft, videoDraft, motionDraft]} onNavigate={navigateStudio} onResume={setActiveTab} onTask={openTask} />;
+      if (activeTab === "home") return <LilacHome api={api} winter={winter} data={data} drafts={[imageDraft, videoDraft, motionDraft]} onNavigate={navigateStudio} onResume={setActiveTab} onTask={openTask} onFeedItem={item => {
+        if (latestActor.current !== data.user.id) return;
+        setHomeFeedSelection({ owner: data.user.id, item });
+        setActiveTab("feed");
+      }} />;
       if (activeTab === "create") return <LilacCreate onNavigate={navigateStudio} />;
       if (activeTab === "ideas") return <LilacIdeas onNavigate={setActiveTab} />;
       if (activeTab === "assistant") return <LilacAssistant messages={assistantMessages} busy={assistantBusy} onSend={message => void sendAssistant(message)} />;
@@ -1445,6 +1435,8 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
           loadingMore={feedLoadingMore}
           hasMore={feedHasMore}
           remixingId={remixingId}
+          initialViewerItem={homeFeedSelection?.owner === data.user.id ? homeFeedSelection.item : undefined}
+          onInitialViewerItemConsumed={() => setHomeFeedSelection(null)}
           onSourceChange={(source) => {
             setFeedSource(source);
             setFeedHasMore(true);

@@ -862,7 +862,7 @@ test("lost owner mutation response blocks retry across reopening and reload", as
   expect(posts).toBe(1);
 });
 
-test("winter preview keeps real creation, trends, works and balance workflows", async ({ page }) => {
+test("winter preview keeps real creation, feed, works and balance workflows", async ({ page }) => {
   await prepare(page);
   await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
   await page.route("**/winter/opening.mp4", route => route.abort());
@@ -883,8 +883,11 @@ test("winter preview keeps real creation, trends, works and balance workflows", 
     await expect(page.getByRole("heading", { name: heading, exact: true }).first()).toBeVisible();
     await dock.getByRole("tab", { name: "Главная", exact: true }).click();
   }
-  await dock.getByRole("tab", { name: "Тренды", exact: true }).click();
-  await expect(dock.getByRole("tab", { name: "Тренды", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(dock.getByRole("tab", { name: "Тренды", exact: true })).toHaveCount(0);
+  await dock.getByRole("tab", { name: "Лента", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Лента", exact: true })).toBeVisible();
+  await expect(dock.getByRole("tab", { name: "Лента", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: "Тренды", exact: true })).toBeVisible();
   await dock.getByRole("tab", { name: "Мои", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Мои работы", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Баланс — Пополнить", exact: true }).click();
@@ -975,32 +978,54 @@ test("winter flag network error opens ordinary Studio without requesting opening
 });
 
 
-test("winter decoration enriches every screen without substituting trend previews", async ({ page }) => {
-  await prepare(page);
+test("winter home uses ranked community previews and opens the exact work without a write", async ({ page }) => {
+  const writes = await prepare(page);
   await page.route("**/winter/art/**", route => route.abort());
   await page.route("**/api/v1/theme/winter", route => route.fulfill({ json: { enabled: true } }));
   await page.route("**/winter/opening.mp4", route => route.abort());
   await page.route("**/winter/hero.mp4", route => route.abort());
-  await page.route("**/api/v1/trends?**", route => route.fulfill({ json: [
-    {id: 901, kind: "image", title: "Настоящий фототренд", preview_url: "/app/fixture-trend-photo.svg"},
-    {id: 902, kind: "video", title: "Настоящий видеотренд", preview_url: "/app/fixture-trend-video.mp4"},
+  const top = [
+    {id: 902, gen_type: "video", author: "Автор топового видео", model: "fixture-video", result_url: "/app/fixture-top-video.mp4"},
+    {id: 901, gen_type: "image", author: "Автор топового фото", model: "fixture-image", result_url: "/app/fixture-top-photo.svg", prompt: "Закрытый промпт автора", prompt_hidden: true},
+  ];
+  await page.route("**/api/v1/feed?**", route => route.fulfill({ json: new URL(route.request().url()).searchParams.get("source") === "top" ? top : [
+    {id: 903, gen_type: "image", author: "Автор недавней работы", model: "recent-model", result_url: "/app/fixture-top-photo.svg"},
   ] }));
-  await page.route("**/fixture-trend-photo.svg", route => route.fulfill({ contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>' }));
-  await page.route("**/fixture-trend-video.mp4", route => route.fulfill({ contentType:"video/mp4", body:"fixture" }));
+  await page.route("**/api/v1/trends?**", route => route.fulfill({ json: [
+    {id: 904, kind: "image", title: "Админский шаблон", preview_url: "/app/fixture-top-photo.svg"},
+  ] }));
+  await page.route("**/fixture-top-photo.svg", route => route.fulfill({ contentType:"image/svg+xml", body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>' }));
+  await page.route("**/fixture-top-video.mp4", route => route.fulfill({ contentType:"video/mp4", body:"fixture" }));
   await page.goto("/?ux=3");
   const home = page.locator("[data-winter-home]");
   await expect(home.getByTestId("winter-hero")).toBeVisible();
   await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
   await expect(home.locator("[data-winter-ornament]")).toHaveCount(5);
   await expect(home.getByTestId("winter-scene-decor").locator(".winter-flake")).toHaveCount(24);
-  const photo = home.getByRole("button", { name: /Настоящий фототренд/ });
-  await expect(photo.locator("img")).toHaveAttribute("src", /fixture-trend-photo.svg$/);
-  await expect(home.getByRole("button", { name: /Настоящий видеотренд/ })).toBeVisible();
-  await expect(home.locator(".lilac-preview-rail [src*='/winter/']")).toHaveCount(0);
+  await expect(home.getByRole("heading", { name: "Топовые работы", exact: true })).toBeVisible();
+  const rail = home.locator(".lilac-preview-rail");
+  await expect(rail.getByRole("button").first()).toHaveAccessibleName(/Автор топового видео/);
+  const photo = rail.getByRole("button", { name: /Автор топового фото/ });
+  await expect(photo.locator("img")).toHaveAttribute("src", /fixture-top-photo.svg$/);
+  await expect(rail.getByRole("button", { name: /Автор недавней работы|Админский шаблон/ })).toHaveCount(0);
+  await expect(rail.locator("[src*='/winter/']")).toHaveCount(0);
   expect(await page.getByTestId("winter-snow-field").evaluate(el => getComputedStyle(el).pointerEvents)).toBe("none");
+  await photo.click();
+  const viewer = page.getByRole("dialog", { name: "Просмотр работы" });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator("img.feed-viewer-result")).toHaveAttribute("src", /fixture-top-photo.svg$/);
+  await expect(viewer.getByText("Закрытый промпт автора")).toHaveCount(0);
+  await expect(page.getByRole("tab", { name: "Лента", exact: true })).toHaveAttribute("aria-selected", "true");
+  await viewer.getByRole("button", { name: "Закрыть", exact: true }).click();
+  await expect(viewer).toHaveCount(0);
+  await page.getByRole("tab", { name: "Главная", exact: true }).click();
+  await home.getByRole("button", { name: "Вся лента", exact: false }).click();
+  await expect(page.getByRole("heading", { name: "Лента", exact: true })).toBeVisible();
+  await expect(viewer).toHaveCount(0);
   await page.getByRole("tab", { name: "Профиль", exact:true }).click();
   await expect(page.getByTestId("winter-snow-field")).toHaveCount(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(writes).toEqual([]);
 });
 
 for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) {
@@ -1048,22 +1073,42 @@ for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) 
 }
 
 
-test("winter home refreshes the actual catalog on return without overwriting previews", async ({page}) => {
+test("winter home refreshes ranked community works on return", async ({page}) => {
   await prepare(page);
   await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
   await page.route("**/winter/opening.mp4", route => route.abort());
   await page.route("**/winter/hero.mp4", route => route.abort());
-  let current = {id: 910, kind:"image", title:"Старый опубликованный тренд", preview_url:"/app/old-trend.svg"};
-  await page.route("**/api/v1/trends?**", route => route.fulfill({ json:[current] }));
-  await page.route("**/*-trend.svg", route => route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>'}));
+  let current = {id: 910, gen_type:"image", author:"Старая топовая работа", model:"fixture-image", result_url:"/app/old-ranked.svg"};
+  await page.route("**/api/v1/feed?**", route => route.fulfill({ json:new URL(route.request().url()).searchParams.get("source") === "top" ? [current] : [] }));
+  await page.route("**/*-ranked.svg", route => route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="blue"/></svg>'}));
   await page.goto("/?ux=3");
   const home=page.locator("[data-winter-home]");
-  await expect(home.getByRole("button",{name:/Старый опубликованный тренд/})).toBeVisible();
+  await expect(home.getByRole("button",{name:/Старая топовая работа/})).toBeVisible();
   await page.getByRole("tab",{name:"Профиль",exact:true}).click();
-  current={id:911,kind:"image",title:"Новый опубликованный тренд",preview_url:"/app/new-trend.svg"};
+  current={id:911,gen_type:"image",author:"Новая топовая работа",model:"fixture-image",result_url:"/app/new-ranked.svg"};
   await page.getByRole("tab",{name:"Главная",exact:true}).click();
-  await expect(home.getByRole("button",{name:/Новый опубликованный тренд/}).locator("img")).toHaveAttribute("src",/new-trend.svg$/);
-  await expect(home.getByRole("button",{name:/Старый опубликованный тренд/})).toHaveCount(0);
+  await expect(home.getByRole("button",{name:/Новая топовая работа/}).locator("img")).toHaveAttribute("src",/new-ranked.svg$/);
+  await expect(home.getByRole("button",{name:/Старая топовая работа/})).toHaveCount(0);
+});
+
+test("winter home handles rank API failure, retry and genuine empty response", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  let fail = true;
+  await page.route("**/api/v1/feed?**", route => {
+    if (new URL(route.request().url()).searchParams.get("source") !== "top") return route.fulfill({json:[{id: 999, author:"Не топовая работа",model:"fixture-image",gen_type:"image",result_url:"/app/other.svg"}]});
+    return fail ? route.fulfill({status:503,json:{detail:"Unavailable"}}) : route.fulfill({json:[]});
+  });
+  await page.goto("/?ux=3");
+  const home=page.locator("[data-winter-home]");
+  await expect(home.getByText("Не удалось загрузить топовые работы.",{exact:true})).toBeVisible();
+  await expect(home.getByRole("button",{name:/Не топовая работа/})).toHaveCount(0);
+  fail = false;
+  await home.getByRole("button",{name:"Повторить загрузку",exact:true}).click();
+  await expect(home.getByText("Топовых работ пока нет.",{exact:true})).toBeVisible();
+  await expect(home.getByRole("button",{name:"Вся лента",exact:false})).toBeVisible();
 });
 
 test("approved raster winter art replaces schematic decor only after all assets load", async ({page}) => {

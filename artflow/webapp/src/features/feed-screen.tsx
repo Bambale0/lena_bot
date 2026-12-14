@@ -39,6 +39,8 @@ interface FeedScreenProps {
   loadingMore?: boolean;
   hasMore?: boolean;
   remixingId?: number | null;
+  initialViewerItem?: FeedItem;
+  onInitialViewerItemConsumed?: () => void;
   onSourceChange: (source: FeedSource) => void;
   onRefresh: () => void;
   onLoadMore?: () => void;
@@ -108,7 +110,7 @@ function uniqueMediaUrls(item: FeedItem): string[] {
   return previews.length ? previews : uniqueSafeUrls([item.preview_url]);
 }
 
-function cardPreview(item: FeedItem): { url: string; poster: string; video: boolean } {
+export function cardPreview(item: FeedItem): { url: string; poster: string; video: boolean } {
   const previews = uniqueSafeUrls([item.preview_url, ...(item.preview_urls || [])]);
   const original = uniqueMediaUrls(item)[0] || "";
   // A legacy preview can point at a different output; match the viewer's first result.
@@ -152,6 +154,8 @@ function FeedScreen({
   loadingMore = false,
   hasMore = false,
   remixingId = null,
+  initialViewerItem,
+  onInitialViewerItemConsumed,
   onSourceChange,
   onRefresh,
   onLoadMore,
@@ -401,6 +405,14 @@ function FeedScreen({
       item,
     });
   }, []);
+
+  useEffect(() => {
+    if (!initialViewerItem) return;
+    // Home and feed share the same viewer; opening a card is not a paid repeat.
+    const feedTab = document.querySelector<HTMLElement>('[data-destination="feed"]');
+    openViewer(initialViewerItem, 0, feedTab || undefined);
+    onInitialViewerItemConsumed?.();
+  }, [initialViewerItem, onInitialViewerItemConsumed, openViewer]);
 
   const repeatTrend = useCallback((trend: TrendItem) => {
     notifyHaptic("success");
