@@ -11,6 +11,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,6 +110,7 @@ from api.miniapp_routes import (
 )
 from api.public_files import save_public_file
 from api.reference_availability import inspect_local_photo_reference
+from api.result_video_download import video_download_ticket
 from api.web.deps import error_response, get_web_user_or_none, ok
 from api.web.schemas import GenerationCard
 from db import repository as repo
@@ -349,6 +351,25 @@ async def active_generations(
         ).model_dump()
         for item in items
     ])
+
+
+@router.get("/generations/{generation_id}/video-download-ticket")
+async def generation_video_download_ticket(
+    generation_id: int,
+    session: AsyncSession = Depends(get_session),
+    user=Depends(get_web_user_or_none),
+):
+    if auth_error := _auth_required(user):
+        return auth_error
+    generation = await repo.get_generation_by_id(session, generation_id)
+    if generation is None or generation.user_id != user.id:
+        return error_response(404, "Generation not found")
+    if generation.gen_type != GenerationType.video or generation.status != GenerationStatus.done:
+        return error_response(409, "Видео ещё не готово.")
+    ticket = video_download_ticket(generation_id, user.id, generation.result_url)
+    if ticket is None:
+        return error_response(404, "Оригинал недоступен для скачивания. Если видео открывается, сохраните его из плеера.")
+    return JSONResponse(ok(ticket), headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/generations/{generation_id}/download")

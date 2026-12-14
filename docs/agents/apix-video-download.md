@@ -1,0 +1,9 @@
+# APIX result video download
+
+Baseline `746625f1fa4e00c511585c91f7ce15e4bcac7a34`.
+
+- Existing Telegram fallback delivered a raw playback link for oversized videos. The download control was restricted to the Lilac studio and read the complete response into a JavaScript Blob. The existing provider mirror already saves successful results on controlled storage when possible.
+- Reuse the durable mirrored file, never proxy supplied/provider URLs or copy media for this download. A capability binds the completed video, current owner, recorded URL and expiry. No generation/payment/DB/admin changes or new flags; expiry is a capability security policy. Keep original ownership checks when minting a new ticket from History. Bot fallback only provides the capability in the user's private chat; the older playback link remains if the mirror is missing.
+- Attachment response supports GET and HEAD with Telegram Web CORS, bypasses nginx buffering and suppresses capability URLs in access logs. The Mini App uses Telegram's native save confirmation when available, otherwise opens/downloads the attachment via browser. Current iOS requires user's interaction; no background writes to Photos. Ordinary/lilac owner histories work when the original remains; no retroactive push or restoration of removed originals.
+- Tests: exact owner and candidate status, expired/tampered ticket, remote/traversal refusal, attachment headers and bytes on a synthetic fixture, preserving Telegram action buttons. Release via protected main and normal auto-deploy; verify route and physical iPhone Telegram/Safari with a synthetic large result without user data or paid generation. Rollback by reverting the PR; existing media and notification semantics remain.
+- Guidance: APIX `AGENTS.md`, `artflow/AGENTS.md`, local `.clinerules` verification and focused tests, claw `.agents/skills/backend-integration` and `.agents/skills/telegram-miniapp`, Wondelai iOS HIG and Telegram's downloadFile docs.

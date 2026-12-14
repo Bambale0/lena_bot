@@ -75,6 +75,8 @@ from api.music_service import (
 )
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url, mirror_url, save_public_file
 from api.realtime import router as realtime_router
+from api.result_video_download import HideVideoDownloadAccessLog, video_download_markup
+from api.result_video_download import router as result_video_download_router
 from api.trends_routes import router as trends_api_router
 from api.web import router as web_router
 from bot.handlers import (
@@ -1120,6 +1122,8 @@ app.include_router(happywan_trend_admin_router)
 app.include_router(happywan_trend_router)
 app.include_router(happywan_fixed_media_router)
 logging.getLogger("uvicorn.access").addFilter(HideSupplierFetchAccessLog())
+app.include_router(result_video_download_router)
+logging.getLogger("uvicorn.access").addFilter(HideVideoDownloadAccessLog())
 app.include_router(realtime_router)
 app.include_router(web_router, prefix="/api/web")
 
@@ -2416,10 +2420,16 @@ async def kie_webhook(
                                     f"Ролик слишком большой для отправки ботом в Telegram.\n"
                                     f"Вот прямая ссылка на видео:\n{result_url}"
                                 )
+                            fallback_markup, has_download = video_download_markup(
+                                video_reply_markup, gen.id, gen.user_id, result_url,
+                            )
+                            if has_download:
+                                fallback_text = "✅ <b>Видео готово</b>\n\nНажмите «Скачать видео», чтобы сохранить оригинал."
                             await bot.send_message(
                                 chat_id=user.tg_id,
                                 text=fallback_text + provider_task_reference(task_id),
-                                reply_markup=video_reply_markup,
+                                reply_markup=fallback_markup,
+                                disable_web_page_preview=True,
                             )
                             logger.info("Video link fallback sent user=%s gen=%s", user.tg_id, gen.id)
                     if tmp_video:

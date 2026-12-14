@@ -73,7 +73,7 @@ import type {
   VideoPromptResult,
 } from "@/lib/types";
 import { firstMedia, isPendingTask, safeExternalUrl } from "@/lib/utils";
-import { saveDownload } from "@/lib/download";
+import { saveDownload, saveVideoDownload } from "@/lib/download";
 
 window.__APIX_MINIAPP_BUILD_ID__ = "20261029-visual-creation-studio-r1";
 
@@ -1490,7 +1490,15 @@ function App() {
       </AppShell>
       <TaskDetailSheet feedPermissions={taskOpen && selectedTask?.model === HAPPYWAN && selectedTask.is_public_feed && !selectedTask.prompt_hidden && feedRequest
         ? <HappyWanPermissions key={selectedTask.id} id={selectedTask.id} request={feedRequest} /> : null} confirmPublicActions={lilac} task={selectedTask} open={taskOpen} busy={taskBusy} onOpenChange={setTaskOpen} onRefresh={(task) => void refreshTask(task)} onShare={(task) => void toggleTaskShare(task)} onToggleLibrary={(task) => void toggleTaskLibrary(task)}
-      onDownload={lilac && api ? async (task, signal) => { const file = await api.downloadGeneration(task.id, signal); if (!signal.aborted && latestActor.current === data.user.id) saveDownload(file); } : undefined}
+      onDownload={api && (lilac || selectedTask?.gen_type === "video") ? async (task, signal) => {
+        if (task.gen_type === "video") {
+          const ticket = await api.requestWeb<{ url: string; filename: string }>(`/generations/${task.id}/video-download-ticket`, {}, signal);
+          if (!signal.aborted && latestActor.current === data.user.id) saveVideoDownload(ticket, task.id);
+          return;
+        }
+        const file = await api.downloadGeneration(task.id, signal);
+        if (!signal.aborted && latestActor.current === data.user.id) saveDownload(file);
+      } : undefined}
       onCopyLink={lilac && api ? async (task, signal) => { if (!task.is_public_feed) throw new Error("Сначала опубликуйте работу явно."); const result = await api.request<{ link: string }>(`/feed/${task.id}/link`, {}, signal); const link = safeExternalUrl(result.link); if (!link) throw new Error("Сервер не вернул ссылку на работу."); if (!signal.aborted && latestActor.current === data.user.id) await navigator.clipboard.writeText(link); } : undefined}
       onAnimateHappyWan={api && data.videoModels.some(model => model.key === HAPPYWAN) ? async (task, signal) => {
         const owner = data.user.id;
