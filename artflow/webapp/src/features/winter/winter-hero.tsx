@@ -30,6 +30,17 @@ export function WinterHero({ reduced, english, children }: { reduced: boolean; e
     return () => document.removeEventListener("visibilitychange", sync);
   }, []);
   useEffect(() => {
+    const scene = host.current;
+    if (!scene || !("ResizeObserver" in window)) return;
+    // Keep the 834:1112 decode surface intact, then stretch its composited frame.
+    // WebKit can letterbox the video even when object-fit is set to fill.
+    const observer = new ResizeObserver(([{ contentRect: { width, height } }]) => {
+      if (width > 0) scene.style.setProperty("--winter-frame-stretch", String(height / (width * 4 / 3)));
+    });
+    observer.observe(scene);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
     if (!host.current || !("IntersectionObserver" in window)) return;
     const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: .01 });
     observer.observe(host.current);

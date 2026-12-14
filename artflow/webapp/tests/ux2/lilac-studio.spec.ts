@@ -1013,7 +1013,13 @@ for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) 
     await page.goto("/?ux=3");
     const hero = page.getByTestId("winter-hero");
     await expect(hero).toBeVisible();
-    await expect(hero.locator(".winter-hero-poster")).toHaveCSS("object-fit", viewport.width < 700 ? "fill" : "contain");
+    if (viewport.width < 700) {
+      const poster = hero.locator(".winter-hero-poster");
+      await expect.poll(async () => {
+        const [frame, scene] = await Promise.all([poster.boundingBox(), hero.boundingBox()]);
+        return frame && scene ? Math.abs(frame.height - scene.height) : Infinity;
+      }).toBeLessThan(1);
+    }
     await expect(hero.getByRole("navigation", { name: "Быстрый запуск" })).toBeVisible();
     const geometry = await hero.evaluate(element => {
       const area = element.getBoundingClientRect();

@@ -99,7 +99,8 @@ html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail > button 
 }
 @media(max-width:699.98px) {
   .winter-hero .winter-hero-art :is(.winter-hero-video,.winter-hero-poster) {
-    object-fit:fill;
+    height:auto; aspect-ratio:3/4; object-fit:contain;
+    transform:scaleY(var(--winter-frame-stretch,1)); transform-origin:top center;
   }
 }
 @media(min-width:700px) {
