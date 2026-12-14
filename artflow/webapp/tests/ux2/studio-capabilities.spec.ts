@@ -1,9 +1,21 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function prepare(page: Page, admin = false) {
+async function prepare(page: Page, admin = false, nativeDownloads = false) {
   const writes: Array<{ path: string; body: any }> = [];
   await page.route("https://telegram.org/js/telegram-web-app.js", route => route.fulfill({ contentType: "application/javascript", body: "" }));
-  await page.addInitScript(() => { window.Telegram = { WebApp: { initData: new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 123 }), hash: "e2e-fixture-not-a-real-signature" }).toString(), initDataUnsafe: { user: { id: 123 } }, colorScheme: "dark", ready() {}, expand() {}, openLink() {}, HapticFeedback: { impactOccurred() {}, notificationOccurred() {} } } } as any; });
+  await page.addInitScript(native => {
+    const calls: Array<{ method: string; url: string; file_name?: string }> = [];
+    Object.assign(window, { videoDownloadCalls: calls });
+    window.Telegram = { WebApp: {
+      initData: new URLSearchParams({ auth_date: String(Math.floor(Date.now() / 1000)), user: JSON.stringify({ id: 123 }), hash: "e2e-fixture-not-a-real-signature" }).toString(),
+      initDataUnsafe: { user: { id: 123 } },
+      colorScheme: "dark",
+      isVersionAtLeast: (version: string) => native && version === "8.0",
+      downloadFile: ({ url, file_name }: { url: string; file_name: string }) => calls.push({ method: "native", url, file_name }),
+      openLink: (url: string) => calls.push({ method: "browser", url }),
+      ready() {}, expand() {}, HapticFeedback: { impactOccurred() {}, notificationOccurred() {} },
+    } } as any;
+  }, nativeDownloads);
   await page.route("**/telegram-web-app.js", route => route.fulfill({ body: "" }));
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
@@ -89,6 +101,8 @@ test("owned result downloads through signed backend attachment not the thumbnail
   await prepare(page);
   await page.route("**/api/v1/history?**", route => route.fulfill({ json: [{ id: 81, model: "image-fixture", gen_type: "image", prompt: "Мой результат", status: "done", result_url: "https://media.example.test/original.png" }] }));
   let signed = false;
+  let videoTickets = 0;
+  await page.route("**/api/web/generations/81/video-download-ticket", route => { videoTickets++; return route.abort(); });
   await page.route("**/api/web/generations/81/download", route => { const auth = new URLSearchParams(route.request().headers()["x-telegram-init-data"] || "");
     const issuedAt = Number(auth.get("auth_date") || 0);
     signed = auth.get("hash") === "e2e-fixture-not-a-real-signature"
@@ -100,6 +114,7 @@ test("owned result downloads through signed backend attachment not the thumbnail
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Скачать файл", exact: true }).click();
   expect((await download).suggestedFilename()).toBe("result-81.png"); expect(signed).toBe(true);
+  expect(videoTickets).toBe(0);
 });
 
 test("published result copies its real link without publishing again", async ({ page, context }) => {
@@ -249,3 +264,77 @@ test("music library text is consumed once instead of resurrecting on the next vi
   await page.getByRole("tab", { name: "Главная", exact: true }).click(); await page.getByRole("button", { name: "Создать музыку", exact: true }).click();
   await expect(page.getByPlaceholder("Текст песни или идея трека")).toHaveValue("");
 });
+
+const videoTicketPath = "/api/web/generations/83/video-download-ticket";
+const videoTicket = { url: "https://apix.example.test/api/v1/result-video-download/83?e=1&s=fixture", filename: "apix-video-83.mp4" };
+
+function exposedVideoDownloads(page: Page) {
+  return page.evaluate(() => (window as Window & { videoDownloadCalls?: unknown[] }).videoDownloadCalls);
+}
+
+async function prepareOwnedVideo(page: Page, native = true) {
+  await prepare(page, false, native);
+  await page.route("**/api/v1/history?**", route => route.fulfill({ json: [{
+    id: 83, model: "video-fixture", gen_type: "video", prompt: "Мой ролик",
+    status: "done", result_url: "https://media.example.test/original.mp4",
+  }] }));
+}
+
+async function openOwnedVideo(page: Page, ux: number) {
+  await page.goto(`/?ux=${ux}`);
+  await page.getByRole("tab", { name: "Профиль", exact: true }).click();
+  await page.getByRole("button", { name: "Мой ролик — Готово", exact: true }).click();
+}
+
+for (const [ux, native] of [[1, true], [3, false]] as const) {
+  test(`owned video requests a scoped ticket and uses ${native ? "Telegram native download" : "the attachment via openLink"} in UI ${ux}`, async ({ page }) => {
+    await prepareOwnedVideo(page, native);
+    let legacyDownloads = 0;
+    await page.route("**/api/web/generations/83/download", route => { legacyDownloads++; return route.abort(); });
+    await page.route(`**${videoTicketPath}`, route => route.fulfill({ json: { data: videoTicket } }));
+    await openOwnedVideo(page, ux);
+    const requested = page.waitForRequest(`**${videoTicketPath}`);
+    await page.getByRole("button", { name: "Скачать видео", exact: true }).click();
+    const params = new URLSearchParams((await requested).headers()["x-telegram-init-data"]);
+    expect(params.get("hash")).toBe("e2e-fixture-not-a-real-signature");
+    expect(params.get("user")).toContain('"id":123');
+    await expect.poll(() => exposedVideoDownloads(page)).toEqual([
+      native ? { method: "native", url: videoTicket.url, file_name: videoTicket.filename } : { method: "browser", url: videoTicket.url },
+    ]);
+    expect(legacyDownloads).toBe(0);
+  });
+}
+
+for (const transition of ["sheet closed", "account switched"] as const) {
+  test(`pending video ticket is canceled when ${transition}`, async ({ page }) => {
+    await prepareOwnedVideo(page);
+    let actorId = 7;
+    await page.route("**/api/v1/me", route => route.fulfill({ json: {
+      id: actorId, tg_id: 123, full_name: "Тестовый аккаунт", credits: 500, language: "ru", miniapp_ux2_available: true,
+    } }));
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    await page.route(`**${videoTicketPath}`, async route => {
+      await pending;
+      await route.fulfill({ json: { data: videoTicket } }).catch(() => undefined);
+    });
+    try {
+      await openOwnedVideo(page, 1);
+      const requested = page.waitForRequest(`**${videoTicketPath}`);
+      await page.getByRole("button", { name: "Скачать видео", exact: true }).click();
+      await requested;
+      const aborted = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === videoTicketPath);
+      if (transition === "account switched") {
+        actorId = 8;
+        const updated = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/me");
+        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+        await updated;
+      } else {
+        await page.getByRole("dialog").getByRole("button", { name: "Закрыть", exact: true }).click();
+      }
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect((await aborted).failure()).toBeTruthy();
+      expect(await exposedVideoDownloads(page)).toEqual([]);
+    } finally { release(); }
+  });
+}
