@@ -1,0 +1,28 @@
+name: Reassemble verified winter media V4
+on:
+  push:
+    branches: [preview/apix-winter-media-transfer-v4]
+    paths: ['.winter-transfer/**', '.github/workflows/apix-winter-media-transfer.yml']
+permissions:
+  contents: write
+jobs:
+  reassemble:
+    if: github.ref == 'refs/heads/preview/apix-winter-media-transfer-v4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reassemble exactly the approved runtime files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artflow/webapp/public/winter
+          cat .winter-transfer/opening.*.part > artflow/webapp/public/winter/opening.mp4
+          cat .winter-transfer/hero.*.part > artflow/webapp/public/winter/hero.mp4
+          printf '%s\n' '64ec50d7ab4156c9f935a9ee01687fc002fbf3dc18f4e06d1f225af1bddb0d63  artflow/webapp/public/winter/opening.mp4' '46e05af2dd24de6ea18bcdd1578214e21acce292499a3905684b98035c237b0b  artflow/webapp/public/winter/hero.mp4' | sha256sum -c -
+          test "$(git hash-object artflow/webapp/public/winter/opening.mp4)" = 4a9f867bdac71f743bdffa93b9a977179bbea734
+          test "$(git hash-object artflow/webapp/public/winter/hero.mp4)" = 37e6ba1397705ad0e9b06603b070f284492ffba0
+          git add -f artflow/webapp/public/winter/opening.mp4 artflow/webapp/public/winter/hero.mp4
+          git rm -r .winter-transfer
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'chore: reassemble verified V4 video blobs'
+          git push origin HEAD:refs/heads/preview/apix-winter-media-transfer-v4
