@@ -584,7 +584,7 @@ function FeedPreview({ url, poster = "", video, eager = false }: { url: string; 
     </div>;
   }
   return video ? (
-    <video src={url} poster={poster || undefined} muted playsInline preload="metadata" onError={() => setFailed(true)} />
+    <video data-apix-preview-src={url} data-apix-preview-poster={poster || undefined} muted playsInline preload="none" onError={() => setFailed(true)} />
   ) : (
     <img src={url} alt="" loading={eager ? "eager" : "lazy"} fetchPriority={eager ? "high" : "auto"} decoding="async" onError={() => setFailed(true)} />
   );
