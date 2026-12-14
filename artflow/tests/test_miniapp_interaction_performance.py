@@ -9,13 +9,13 @@ def read(relative: str) -> str:
 
 
 def test_advanced_enhancers_are_not_eagerly_installed() -> None:
-    main = read("main.tsx")
+    bootstrap = read("bootstrap.tsx")
     loader = read("lib/model-enhancer-loader.ts")
 
-    assert "installModelEnhancerLoader" in main
-    assert "installSeedance25MiniappEnhancer" not in main
-    assert "installMiniMaxH3MiniappEnhancer" not in main
-    assert "installSunoSourceAudioEnhancer" not in main
+    assert "installModelEnhancerLoader" in bootstrap
+    assert "installSeedance25MiniappEnhancer" not in bootstrap
+    assert "installMiniMaxH3MiniappEnhancer" not in bootstrap
+    assert "installSunoSourceAudioEnhancer" not in bootstrap
     assert 'import("@/lib/minimax-h3-miniapp-enhancer")' in loader
     assert 'import("@/lib/seedance25-miniapp-enhancer")' in loader
     assert 'import("@/lib/suno-source-audio-enhancer")' in loader
@@ -38,9 +38,9 @@ def test_telegram_navigation_does_not_watch_global_class_mutations() -> None:
 
 
 def test_mobile_performance_css_disables_expensive_backdrop_blur() -> None:
-    main = read("main.tsx")
+    bootstrap = read("bootstrap.tsx")
     css = read("styles/performance.css")
 
-    assert 'import "@/styles/performance.css"' in main
+    assert 'import "@/styles/performance.css"' in bootstrap
     assert "backdrop-filter: none !important" in css
     assert "touch-action: manipulation" in css

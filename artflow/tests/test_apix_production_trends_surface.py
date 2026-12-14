@@ -11,15 +11,16 @@ def read(path: Path) -> str:
 
 def test_production_uses_modular_typescript_entry() -> None:
     index = read(WEBAPP / "index.html")
-    main = read(SRC / "main.tsx")
+    bootstrap = read(SRC / "bootstrap.tsx")
     package = read(WEBAPP / "package.json")
 
     assert '/src/main.tsx' in index
+    assert 'await import("./bootstrap")' in read(SRC / "main.tsx")
     assert 'production-trends-entry.js' not in index
     assert 'window.__APIX_EARLY_URL__' in index
-    assert 'import { App } from "@/app/App"' in main
-    assert 'get("legacy") === "1"' in main
-    assert 'import("./main.jsx")' in main
+    assert 'import { App } from "@/app/App"' in bootstrap
+    assert 'get("legacy") === "1"' in bootstrap
+    assert 'import("./main.jsx")' in bootstrap
     assert '"typescript"' in package
     assert '"@tailwindcss/vite"' in package
     assert '"sonner"' in package
@@ -231,9 +232,9 @@ def test_feed_media_opens_inside_app_viewer_not_browser() -> None:
 def test_feed_uses_stable_responsive_grid_and_consistent_media_shape() -> None:
     feed = read(SRC / "features/feed-screen.tsx")
     css = read(SRC / "styles/feed-gallery.css")
-    main = read(SRC / "main.tsx")
+    bootstrap = read(SRC / "bootstrap.tsx")
 
-    assert 'import "@/styles/feed-gallery.css"' in main
+    assert 'import "@/styles/feed-gallery.css"' in bootstrap
     assert 'feed-gallery-grid' in feed
     grid = css.split('.apix-feed-gallery .feed-gallery-grid {', 1)[1].split('}', 1)[0]
     assert 'display: grid' in grid
