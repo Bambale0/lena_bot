@@ -1,5 +1,7 @@
-import { ArrowRight, Bot, Film, ImageIcon, Library, LifeBuoy, Music2, Orbit, Shapes, Sparkles, WandSparkles } from "lucide-react";
+import { ArrowRight, Bot, Film, Flame, ImageIcon, Library, LifeBuoy, Music2, Orbit, Shapes, Sparkles, WandSparkles } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { WinterHero } from "@/features/winter/winter-hero";
+import { WinterCardFrost } from "@/features/winter/winter-decor";
 import { CreationArt } from "@/components/creation-art";
 import { openTrendRunner } from "@/features/trend-runner";
 import { hasDraftInput } from "@/lib/draft-storage";
@@ -8,6 +10,7 @@ import { firstMedia, formatRelativeDate, generationStatusLabel, safeExternalUrl 
 import type { AppTab, BootstrapData, GenerationDraft, GenerationTask } from "@/lib/types";
 
 interface HomeProps {
+  winter?: boolean;
   data: BootstrapData;
   drafts: GenerationDraft[];
   onNavigate: (tab: AppTab) => void;
@@ -107,14 +110,23 @@ function HomeThumbnail({ url, kind, reducedMotion, fallback = null }: { url?: st
     : <img src={src} alt="" loading="lazy" onError={() => setFailed(src)} />;
 }
 
-export function LilacHome({ data, drafts, onNavigate, onResume, onTask }: HomeProps) {
+export function LilacHome({ data, drafts, onNavigate, onResume, onTask, winter = false }: HomeProps) {
   const photoPreview = safeExternalUrl(data.feed.find(item => item.gen_type === "image")?.preview_url);
   const trendPreview = safeExternalUrl(data.trends.find(item => item.kind === "video")?.preview_url);
   const saved = drafts.filter(hasDraftInput);
   const reducedMotion = useReducedMotion();
-  return <div className="lilac-page lilac-home">
+  const en = data.user.language === "en";
+  return <div className="lilac-page lilac-home" data-winter-home={winter ? "" : undefined}>
     {data.user.credits === 0 && <div className="lilac-row"><span><strong>Баланс пока 0</strong><small>Можно выбрать пример и добавить фото. Перед платным запуском пополните баланс.</small></span><button className="lilac-primary" onClick={() => readStudioBalance()?.onOpen()}>Пополнить</button></div>}
-    <section className="lilac-showcase" aria-label="Витрина APIX">
+    {winter ? <WinterHero reduced={reducedMotion} english={en}>
+      <nav className="winter-primary-grid" aria-label="Быстрый запуск">
+      {homeLaunchers.slice(0,3).map(({ tab, title, Icon }, i) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
+        <WinterCardFrost /><Icon className="winter-action-icon" aria-hidden="true" />
+        <strong>{(en ? ["Photo","Video","Music"] : ["Фото","Видео","Музыка"])[i]}</strong>
+        <small>{(en ? ["Create an image","Animate your idea","Create a track"] : ["Создать образ","Оживить идею","Создать трек"])[i]}</small>
+      </button>)}
+    </nav>
+    </WinterHero> : <section className="lilac-showcase" aria-label="Витрина APIX">
       <article className="lilac-showcase-hero" role="group" aria-label="Главный сценарий">
         <HomeThumbnail url={photoPreview} kind="image" reducedMotion={reducedMotion}
           fallback={<span className="lilac-hero-fallback" aria-hidden="true"><Sparkles /><i /><i /></span>} />
@@ -141,25 +153,31 @@ export function LilacHome({ data, drafts, onNavigate, onResume, onTask }: HomePr
         </button>
       </div>
       <span className="lilac-showcase-dots" aria-hidden="true"><i /><i /><i /><i /></span>
-    </section>
-    <nav className="lilac-service-grid" aria-label="Быстрый запуск">
+    </section>}
+    {!winter ? <nav className="lilac-service-grid" aria-label="Быстрый запуск">
       {homeLaunchers.map(({ tab, title, Icon }) => <button type="button" key={tab} aria-label={title} onClick={() => onNavigate(tab)}>
         <span className="lilac-service-icon">{tab === "video"
           ? <HomeThumbnail url={trendPreview} kind="video" reducedMotion={reducedMotion} fallback={<Icon aria-hidden="true" />} />
           : <Icon aria-hidden="true" />}</span>
         <span>{title}</span>
       </button>)}
-    </nav>
+    </nav> : null}
     {saved.length > 0 && <section><div className="lilac-section-title"><h2>Продолжить черновик</h2></div>
       {saved.map(draft => <button className="lilac-row" key={draft.kind} onClick={() => onResume(draft.kind === "image" ? "photo" : draft.kind)}>
         <span className="lilac-mini-icon"><Orbit /></span><span><strong>{draft.kind === "image" ? "Фото" : draft.kind === "video" ? "Видео" : "Движение"}</strong><small>{draft.prompt.trim() || "Материалы уже добавлены"}</small></span><ArrowRight size={18} />
       </button>)}<p className="lilac-note">Черновики сохраняются в этой вкладке браузера.</p></section>}
-    <section><div className="lilac-section-title"><h2>Повторить готовый пример</h2><button onClick={() => onNavigate("trends")}>Все шаблоны <ArrowRight size={15} /></button></div><p className="lilac-note">Выберите пример, добавьте свои материалы и подтвердите стоимость.</p>
+    <section><div className="lilac-section-title"><h2>{winter ? <><Flame size={21} aria-hidden="true" />{en ? "Trends" : "Тренды"}</> : "Повторить готовый пример"}</h2><button onClick={() => onNavigate("trends")}>{winter ? (en ? "See all" : "Смотреть всё") : "Все шаблоны"} <ArrowRight size={15} /></button></div>{!winter && <p className="lilac-note">Выберите пример, добавьте свои материалы и подтвердите стоимость.</p>}
       {data.trends.length ? <div className="lilac-preview-rail">{data.trends.slice(0, 8).map(trend => <button key={trend.id} onClick={() => openTrendRunner(trend)}>
         <HomeThumbnail url={trend.preview_url} kind={trend.kind} reducedMotion={reducedMotion} fallback={<Sparkles size={32} />} />
         <strong>{trend.title}</strong><small>{trend.kind === "video" ? "Видео" : "Фото"}</small>
       </button>)}</div> : <div className="lilac-empty"><Sparkles /><p>Готовых сценариев пока нет. Можно начать со своей идеи.</p><button className="lilac-primary" onClick={() => onNavigate("photo")}>Создать первое фото</button></div>}
     </section>
+    {winter && <nav className="winter-secondary-grid" aria-label={en ? "More tools" : "Другие инструменты"}>
+      {homeLaunchers.slice(3).map(({ tab, title, Icon }) => <button type="button" key={tab} onClick={() => onNavigate(tab)}><Icon aria-hidden="true" />{title}</button>)}
+      <button type="button" onClick={() => onNavigate("feed")}><ImageIcon aria-hidden="true" />Лента</button>
+      <button type="button" onClick={() => onNavigate("ideas")}><Sparkles aria-hidden="true" />Идеи</button>
+      <button type="button" onClick={() => onNavigate("help")}><LifeBuoy aria-hidden="true" />Помощь</button>
+    </nav>}
     <section><div className="lilac-section-title"><h2>Последние работы</h2><button onClick={() => onNavigate("works")}>Все проекты <ArrowRight size={15} /></button></div>
       {data.recentTasks.length ? data.recentTasks.slice(0, 3).map(task => <button key={task.id} className="lilac-row" onClick={() => onTask(task)}>
         <span className="lilac-mini-preview"><HomeThumbnail url={task.gen_type === "image" ? firstMedia(task) : undefined} kind={task.gen_type === "image" ? "image" : "video"} reducedMotion={reducedMotion} fallback={task.gen_type === "image" ? <ImageIcon /> : <Film />} /></span>

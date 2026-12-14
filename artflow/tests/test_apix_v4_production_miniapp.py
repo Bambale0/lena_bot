@@ -15,11 +15,14 @@ def test_native_entrypoint_gates_legacy_app_explicitly() -> None:
     entry = read(WEBAPP / "src" / "main.tsx")
     index = read(WEBAPP / "index.html")
     assert 'src="/src/main.tsx"' in index
-    assert 'import { App } from "@/app/App"' in entry
-    assert 'const legacy = search.get("legacy") === "1"' in entry
-    assert 'if (legacy)' in entry and 'void import("./main.jsx")' in entry
-    assert 'createRoot(root).render(' in entry
+    assert 'await import("./bootstrap")' in entry
+    bootstrap = read(WEBAPP / "src" / "bootstrap.tsx")
+    assert 'import { App } from "@/app/App"' in bootstrap
+    assert 'const legacy = search.get("legacy") === "1"' in bootstrap
+    assert 'if (legacy)' in bootstrap and 'void import("./main.jsx")' in bootstrap
+    assert 'createRoot(root).render(' in bootstrap
     assert './apix/AppV4.jsx' not in entry
+    assert './apix/AppV4.jsx' not in bootstrap
 
 
 def test_v4_app_keeps_real_api_contracts_and_telegram_auth() -> None:

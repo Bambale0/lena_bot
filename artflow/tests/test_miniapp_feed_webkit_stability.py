@@ -8,7 +8,7 @@ PERFORMANCE_CSS = ROOT / "webapp" / "src" / "styles" / "performance.css"
 FEED_SOURCE = ROOT / "webapp" / "src" / "features" / "feed-screen.tsx"
 WEBAPP_API = ROOT / "webapp" / "src" / "lib" / "api.ts"
 TELEGRAM_SOURCE = ROOT / "webapp" / "src" / "lib" / "telegram.ts"
-WEBAPP_MAIN = ROOT / "webapp" / "src" / "main.tsx"
+WEBAPP_BOOTSTRAP = ROOT / "webapp" / "src" / "bootstrap.tsx"
 VIDEO_STABILIZER = ROOT / "webapp" / "src" / "lib" / "feed-video-stabilizer.ts"
 API_BOOTSTRAP = ROOT / "api" / "__init__.py"
 KLING_VISIBILITY = ROOT / "api" / "kling_motion_visibility.py"
@@ -107,10 +107,10 @@ def test_telegram_feed_deeplink_uses_same_canonical_video_as_miniapp_feed() -> N
 
 
 def test_telegram_webview_video_tiles_prime_a_real_frame_near_viewport() -> None:
-    main = read(WEBAPP_MAIN)
+    bootstrap = read(WEBAPP_BOOTSTRAP)
     stabilizer = read(VIDEO_STABILIZER)
 
-    assert "installFeedVideoStabilizer" in main
+    assert "installFeedVideoStabilizer" in bootstrap
     assert 'video[preload="metadata"]:not([controls])' in stabilizer
     assert 'rootMargin: "720px 0px"' in stabilizer
     assert 'video.preload = "auto"' in stabilizer
