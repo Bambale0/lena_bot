@@ -320,10 +320,21 @@ for (const transition of ["sheet closed", "account switched"] as const) {
     });
     try {
       await openOwnedVideo(page, 1);
+      const abortEvents = () => page.evaluate(() => (window as Window & { videoTicketAborts?: number }).videoTicketAborts);
+      await page.evaluate(ticketPath => {
+        const original = window.fetch.bind(window);
+        const state = window as Window & { videoTicketAborts?: number };
+        state.videoTicketAborts = 0;
+        window.fetch = (input, init) => {
+          if (typeof input === "string" && input === ticketPath) {
+            init?.signal?.addEventListener("abort", () => { state.videoTicketAborts = (state.videoTicketAborts ?? 0) + 1; }, { once: true });
+          }
+          return original(input, init);
+        };
+      }, videoTicketPath);
       const requested = page.waitForRequest(`**${videoTicketPath}`);
       await page.getByRole("button", { name: "Скачать видео", exact: true }).click();
       await requested;
-      const aborted = page.waitForEvent("requestfailed", request => new URL(request.url()).pathname === videoTicketPath);
       if (transition === "account switched") {
         actorId = 8;
         const updated = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/me");
@@ -333,7 +344,7 @@ for (const transition of ["sheet closed", "account switched"] as const) {
         await page.getByRole("dialog").getByRole("button", { name: "Закрыть", exact: true }).click();
       }
       await expect(page.getByRole("dialog")).toHaveCount(0);
-      expect((await aborted).failure()).toBeTruthy();
+      await expect.poll(abortEvents).toBe(1);
       expect(await exposedVideoDownloads(page)).toEqual([]);
     } finally { release(); }
   });
