@@ -1,0 +1,26 @@
+/* Owner-approved alpha artwork. Two 75-step half cycles = 150 sampled states / 5s. */
+.winter-hero .winter-raster-art {position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1;visibility:hidden;}
+.winter-hero[data-winter-raster="true"] .winter-raster-art {visibility:visible;}
+.winter-hero[data-winter-raster="true"] .winter-scene-decor > :is(svg.winter-bough,svg.winter-crystals),
+.winter-hero[data-winter-static="true"] .winter-scene-decor > :is(svg.winter-bough,svg.winter-crystals),
+.winter-hero[data-winter-static="true"] .winter-raster-art {display:none;}
+.winter-hero .winter-raster-art img {display:block;max-width:none;object-fit:contain;pointer-events:none;}
+.winter-hero .winter-raster-left,.winter-hero .winter-raster-right {position:absolute;top:-1%;width:clamp(110px,25%,350px);aspect-ratio:1;animation:apix-art-sway 5s steps(75,end) infinite;}
+.winter-hero .winter-raster-left {left:-1%;transform-origin:0 0;}
+.winter-hero .winter-raster-right {right:-1%;transform-origin:100% 0;animation-direction:reverse;animation-delay:-2.5s;}
+.winter-hero .winter-raster-crystals {position:absolute;bottom:0;left:0;width:100%;height:auto;max-height:58%;object-fit:cover!important;object-position:center bottom;animation:apix-art-crystal 5s steps(75,end) infinite;}
+.winter-hero .winter-raster-butterfly {position:absolute;left:19%;top:34%;width:clamp(26px,5.5%,72px);aspect-ratio:1;animation:apix-art-flight 5s steps(75,end) infinite;}
+.winter-hero .winter-raster-butterfly img {width:100%;height:100%;animation:apix-art-wings 1s steps(15,end) infinite;}
+.winter-hero[data-winter-art-paused="true"] .winter-raster-art :is(img,span) {animation-play-state:paused;}
+.winter-hero .winter-approved-still {position:absolute;inset:0;z-index:1;}
+.winter-hero .winter-approved-still img {width:100%;height:100%;position:absolute;inset:0;object-fit:cover;object-position:center;aspect-ratio:auto;transform:none;mask-image:none;-webkit-mask-image:none;}
+.winter-hero .winter-approved-still[data-ready="false"] {visibility:hidden;}
+@keyframes apix-art-sway {0%,100%{transform:rotate(-1deg);filter:brightness(.98)}50%{transform:rotate(1deg);filter:brightness(1.13)}}
+@keyframes apix-art-crystal {0%,100%{opacity:.7;filter:brightness(.96)}50%{opacity:.92;filter:brightness(1.12)}}
+@keyframes apix-art-flight {0%,100%{transform:translate(0,0) rotate(-8deg)}50%{transform:translate(22px,-18px) rotate(9deg)}}
+@keyframes apix-art-wings {0%,100%{transform:scaleX(1)}50%{transform:scaleX(.55)}}
+@media (max-width:600px) {
+ .winter-hero .winter-raster-left,.winter-hero .winter-raster-right {width:clamp(92px,27%,155px);}
+ .winter-hero .winter-raster-butterfly {left:8%;top:33%;width:35px;}
+}
+@media (prefers-reduced-motion:reduce) {.winter-hero .winter-raster-art :is(img,span) {animation:none!important;transform:none!important;}}

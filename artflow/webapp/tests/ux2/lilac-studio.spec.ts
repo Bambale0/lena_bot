@@ -1053,3 +1053,35 @@ test("winter home refreshes the actual catalog on return without overwriting pre
   await expect(home.getByRole("button",{name:/Новый опубликованный тренд/}).locator("img")).toHaveAttribute("src",/new-trend.svg$/);
   await expect(home.getByRole("button",{name:/Старый опубликованный тренд/})).toHaveCount(0);
 });
+
+test("approved raster winter art replaces schematic decor only after all assets load", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/winter/art/scene-*.webp", route => route.abort());
+  await page.route("**/winter/art/*.webp", route => {
+    if(route.request().url().includes("scene-")) return route.abort();
+    return route.fulfill({contentType:"image/svg+xml",body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="pink"/></svg>'});
+  });
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toHaveAttribute("data-winter-raster","true");
+  await expect(hero.locator(".winter-raster-art img")).toHaveCount(4);
+  await expect(hero.locator("svg.winter-bough").first()).toBeHidden();
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationDuration)).toBe("5s");
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationTimingFunction)).toBe("steps(75)");
+  await page.emulateMedia({reducedMotion:"reduce"});
+  expect(await hero.locator(".winter-raster-left").evaluate(e=>getComputedStyle(e).animationName)).toBe("none");
+});
+test("missing raster asset keeps the previous visible decor", async ({page}) => {
+  await prepare(page);
+  await page.route("**/api/v1/theme/winter", route => route.fulfill({ json:{enabled:true} }));
+  await page.route("**/winter/opening.mp4", route => route.abort());
+  await page.route("**/winter/hero.mp4", route => route.abort());
+  await page.route("**/winter/art/**", route => route.abort());
+  await page.goto("/?ux=3");
+  const hero=page.getByTestId("winter-hero");
+  await expect(hero).toHaveAttribute("data-winter-raster","false");
+  await expect(hero.locator("svg.winter-bough").first()).toBeVisible();
+});
