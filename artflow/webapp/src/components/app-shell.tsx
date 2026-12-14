@@ -137,7 +137,7 @@ function AppShell({ activeTab, user, children, onTabChange, onBalanceOpen, ux2 =
   const parent = winter ? winterParent(activeTab) : lilac ? lilacParent(activeTab) : ux2 ? editorParent(activeTab) : null;
   const navigation: Array<{ id: AppTab | "topup"; label: string; icon: typeof GalleryVerticalEnd }> = winter ? [
     { id: "home", label: en ? "Home" : "Главная", icon: Home },
-    { id: "trends", label: en ? "Trends" : "Тренды", icon: Flame },
+    { id: "feed", label: copy.nav.feed, icon: GalleryVerticalEnd },
     { id: "create", label: en ? "Create" : "Создать", icon: Plus },
     { id: "works", label: en ? "My works" : "Мои", icon: Images },
     { id: "profile", label: copy.nav.profile, icon: UserRound },
@@ -215,7 +215,7 @@ function AppShell({ activeTab, user, children, onTabChange, onBalanceOpen, ux2 =
 
       <main>
         {parent && <button type="button" className="ux2-editor-back apix-focus-ring" data-apix-editor-back onClick={() => navigate(parent)}>
-          <ArrowLeft size={18} aria-hidden="true" />{lilac ? ({ profile: "Профиль", create: "Создать", ideas: "Идеи", trends: "Тренды", works: "Мои работы", home: "Главная" } as Record<string, string>)[parent] || "Назад" : parent === "profile" ? (en ? "Profile" : "Профиль") : (en ? "Create" : "Создать")}
+          <ArrowLeft size={18} aria-hidden="true" />{lilac ? ({ profile: "Профиль", create: "Создать", ideas: "Идеи", trends: "Тренды", feed: "Лента", works: "Мои работы", home: "Главная" } as Record<string, string>)[parent] || "Назад" : parent === "profile" ? (en ? "Profile" : "Профиль") : (en ? "Create" : "Создать")}
         </button>}
         {children}
       </main>
