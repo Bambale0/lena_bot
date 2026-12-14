@@ -1031,7 +1031,11 @@ for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) 
         actionsBottom:buttons.bottom,actionsTop:buttons.top };
     });
     expect(geometry.w).toBeGreaterThan(viewport.width*.85);
-    expect(geometry.h).toBeGreaterThan(viewport.height*.65);
+    if (viewport.width < 700) {
+      expect(geometry.w / geometry.h).toBeCloseTo(3 / 4, 2);
+    } else {
+      expect(geometry.h).toBeGreaterThan(viewport.height*.65);
+    }
     expect(geometry.artW).toBeCloseTo(geometry.w,0);
     expect(geometry.artH).toBeCloseTo(geometry.h,0);
     expect(geometry.center).toBeLessThan(3);
