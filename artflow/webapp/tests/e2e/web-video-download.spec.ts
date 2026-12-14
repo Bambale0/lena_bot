@@ -58,7 +58,7 @@ test("website video downloads via actual browser attachment; image keeps old pat
   expect(videoBlobFetches).toBe(0);
   const imageDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "Скачать", exact: true }).click();
-  expect((await imageDownload).suggestedFilename()).toBe(image.title);
+  expect((await imageDownload).suggestedFilename()).toBe(`${image.title}.png`);
   expect(imageBlobFetches).toBe(1);
 });
 
