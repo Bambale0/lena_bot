@@ -55,8 +55,9 @@ async def test_theme_change_is_audited_and_revision_checked(monkeypatch):
 async def test_theme_persists_in_database_and_audits_both_directions(monkeypatch):
     from sqlalchemy import create_engine, select
     from sqlalchemy.orm import Session
-    from db.models import WinterThemePolicy, WinterThemeAudit
+
     from core.winter_theme import get_winter_theme, set_winter_theme
+    from db.models import WinterThemeAudit, WinterThemePolicy
 
     monkeypatch.setattr(admin.settings, "ADMIN_IDS", [42])
     engine = create_engine("sqlite://")
