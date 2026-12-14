@@ -53,6 +53,7 @@ from api.public_files import (
     public_upload_url,
     save_public_file,
 )
+from api.result_video_download import video_download_markup
 from api.seedance25_adapter import (
     CONTROL_PREFIX as SEEDANCE25_CONTROL_PREFIX,
 )
@@ -282,7 +283,23 @@ async def _send_video_with_fallback(
     video_url: str,
     caption: str,
     reply_markup,
+    download_scope: tuple[int, int] | None = None,
 ) -> None:
+    async def send_fallback_link() -> None:
+        markup, has_download = (reply_markup, False)
+        if download_scope is not None:
+            markup, has_download = video_download_markup(reply_markup, *download_scope, video_url)
+        await bot.send_message(
+            chat_id=chat_id,
+            text=(
+                "✅ Видео готово. Нажмите «Скачать видео», чтобы сохранить оригинал."
+                if has_download else f"✅ Видео готово.\n\nСкачать видео: {video_url}"
+            ),
+            reply_markup=markup,
+            disable_web_page_preview=True,
+            parse_mode=None,
+        )
+
     try:
         await bot.send_video(
             chat_id=chat_id,
@@ -295,13 +312,7 @@ async def _send_video_with_fallback(
     except TelegramBadRequest as exc:
         if "file is too big" in str(exc).lower():
             logger.warning("Telegram video exceeds delivery limit; sending download link")
-            await bot.send_message(
-                chat_id=chat_id,
-                text=f"✅ Видео готово.\n\nСкачать видео: {video_url}",
-                reply_markup=reply_markup,
-                disable_web_page_preview=True,
-                parse_mode=None,
-            )
+            await send_fallback_link()
             return
         if "failed to get HTTP URL content" not in str(exc):
             raise
@@ -338,13 +349,7 @@ async def _send_video_with_fallback(
         )
     except Exception as exc:
         logger.exception("Video fallback upload failed: %s", exc)
-        await bot.send_message(
-            chat_id=chat_id,
-            text=f"✅ Видео готово.\n\nСкачать видео: {video_url}",
-            reply_markup=reply_markup,
-            disable_web_page_preview=True,
-            parse_mode=None,
-        )
+        await send_fallback_link()
     finally:
         if tmp_file and os.path.exists(tmp_file):
             try:
@@ -3227,7 +3232,10 @@ async def _launch_video_generation_from_state(
             current_status = getattr(getattr(current, "status", None), "value", getattr(current, "status", None))
             if current_status in {"done", "failed"}:
                 return
-            await repo.finish_generation(bg_session, gen_id, url)
+            completed = await repo.finish_generation(bg_session, gen_id, url)
+        stored_result = getattr(completed, "result_url", None)
+        if isinstance(stored_result, str) and stored_result:
+            url = stored_result
         try:
             await status_msg.delete()
         except Exception:
@@ -3244,6 +3252,7 @@ async def _launch_video_generation_from_state(
             chat_id=source_message.chat.id,
             video_url=url,
             caption=caption,
+            download_scope=(gen_id, db_user.id) if source_message.chat.id == getattr(db_user, "tg_id", None) else None,
             reply_markup=after_generation_kb(
                 gen_id,
                 "video",
@@ -4088,7 +4097,10 @@ async def cb_regen_video(
             current_status = getattr(getattr(current, "status", None), "value", getattr(current, "status", None))
             if current_status in {"done", "failed"}:
                 return
-            await repo.finish_generation(bg_session, gen_id, url)
+            completed = await repo.finish_generation(bg_session, gen_id, url)
+        stored_result = getattr(completed, "result_url", None)
+        if isinstance(stored_result, str) and stored_result:
+            url = stored_result
         try:
             await status_msg.delete()
         except Exception:
@@ -4105,6 +4117,7 @@ async def cb_regen_video(
             chat_id=call.message.chat.id,  # type: ignore[union-attr]
             video_url=url,
             caption=caption,
+            download_scope=(gen_id, db_user.id) if call.message.chat.id == getattr(db_user, "tg_id", None) else None,
             reply_markup=after_generation_kb(
                 gen_id,
                 "video",

@@ -33,6 +33,7 @@ declare global {
     ready?: () => void;
     expand?: () => void;
     openLink?: (url: string) => void;
+    downloadFile?: (params: { url: string; file_name: string }) => void;
     openTelegramLink?: (url: string) => void;
     openInvoice?: (url: string, callback?: (status: string) => void) => void;
     BackButton?: {

@@ -1691,14 +1691,29 @@ async function triggerMediaDownload(url, filename = "") {
   }
 }
 
-async function triggerGenerationDownload(id, filename = "") {
-  if (!id) return;
+async function triggerGenerationDownload(id, filename = "", kind = "") {
+  if (!id || !state.user?.id) return;
+  const ownerId = state.user.id;
+  const epoch = state.authEpoch;
+  const isCurrent = () => state.user?.id === ownerId && state.authEpoch === epoch;
   try {
+    if (kind === "video") {
+      const encodedId = encodeURIComponent(id);
+      const ticket = await request(`/generations/${encodedId}/video-download-ticket`, { cache: "no-store" });
+      if (!isCurrent()) return;
+      const attachment = new URL(ticket.url);
+      if (attachment.protocol !== "https:" || attachment.username || attachment.password || attachment.pathname !== `/api/v1/result-video-download/${encodedId}`) {
+        throw new Error("Сервер не вернул безопасную ссылку для скачивания.");
+      }
+      window.location.assign(attachment.href);
+      return;
+    }
     const headers = {};
     if (state.token) headers["X-Web-Auth-Token"] = state.token;
     const response = await fetch(`${API_BASE}/generations/${encodeURIComponent(id)}/download`, { credentials: "same-origin", headers });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const blob = await response.blob();
+    if (!isCurrent()) return;
     const blobUrl = URL.createObjectURL(blob);
     const link = document.createElement("a");
     const cleanName = String(filename || `generation-${id}`).trim().replace(/[\/:*?"<>|]+/g, "-").replace(/\s+/g, " ");
@@ -1709,7 +1724,7 @@ async function triggerGenerationDownload(id, filename = "") {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
   } catch (error) {
-    toast(`Не удалось скачать файл: ${error.message}`, "danger");
+    if (isCurrent()) toast(`Не удалось скачать файл: ${error.message}`, "danger");
   }
 }
 
@@ -1948,7 +1963,15 @@ function syncStudioResultStage(status = state.generationStatus) {
       }
       if (download) {
         download.hidden = false;
-        download.dataset.downloadMedia = resultUrl;
+        if (Number(status.id) && (status.gen_type || status.type) === "video") {
+          delete download.dataset.downloadMedia;
+          download.dataset.downloadGeneration = String(status.id);
+          download.dataset.downloadKind = "video";
+        } else {
+          delete download.dataset.downloadGeneration;
+          delete download.dataset.downloadKind;
+          download.dataset.downloadMedia = resultUrl;
+        }
         download.dataset.downloadName = status.title || "apix-result";
       }
       actions.hidden = false;
@@ -3514,7 +3537,8 @@ function renderLibrary() {
   const html = items.length ? items.map((item, index) => {
     const openUrl = safeUrl(item.result_url || item.image || (Array.isArray(item.result_urls) ? item.result_urls[0] : ""));
     const openAttrs = mediaOpenAttrs(mediaOriginalUrls(item, index), 0);
-    const isImage = String(item.gen_type || item.type || "image").toLowerCase() === "image";
+    const kind = String(item.gen_type || item.type || "image").toLowerCase();
+    const isImage = kind === "image";
     const title = item.title || cleanModelName(item.model) || `Работа #${item.id || index + 1}`;
     return `
       <article class="library-card">
@@ -3524,7 +3548,7 @@ function renderLibrary() {
           <span>${escapeHtml(cleanModelName(item.model))} · ${escapeHtml(item.status ? statusLabel(item.status) : `${formatNumber(item.likes)} лайков`)}</span>
           <div class="card-actions">
             ${openUrl ? `<button type="button" ${openAttrs}>Открыть</button>` : ""}
-            ${openUrl && Number(item.id) ? `<button type="button" data-download-generation="${escapeHtml(item.id)}" data-download-name="${escapeHtml(title)}">Скачать</button>` : ""}
+            ${openUrl && Number(item.id) ? `<button type="button" data-download-generation="${escapeHtml(item.id)}" data-download-kind="${escapeHtml(kind)}" data-download-name="${escapeHtml(title)}">${kind === "video" ? "Скачать видео" : "Скачать"}</button>` : ""}
             ${Number(item.id) ? `<button type="button" data-generation-action="repeat" data-generation-id="${item.id}">Повторить</button>` : ""}
             ${Number(item.id) && openUrl && isImage ? `<button type="button" data-generation-action="variant" data-generation-id="${item.id}">Вариант</button>` : ""}
             ${Number(item.id) && openUrl && isImage ? `<button type="button" data-generation-action="animate" data-generation-id="${item.id}">Видео</button>` : ""}
@@ -6267,7 +6291,11 @@ function bindUi() {
     const downloadGenerationButton = target.closest("[data-download-generation]");
     if (downloadGenerationButton) {
       event.preventDefault();
-      triggerGenerationDownload(downloadGenerationButton.dataset.downloadGeneration || "", downloadGenerationButton.dataset.downloadName || "");
+      triggerGenerationDownload(
+        downloadGenerationButton.dataset.downloadGeneration || "",
+        downloadGenerationButton.dataset.downloadName || "",
+        downloadGenerationButton.dataset.downloadKind || "",
+      );
       return;
     }
     const confirmGenerationButton = target.closest("[data-confirm-generation]");

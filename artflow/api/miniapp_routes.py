@@ -90,6 +90,7 @@ from api.public_files import (
     public_url_is_available,
     save_public_file,
 )
+from api.result_video_download import video_download_markup
 from api.seedance25_adapter import MODEL_KEY as SEEDANCE25_MODEL_KEY
 from api.seedance25_audio import PRIVATE_AUDIO_REPEAT_ERROR, validate_audio_references
 from api.video_prompt_limits import validate_video_prompt, video_prompt_max_chars
@@ -1294,15 +1295,17 @@ async def _notify_reconciled_video_result_in_bot(*, user: User, gen) -> bool:
                 video_exc,
             )
 
+        fallback_markup, has_download = video_download_markup(reply_markup, gen.id, gen.user_id, result_url)
+        fallback_text = (
+            "Нажмите «Скачать видео», чтобы сохранить оригинал." if has_download
+            else f"Telegram не принял ролик как видео. Вот прямая ссылка:\n{result_url}"
+        )
         message = await asyncio.wait_for(
             delivery_bot.send_message(
                 chat_id=tg_id,
-                text=(
-                    f"{caption}\n\n"
-                    "Telegram не принял ролик как видео. Вот прямая ссылка:\n"
-                    f"{result_url}"
-                ),
-                reply_markup=reply_markup,
+                text=f"{caption}\n\n{fallback_text}",
+                reply_markup=fallback_markup,
+                disable_web_page_preview=True,
             ),
             timeout=link_budget,
         )
