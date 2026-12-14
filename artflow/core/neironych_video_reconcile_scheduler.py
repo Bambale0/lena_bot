@@ -547,7 +547,8 @@ async def _review_refunded_provider_task(gen_id: int) -> bool:
 def _eligible_notice_query():
     return select(Generation.id).where(
         Generation.gen_type == GenerationType.video,
-        Generation.model.in_(tuple(PRODUCT_MODELS)),
+        # HappyWan dispatch commits terminal receipts through this same outbox.
+        Generation.model.in_((*PRODUCT_MODELS, HAPPYWAN_MODEL)),
         Generation.status.in_((GenerationStatus.done, GenerationStatus.failed)),
         or_(
             Generation.task_id.like("neironych:%"),
