@@ -7,15 +7,17 @@ from __future__ import annotations
 import hashlib
 import hmac
 import logging
+import secrets
 import time
+from html import escape
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.responses import FileResponse
+from starlette.responses import FileResponse, HTMLResponse
 
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
 from core.config import settings
@@ -47,7 +49,12 @@ def local_video_result(result_url: str | None) -> Path | None:
         if path is None or path.suffix.lower() not in _VIDEO_TYPES:
             return None
         path = path.resolve(strict=True)
-        if not path.is_relative_to(UPLOAD_ROOT.resolve()) or not path.is_file() or path.stat().st_size == 0:
+        if (
+            path.suffix.lower() not in _VIDEO_TYPES
+            or not path.is_relative_to(UPLOAD_ROOT.resolve())
+            or not path.is_file()
+            or path.stat().st_size == 0
+        ):
             return None
         return path
     except (OSError, RuntimeError, ValueError):
@@ -96,18 +103,17 @@ def video_download_markup(
     if ticket is None:
         return reply_markup, False
     rows = reply_markup.inline_keyboard if reply_markup is not None else []
+    attachment_url, query = ticket["url"].split("?", 1)
     return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="⬇️ Скачать видео", url=ticket["url"])], *rows],
+        inline_keyboard=[
+            [InlineKeyboardButton(text="⬇️ Скачать видео", web_app=WebAppInfo(url=f"{attachment_url}/open?{query}"))],
+            [InlineKeyboardButton(text="Открыть в браузере", url=ticket["url"])],
+            *rows,
+        ],
     ), True
 
 
-@router.api_route("/{generation_id}", methods=["GET", "HEAD"])
-async def download_result_video(
-    generation_id: int,
-    e: Annotated[int, Query(gt=0)],
-    s: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
-    session: AsyncSession = Depends(get_session),
-):
+async def _resolve_ticket(generation_id: int, e: int, s: str, session: AsyncSession) -> Path:
     missing = HTTPException(404, "Видео недоступно. Откройте работу в истории и попробуйте снова.")
     now = int(time.time())
     if not now < e <= now + BOT_TICKET_SECONDS:
@@ -124,6 +130,17 @@ async def download_result_video(
     path = local_video_result(result_url)
     if path is None:
         raise missing
+    return path
+
+
+@router.api_route("/{generation_id}", methods=["GET", "HEAD"])
+async def download_result_video(
+    generation_id: int,
+    e: Annotated[int, Query(gt=0)],
+    s: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    session: AsyncSession = Depends(get_session),
+):
+    path = await _resolve_ticket(generation_id, e, s, session)
     return FileResponse(
         path,
         media_type=_VIDEO_TYPES[path.suffix.lower()],
@@ -133,5 +150,53 @@ async def download_result_video(
             "Access-Control-Allow-Origin": "https://web.telegram.org",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+@router.get("/{generation_id}/open")
+async def open_result_video_download(
+    generation_id: int,
+    e: Annotated[int, Query(gt=0)],
+    s: Annotated[str, Query(pattern=r"^[a-f0-9]{64}$")],
+    session: AsyncSession = Depends(get_session),
+):
+    """Opened by an explicit private bot Web App tap, never by the result push."""
+    path = await _resolve_ticket(generation_id, e, s, session)
+    nonce = secrets.token_urlsafe(16)
+    filename = f"apix-video-{generation_id}{path.suffix.lower()}"
+    link = escape(f"{DOWNLOAD_PREFIX}/{generation_id}?e={e}&s={s}", quote=True)
+    return HTMLResponse(
+        f'''<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Скачать видео</title>
+<style nonce="{nonce}">
+:root{{color-scheme:light dark;font:17px system-ui}}body{{margin:24px;padding-top:env(safe-area-inset-top)}}
+main{{max-width:28rem;margin:auto}}a{{display:block;border-radius:12px;padding:14px;text-align:center;background:#6152d9;color:white}}p{{line-height:1.45}}
+</style>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<main><h1>Скачать видео</h1><p>Подтвердите скачивание в Telegram или сохраните оригинал через браузер.</p>
+<a id="download" href="{link}" download="{filename}" rel="noreferrer">Скачать видео</a></main>
+<script nonce="{nonce}">
+const app = window.Telegram?.WebApp;
+const link = document.getElementById('download');
+function nativeDownload() {{
+  if (!app?.initData || !app.isVersionAtLeast?.('8.0') || typeof app.downloadFile !== 'function') return false;
+  try {{
+    app.downloadFile({{url: link.href, file_name: link.download}});
+    return true;
+  }} catch {{ return false; }}
+}}
+app?.ready?.();
+link.addEventListener('click', event => {{ if (nativeDownload()) event.preventDefault(); }});
+nativeDownload();
+</script></html>''',
+        headers={
+            "Cache-Control": "private, no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": (
+                f"default-src 'none'; script-src 'nonce-{nonce}' https://telegram.org; "
+                f"style-src 'nonce-{nonce}'; base-uri 'none'; frame-ancestors https://web.telegram.org"
+            ),
         },
     )

@@ -89,8 +89,16 @@ def test_bot_download_row_preserves_other_actions(download_fixture):
     markup, offered = download.video_download_markup(original, row.id, row.user_id, row.result_url)
     assert offered and len(original.inline_keyboard) == 1
     assert markup.inline_keyboard[0][0].text == "⬇️ Скачать видео"
-    assert urlsplit(markup.inline_keyboard[0][0].url).hostname == "apix.example"
-    assert markup.inline_keyboard[1] == original.inline_keyboard[0]
+    web_app = markup.inline_keyboard[0][0].web_app
+    assert web_app and urlsplit(web_app.url).hostname == "apix.example"
+    assert urlsplit(web_app.url).path.endswith("/open")
+    assert urlsplit(markup.inline_keyboard[1][0].url).path == "/api/v1/result-video-download/11"
+    assert markup.inline_keyboard[2] == original.inline_keyboard[0]
+    client = download_fixture[0]
+    launch = client.get(web_app.url)
+    assert launch.status_code == 200 and "app.downloadFile(" in launch.text
+    assert launch.headers["cache-control"] == "private, no-store"
+    assert launch.headers["referrer-policy"] == "no-referrer"
 
 
 def test_ticket_minting_only_for_owner_with_ready_video(download_fixture):
