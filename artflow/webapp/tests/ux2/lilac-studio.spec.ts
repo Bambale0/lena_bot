@@ -1013,7 +1013,7 @@ for (const viewport of [{ width:390, height:844 }, { width:1280, height:800 }]) 
     await page.goto("/?ux=3");
     const hero = page.getByTestId("winter-hero");
     await expect(hero).toBeVisible();
-    await expect(hero.locator(".winter-hero-poster")).toHaveCSS("object-fit", viewport.width < 700 ? "cover" : "contain");
+    await expect(hero.locator(".winter-hero-poster")).toHaveCSS("object-fit", viewport.width < 700 ? "fill" : "contain");
     await expect(hero.getByRole("navigation", { name: "Быстрый запуск" })).toBeVisible();
     const geometry = await hero.evaluate(element => {
       const area = element.getBoundingClientRect();
