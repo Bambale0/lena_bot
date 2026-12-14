@@ -93,14 +93,13 @@ html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail { scrollb
 html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail::-webkit-scrollbar { display:none; }
 html[data-apix-season="winter"] [data-winter-home] .lilac-preview-rail > button { flex:0 0 clamp(126px,32vw,212px); width:clamp(126px,32vw,212px); }
 @media(max-width:600px) {
-  html[data-apix-season="winter"] .winter-hero { min-height:430px; border-radius:20px; }
+  html[data-apix-season="winter"] .winter-hero { border-radius:20px; }
   .winter-hero-actions { inset-inline:7px; }
   .winter-hero .winter-hero-copy { inset-inline:15%; }
 }
 @media(max-width:699.98px) {
-  .winter-hero .winter-hero-art :is(.winter-hero-video,.winter-hero-poster) {
-    height:auto; aspect-ratio:3/4; object-fit:contain;
-    transform:scaleY(var(--winter-frame-stretch,1)); transform-origin:top center;
+  html[data-apix-season="winter"] .winter-hero {
+    aspect-ratio:3/4; height:auto; min-height:0; max-height:none;
   }
 }
 @media(min-width:700px) {
