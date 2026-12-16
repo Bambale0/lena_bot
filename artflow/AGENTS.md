@@ -387,3 +387,11 @@ Regression fixes should get regression tests when feasible. Do not mark work com
 
 ### Delivery
 Final engineering reports should state what changed; important files/components; skills/flows used; exact tests/checks and results; migrations/config/admin changes; risks/follow-ups; and PR/commit/deploy SHA when applicable.
+
+## Customer-facing generation copy
+
+Do not expose upstream generation-provider names, domains, routing or fallback decisions
+in user-facing surfaces (bot, Mini App, web, errors and notifications). Use product model
+names and actionable, approved messages. Never display raw upstream responses; keep
+provider details in access-controlled admin screens and internal diagnostics only.
+Review both success and failure paths before releasing a model or changing its routing.

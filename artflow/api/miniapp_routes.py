@@ -2325,7 +2325,10 @@ class SunoVoiceOut(BaseModel):
             validate_phrase=getattr(voice, "validate_phrase", None),
             provider_voice_id=getattr(voice, "voice_id", None),
             status=str(getattr(voice, "status", "") or ""),
-            error=getattr(voice, "error_msg", None),
+            error=(
+                "Не удалось подготовить голос. Попробуй ещё раз."
+                if getattr(voice, "status", None) == SUNO_VOICE_STATUS_FAILED else None
+            ),
             language=str(getattr(voice, "language", "en") or "en"),
             vocal_start_s=float(getattr(voice, "vocal_start_s", 0) or 0),
             vocal_end_s=float(getattr(voice, "vocal_end_s", 10) or 10),
