@@ -1611,7 +1611,7 @@ async def _launch_session_generation(
             text = f"❌ Генерация завершилась с ошибкой. Задача APIX: <code>{gen.id}</code>"
         else:
             text = (
-                "⏳ Запрос отправлен, уточняем результат у провайдера.\n"
+                "⏳ Запрос отправлен, проверяем статус.\n"
                 f"Задача APIX: <code>{gen.id}</code>\n"
                 "Не запускай её повторно: результат может ещё прийти."
             )
@@ -1658,7 +1658,7 @@ async def _launch_session_generation(
         )
         await _sync_state_with_image_session(state, image_session)
         await status_msg.edit_text(
-            f"⏳ Запрос отправлен, уточняем результат у провайдера.\n"
+            f"⏳ Запрос отправлен, проверяем статус.\n"
             f"Задача APIX: <code>{gen.id}</code>\n"
             "Не запускай её повторно: результат может ещё прийти."
         )
@@ -1707,7 +1707,7 @@ async def _launch_session_generation(
                        gen.id, exc.request_id)
         await _sync_state_with_image_session(state, image_session)
         await status_msg.edit_text(
-            f"⏳ Запрос отправлен, уточняем результат у провайдера.\n"
+            f"⏳ Запрос отправлен, проверяем статус.\n"
             f"Задача APIX: <code>{gen.id}</code>\n"
             "Не запускай её повторно: результат может ещё прийти."
         )
