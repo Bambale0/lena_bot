@@ -96,3 +96,64 @@ def test_telegram_happywan_feed_buttons_open_native_repeat_only_when_available()
     app, chat = repeat_buttons(happywan=False)
     assert app.web_app is not None and "remix=8" in app.web_app.url
     assert chat.callback_data == "feed:use:8"
+
+
+def derived(generation_id=9, parent_id=8):
+    gen = source(hidden_prompt=True, happywan_curated={
+        "trend_id": -parent_id, "source_feed_gen_id": parent_id, "revision": 1,
+        "reader_assets": {"image_1": "private-reader-handle"},
+    })
+    gen.id = generation_id
+    gen.source_feed_gen_id = parent_id
+    gen.is_public_feed = True
+    return gen
+
+
+@pytest.mark.asyncio
+async def test_public_repeat_chain_keeps_private_prompt_and_requires_new_media(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from api import happywan_feed as feed
+
+    original = source()
+    original.id = 8
+    original.is_public_feed = True
+    first = derived()
+    second = derived(10, 9)
+    rows = {8: (original, None), 9: (first, None), 10: (second, None)}
+    async def lookup(session, generation_id, lock=False):
+        return rows[generation_id]
+    monkeypatch.setattr(feed, "_rows", AsyncMock(side_effect=lookup))
+    bound = await feed.load_feed(None, -10, 1)
+    assert bound.trend_id == -10 and bound.revision == 1
+    assert not bound.fixed_assets and not bound.recipe.options.image_urls
+    assert bound.recipe.public()["slots"] == [
+        {"id": "image_1", "kind": "image", "title": "Фото 1", "replaceable": True, "required": True}
+    ]
+    assert "secret" not in str(bound.recipe.public())
+    assert "private" not in str(bound.recipe.model_dump())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("blocked", ["withdrawn", "opted_out", "invalid_receipt"])
+async def test_repeat_chain_respects_publication_and_receipt(monkeypatch, blocked):
+    from unittest.mock import AsyncMock
+
+    from api import happywan_feed as feed
+
+    original = source()
+    original.id = 8
+    original.is_public_feed = blocked != "withdrawn"
+    child = derived()
+    row = None
+    if blocked == "opted_out":
+        row = SimpleNamespace(recipe=None, revision=2, owner_id=7, grants={})
+    if blocked == "invalid_receipt":
+        params = json.loads(child.input_params)
+        params["happywan_curated"]["trend_id"] = -123
+        child.input_params = json.dumps(params)
+    async def lookup(session, generation_id, lock=False):
+        return {8: (original, row), 9: (child, None)}[generation_id]
+    monkeypatch.setattr(feed, "_rows", AsyncMock(side_effect=lookup))
+    with pytest.raises(HTTPException):
+        await feed.load_feed(None, -9)
