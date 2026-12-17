@@ -27,13 +27,25 @@ class FeedRecipe(TrendRecipe):
 
 def source_recipe(gen, actor):
     if gen is None or gen.user_id != actor or gen.model != "happywan" or (
-        gen.status != GenerationStatus.done or not gen.result_url or getattr(gen, "source_feed_gen_id", None)
+        gen.status != GenerationStatus.done or not gen.result_url
     ):
         raise HTTPException(404, "Готовая работа HappyWan не найдена.")
     params = repo.parse_input_params(gen.input_params)
     raw = params.get("happywan_recipe")
-    if (params.get("hidden_prompt") or "happywan_curated" in params or not isinstance(raw, dict)
-            or raw.get("model") != "happywan"):
+    parent_id = getattr(gen, "source_feed_gen_id", None)
+    receipt = params.get("happywan_curated")
+    if parent_id is not None:
+        # A completed public remix has its own canonical server-only recipe.
+        # Do not transfer a prior reader's uploads or fixed publication grants.
+        if (type(parent_id) is not int or not 0 < parent_id < gen.id
+                or not isinstance(receipt, dict) or receipt.get("trend_id") != -parent_id
+                or receipt.get("source_feed_gen_id") != parent_id
+                or type(receipt.get("revision")) is not int or receipt["revision"] < 1
+                or "canary_trial_id" in receipt):
+            raise HTTPException(409, "Нельзя передать права на этот рецепт.")
+    elif params.get("hidden_prompt") or "happywan_curated" in params:
+        raise HTTPException(409, "Нельзя передать права на этот рецепт.")
+    if not isinstance(raw, dict) or raw.get("model") != "happywan":
         raise HTTPException(409, "Нельзя передать права на этот рецепт.")
     try:
         options = HappyWanInput.model_validate({k: v for k, v in raw.items() if k not in ("model", "prompt")})
@@ -68,6 +80,19 @@ def _automatic_revision(row) -> int | None:
     return None
 
 
+async def _validate_lineage(session, gen, lock=False):
+    """Keep author withdrawal effective across an arbitrary public remix chain."""
+    while getattr(gen, "source_feed_gen_id", None) is not None:
+        source_recipe(gen, gen.user_id)  # validates the receipt and decreasing IDs
+        gen, row = await _rows(session, gen.source_feed_gen_id, lock)
+        if (not gen or not gen.is_public_feed or (row and row.owner_id != gen.user_id)
+                or gen.status != GenerationStatus.done or gen.model != "happywan" or not gen.result_url
+                or (_automatic_revision(row) is None and not row.recipe)):
+            raise HTTPException(404, "Исходная работа недоступна для повтора.")
+        if _automatic_revision(row) is not None:
+            source_recipe(gen, gen.user_id)
+
+
 async def load_feed(session, source, expected_revision=None, lock=False):
     gen, row = await _rows(session, -source, lock)
     if (not gen or not gen.is_public_feed or (row and row.owner_id != gen.user_id)
@@ -77,6 +102,7 @@ async def load_feed(session, source, expected_revision=None, lock=False):
     revision = automatic if automatic is not None else row.revision
     if expected_revision is not None and revision != expected_revision:
         raise HTTPException(409, "Условия повтора изменились. Открой работу заново.")
+    await _validate_lineage(session, gen, lock)
     if automatic is not None:
         # Publish only the replacement layout and server-only recipe. Never
         # grant access to original input URLs or reactivate prior fixed files.
@@ -118,6 +144,7 @@ async def permissions(session, generation_id, user, *, revision=None, consent=Fa
     if consent:
         if not gen.is_public_feed:
             raise HTTPException(409, "Сначала опубликуй работу в ленте.")
+        await _validate_lineage(session, gen, lock=True)
         original = source_recipe(gen, user.id)
         slots = {slot.id: slot for slot in original.slots}
         seen = set()
