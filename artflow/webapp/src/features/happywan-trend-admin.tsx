@@ -1,3 +1,4 @@
+import { happyWanAudioAccept } from "@/lib/happywan";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +18,7 @@ const BASE = "/admin/happywan-trends";
 const defaultRecipe = (): Recipe => ({ prompt: "", options: {
   scenario: "reference", resolution: "720p", duration: 5, aspect_ratio: "adaptive", generate_audio: true,
 }, slots: [] });
-const accept: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: ".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus" };
+const accept: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: happyWanAudioAccept };
 const kindLabel: Record<Kind, string> = { image: "Фото", video: "Видео", audio: "Аудио" };
 
 export function HappyWanTrendAdmin({ client, categories, onChanged }: {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { acceptsHappyWanPrice, hasHappyWanPrice } from "@/lib/happywan";
+import { happyWanAudioAccept, acceptsHappyWanPrice, hasHappyWanPrice } from "@/lib/happywan";
 import type { GenerationTask } from "@/lib/types";
 import { safeExternalUrl } from "@/lib/utils";
 
@@ -19,7 +19,7 @@ type Quote = {
   cost_credits: number; billable_seconds: number; reference_seconds: number; can_run: boolean; confirmation: string;
 };
 
-const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: ".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus" };
+const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: happyWanAudioAccept };
 
 export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask }: {
   id: number; viewerId: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;

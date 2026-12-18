@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Select } from "@/components/ui/select";
 import {
-  happyWanDuration, happyWanRatios, happyWanResolutions, happyWanSlots,
+  happyWanAudioAccept, happyWanDuration, happyWanRatios, happyWanResolutions, happyWanSlots,
   type HappyWanOptions, type HappyWanSlot,
 } from "@/lib/happywan";
 
@@ -17,7 +17,7 @@ type Props = {
 const slotData = {
   image_urls: ["Фото", "Image", "image/png,image/jpeg,image/webp", "image"],
   video_urls: ["Видео", "Video", "video/mp4,video/webm,video/quicktime", "video"],
-  audio_urls: ["Аудио", "Audio", "audio/*", "audio"],
+  audio_urls: ["Аудио", "Audio", happyWanAudioAccept, "audio"],
 } as const;
 
 export function HappyWanMaterials({value, prompt, busy, onBusyChange, onChange, onUpload}: Props) {
