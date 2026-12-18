@@ -1,4 +1,7 @@
 const FEED_VIDEO_SELECTOR = 'video[preload="metadata"]:not([controls]):not([autoplay]):not([data-apix-home-preview])';
+// Only static cards opt in; their URLs are not browser resource attributes until activation.
+const DEFERRED_VIDEO_SELECTOR = 'video[data-apix-preview-src]:not([controls]):not([autoplay])';
+const PREVIEW_SELECTOR = `${FEED_VIDEO_SELECTOR}, ${DEFERRED_VIDEO_SELECTOR}`;
 const PRIME_TIME_SECONDS = 0.08;
 
 const registered = new WeakSet<HTMLVideoElement>();
@@ -41,6 +44,15 @@ function activateVideo(video: HTMLVideoElement): void {
   video.addEventListener("canplay", prime, { passive: true });
   video.addEventListener("seeked", prime, { passive: true });
 
+  const deferredSrc = video.dataset.apixPreviewSrc;
+  if (deferredSrc) {
+    const poster = video.dataset.apixPreviewPoster;
+    if (poster) video.poster = poster;
+    // Assigning src already initiates native resource selection. Do not reload it twice.
+    video.src = deferredSrc;
+    return;
+  }
+
   // Reload before seeking: load() discards the old resource's playback position.
   try {
     video.load();
@@ -61,34 +73,46 @@ function registerVideo(video: HTMLVideoElement, observer: IntersectionObserver |
 export function installFeedVideoStabilizer(): void {
   if (typeof window === "undefined" || typeof document === "undefined") return;
 
-  let intersection: IntersectionObserver | null = null;
-  if (typeof IntersectionObserver === "function") {
-    intersection = new IntersectionObserver(
+  function createObserver(options: IntersectionObserverInit): IntersectionObserver | null {
+    if (typeof IntersectionObserver !== "function") return null;
+    const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           if (!entry.isIntersecting) continue;
           const video = entry.target as HTMLVideoElement;
-          intersection?.unobserve(video);
+          observer.unobserve(video);
+          if (video.isConnected === false) continue;
           activateVideo(video);
         }
       },
-      { root: null, rootMargin: "720px 0px", threshold: 0 },
+      options,
     );
+    return observer;
   }
 
-  const scan = (root: ParentNode) => {
-    if (root instanceof HTMLVideoElement && root.matches(FEED_VIDEO_SELECTOR)) {
-      registerVideo(root, intersection);
-    }
-    root.querySelectorAll(FEED_VIDEO_SELECTOR).forEach((node) => {
-      registerVideo(node as HTMLVideoElement, intersection);
-    });
+  // Preserve the established WebKit frame-priming window for legacy previews.
+  const intersection = createObserver({ root: null, rootMargin: "720px 0px", threshold: 0 });
+  const deferredIntersection = createObserver({ root: null, rootMargin: "240px 0px", threshold: 0 });
+  const visit = (root: ParentNode, callback: (video: HTMLVideoElement) => void) => {
+    if (root instanceof HTMLVideoElement && root.matches(PREVIEW_SELECTOR)) callback(root);
+    root.querySelectorAll(PREVIEW_SELECTOR).forEach(node => callback(node as HTMLVideoElement));
   };
+  const scan = (root: ParentNode) => visit(root, video => {
+    registerVideo(video, video.dataset.apixPreviewSrc ? deferredIntersection : intersection);
+  });
 
   scan(document);
 
   const mutations = new MutationObserver((records) => {
     for (const record of records) {
+      for (const node of record.removedNodes) {
+        if (node instanceof HTMLElement) visit(node, video => {
+          if (video.isConnected) return;
+          intersection?.unobserve(video);
+          deferredIntersection?.unobserve(video);
+          registered.delete(video);
+        });
+      }
       for (const node of record.addedNodes) {
         if (node instanceof HTMLElement) scan(node);
       }

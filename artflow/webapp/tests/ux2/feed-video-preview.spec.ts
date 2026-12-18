@@ -35,6 +35,7 @@ async function serveVideo(route: Route) {
 
 async function prepare(page: Page, precedingPhotos = 0) {
   const writes: string[] = [];
+  const videoRequests: string[] = [];
   const photos = Array.from({ length: precedingPhotos }, (_, index) => ({
     id: 901 + index, author: "Фотография для прокрутки " + (index + 1),
     model: "fixture-image", gen_type: "image", prompt_hidden: true,
@@ -60,7 +61,10 @@ async function prepare(page: Page, precedingPhotos = 0) {
       return route.fulfill({ status: 403, json: { detail: "This preview test permits no writes" } });
     }
     if (url.origin === mediaOrigin) {
-      if (/^\/render-\d+$/.test(url.pathname)) return serveVideo(route);
+      if (/^\/render-\d+$/.test(url.pathname)) {
+        videoRequests.push(url.pathname);
+        return serveVideo(route);
+      }
       return route.fulfill({ contentType: "image/svg+xml", body:
         '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="200"><rect width="160" height="200" fill="#b0a2bf"/></svg>' });
     }
@@ -81,7 +85,7 @@ async function prepare(page: Page, precedingPhotos = 0) {
     if (endpoint.endsWith("/referrals")) return json({ counts: {}, balance: {}, children: {}, withdrawals: [] });
     return json([]);
   });
-  return { writes, count: items.length };
+  return { writes, videoRequests, count: items.length };
 }
 
 async function openGallery(page: Page, count: number) {
@@ -148,7 +152,7 @@ test("feed video previews paint real first frames in the initial viewport", asyn
   await page.screenshot({ path: info.outputPath("feed-video-first-frames-initial.png") });
 });
 
-test("feed video previews paint when metadata is ready before scrolling into view", async ({ page }, info) => {
+test("feed video previews defer offscreen media and paint real frames after scrolling", async ({ page }, info) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
   // Twenty photos keep the video row well below the viewport and the feed's
   // preload margin, while all 24 cards fit the existing first render batch.
@@ -159,11 +163,14 @@ test("feed video previews paint when metadata is ready before scrolling into vie
     await expect(card).not.toBeInViewport();
     const box = await card.boundingBox();
     expect(box!.y).toBeGreaterThan(page.viewportSize()!.height + 1000);
-    await expect.poll(() => card.locator("video").evaluate((element: HTMLVideoElement) =>
-      element.readyState >= HTMLMediaElement.HAVE_METADATA), { timeout: 10_000 }).toBe(true);
+    const preview = card.locator("video");
+    await expect(preview).toHaveAttribute("preload", "none");
+    expect(await preview.getAttribute("src")).toBeNull();
   }
+  expect(state.videoRequests).toEqual([]);
   await videoCard(page, 0).scrollIntoViewIfNeeded();
   await expectPaintedFrames(page);
+  expect(new Set(state.videoRequests).size).toBe(videos.length);
   expect(state.writes).toEqual([]);
   await page.screenshot({ path: info.outputPath("feed-video-first-frames-after-scroll.png") });
 });
