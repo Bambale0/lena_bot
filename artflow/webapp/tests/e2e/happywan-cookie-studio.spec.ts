@@ -15,7 +15,10 @@ test("cookie web portal quotes before a single confirmed native HappyWan job", a
   await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
   await page.route("**/api/web/happywan/assets", route => {
     expect(route.request().postData()).toContain('name="owner_id"');
-    return route.fulfill({ json: yes({ kind: "video", url: "https://media.example/happywan/7/video.mp4" }) });
+    const isAudio = route.request().postData()?.includes('filename="reference.m4a"');
+    const kind = isAudio ? "audio" : "video";
+    const file = isAudio ? "reference.m4a" : "video.mp4";
+    return route.fulfill({ json: yes({ kind, url: `https://media.example/happywan/7/${file}` }) });
   });
   await page.route("**/api/web/generate/video/quote", route => {
     quotes.push(route.request().postDataJSON());
@@ -30,22 +33,30 @@ test("cookie web portal quotes before a single confirmed native HappyWan job", a
   });
   await page.goto("/app/?service=happywan");
   await expect(page.getByRole("heading", { name: "Студия HappyWan" })).toBeVisible();
-  await page.getByLabel("Промпт").fill("Animate @Video 1");
+  await page.getByLabel("Промпт").fill("Animate @Video 1 using @Audio 1");
   await page.getByLabel("Режим HappyWan").selectOption("reference");
   await page.getByLabel("Загрузить видео HappyWan").setInputFiles({
     name: "video.mp4", mimeType: "video/mp4", buffer: Buffer.from("bounded synthetic upload fixture"),
   });
   await expect(page.getByText("@Video 1", { exact: true })).toBeVisible();
+  const audio = page.getByLabel("Загрузить аудио HappyWan");
+  await expect(audio).toHaveAttribute("accept", /(?:^|,)\.mp3(?:,|$)/);
+  await expect(audio).toHaveAttribute("accept", /(?:^|,)\.m4a(?:,|$)/);
+  await audio.setInputFiles({
+    name: "reference.m4a", mimeType: "audio/mp4", buffer: Buffer.from("bounded synthetic audio fixture"),
+  });
+  await expect(page.getByText("@Audio 1", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Подтверждение стоимости" })).toContainText("14 кр.");
   expect(submitted).toHaveLength(0);
   await page.getByRole("button", { name: "Создать видео" }).click();
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("31");
   expect(submitted).toHaveLength(1);
-  expect(quotes.at(-1)).toMatchObject({ prompt: "Animate @Video 1" });
+  expect(quotes.at(-1)).toMatchObject({ prompt: "Animate @Video 1 using @Audio 1" });
   expect(quotes.some(value => value.prompt === "Проверка стоимости")).toBe(true);
   expect(submitted[0]).toMatchObject({
     model: "happywan", quoted_credits: 14, happywan_owner_id: 7,
-    happywan: { scenario: "reference", video_urls: ["https://media.example/happywan/7/video.mp4"] },
+    happywan: { scenario: "reference", video_urls: ["https://media.example/happywan/7/video.mp4"],
+      audio_urls: ["https://media.example/happywan/7/reference.m4a"] },
   });
   expect(submitted[0].intent_id).toMatch(/^[a-f0-9-]{36}$/);
 });

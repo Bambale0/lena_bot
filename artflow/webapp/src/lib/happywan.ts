@@ -2,6 +2,9 @@ export const HAPPYWAN = "happywan";
 export const happyWanDuration = { min: 2, max: 45, presets: [5, 10, 15, 20, 30, 45] } as const;
 export const happyWanResolutions = ["480p", "720p", "1080p"] as const;
 export const happyWanRatios = ["adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"] as const;
+// Match the backend audio extensions explicitly; iOS file pickers can misclassify audio/*.
+export const happyWanAudioAccept = ".wav,.mp3,.m4a,.aac,.flac,.ogg,.oga,.opus";
+
 export const happyWanSlots = { image_urls: 50, video_urls: 10, audio_urls: 10 } as const;
 
 export type HappyWanSlot = keyof typeof happyWanSlots;
