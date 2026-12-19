@@ -83,16 +83,19 @@ async def test_cb_bot_type() -> None:
 # ── mj_sp: speed select ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_cb_speed_insufficient_credits() -> None:
+async def test_cb_speed_insufficient_credits(active_topup_plan) -> None:
     call = make_callback(data="mj_sp:fast")
     call.answer = AsyncMock()
+    call.message.answer = AsyncMock()
     mock_db_user = SimpleNamespace(id=42, credits=5, language="ru")
     mock_cost = SimpleNamespace(credits=10, display_name="MJ Standard")
     with patch("bot.handlers.midjourney.repo", AsyncMock(get_model_cost=AsyncMock(return_value=mock_cost), has_unlimited_image_model=AsyncMock(return_value=False))):
         await midjourney.cb_speed(call, AsyncMock(), AsyncMock(), mock_db_user)
     call.answer.assert_awaited_once()
-    # answer("text", show_alert=True) → keyword arg
-    assert call.answer.call_args[1].get("show_alert") is True
+    assert "недостаточно" in call.message.answer.call_args.args[0].lower()
+    call.message.answer.assert_awaited_once()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
@@ -271,7 +274,7 @@ async def test_handle_imagine_prompt_prepends_reference_url() -> None:
 
 
 @pytest.mark.asyncio
-async def test_handle_imagine_prompt_insufficient_credits() -> None:
+async def test_handle_imagine_prompt_insufficient_credits(active_topup_plan) -> None:
     msg = make_message(text="/imagine a cat")
     msg.answer = AsyncMock()
     mock_db_user = SimpleNamespace(id=42, credits=5, language="ru")
@@ -280,6 +283,8 @@ async def test_handle_imagine_prompt_insufficient_credits() -> None:
         await midjourney.handle_imagine_prompt(msg, mock_state, AsyncMock(), mock_db_user, AsyncMock())
     msg.answer.assert_awaited_once()
     assert "недостаточно" in msg.answer.call_args[0][0].lower()
+    markup = msg.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 # ── mj_btn: action buttons ───────────────────────────────────────────────────
@@ -296,16 +301,19 @@ async def test_cb_mj_action_invalid_index() -> None:
 # ── mj:blend start ────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_cb_blend_start_insufficient_credits() -> None:
+async def test_cb_blend_start_insufficient_credits(active_topup_plan) -> None:
     call = make_callback(data="mj:blend")
     call.answer = AsyncMock()
+    call.message.answer = AsyncMock()
     mock_db_user = SimpleNamespace(id=42, credits=5, language="ru")
     mock_cost = SimpleNamespace(credits=15, display_name="MJ Blend")
     with patch("bot.handlers.midjourney.repo", AsyncMock(get_model_cost=AsyncMock(return_value=mock_cost), has_unlimited_image_model=AsyncMock(return_value=False))):
         await midjourney.cb_blend_start(call, AsyncMock(), AsyncMock(), mock_db_user)
     call.answer.assert_awaited_once()
-    # answer("text", show_alert=True) → keyword arg
-    assert call.answer.call_args[1].get("show_alert") is True
+    assert "недостаточно" in call.message.answer.call_args.args[0].lower()
+    call.message.answer.assert_awaited_once()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
@@ -412,14 +420,18 @@ async def test_cb_mj_video_start_success() -> None:
 
 
 @pytest.mark.asyncio
-async def test_cb_mj_video_start_insufficient_credits() -> None:
+async def test_cb_mj_video_start_insufficient_credits(active_topup_plan) -> None:
     call = make_callback(data="mj:video")
     call.answer = AsyncMock()
+    call.message.answer = AsyncMock()
     mock_db_user = SimpleNamespace(id=42, credits=5, language="ru")
     mock_cost = SimpleNamespace(credits=15, display_name="MJ Video")
     with patch("bot.handlers.midjourney.repo", AsyncMock(get_model_cost=AsyncMock(return_value=mock_cost))):
         await midjourney.cb_mj_video_start(call, AsyncMock(), AsyncMock(), mock_db_user)
     call.answer.assert_awaited_once()
+    call.message.answer.assert_awaited_once()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 # ── mj_vmot: video motion ─────────────────────────────────────────────────────

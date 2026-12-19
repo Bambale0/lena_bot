@@ -146,15 +146,19 @@ async def test_cb_video_group_shows_models() -> None:
 # ── vid_model ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_cb_video_model_insufficient_credits() -> None:
+async def test_cb_video_model_insufficient_credits(active_topup_plan) -> None:
     call = make_callback(data="vid_model:kling-3.0/video")
     call.answer = AsyncMock()
+    call.message.answer = AsyncMock()
     mock_db_user = SimpleNamespace(id=42, credits=5, language="ru")
     mock_cost = _make_video_model_cost("kling-3.0/video", credits=8)
     with patch("bot.handlers.video_gen.repo", AsyncMock(resolve_video_model_cost=AsyncMock(return_value=mock_cost))):
         await video_gen.cb_video_model(call, AsyncMock(), _fake_state(), mock_db_user)
     call.answer.assert_awaited_once()
-    assert "Недостаточно" in call.answer.call_args[0][0]
+    assert "Недостаточно" in call.message.answer.call_args.args[0]
+    call.message.answer.assert_awaited_once()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
@@ -258,7 +262,7 @@ async def test_handle_video_upload_wrong_step() -> None:
 
 
 @pytest.mark.asyncio
-async def test_handle_video_upload_insufficient_credits() -> None:
+async def test_handle_video_upload_insufficient_credits(active_topup_plan) -> None:
     msg = make_message(text="test")
     msg.video = MagicMock()
     msg.video.duration = 60
@@ -272,6 +276,8 @@ async def test_handle_video_upload_insufficient_credits() -> None:
         await video_gen.handle_video_upload(msg, mock_state, AsyncMock(), mock_db_user, AsyncMock())
     msg.answer.assert_awaited_once()
     assert "недостаточно" in msg.answer.call_args[0][0].lower()
+    markup = msg.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
@@ -1086,7 +1092,7 @@ def test_has_params_false() -> None:
 # ── handle_video_prompt ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_handle_video_prompt_insufficient_credits() -> None:
+async def test_handle_video_prompt_insufficient_credits(active_topup_plan) -> None:
     msg = make_message(text="some prompt")
     msg.answer = AsyncMock()
     mock_state = AsyncMock()
@@ -1096,6 +1102,8 @@ async def test_handle_video_prompt_insufficient_credits() -> None:
         await video_gen.handle_video_prompt(msg, mock_state, AsyncMock(), mock_db_user, AsyncMock())
     msg.answer.assert_awaited_once()
     assert "недостаточно" in msg.answer.call_args[0][0].lower()
+    markup = msg.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio

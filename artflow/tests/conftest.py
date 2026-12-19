@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -34,3 +35,11 @@ def bot() -> AsyncMock:
     bot.edit_message_text = AsyncMock()
     bot.delete_message = AsyncMock()
     return bot
+
+@pytest.fixture
+def active_topup_plan(monkeypatch):
+    """Provide one configured package for tests that exercise the payment chooser."""
+    plan = SimpleNamespace(key="test_topup", label="Тест", credits=100, price_rub=200)
+    monkeypatch.setattr("db.repository.get_active_price_plans", AsyncMock(return_value=[plan]))
+    monkeypatch.setattr("bot.keyboards.payment.settings.TRIBUTE_API_KEY", "")
+    return f"topup:plan:{plan.key}"

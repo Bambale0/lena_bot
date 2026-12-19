@@ -283,14 +283,16 @@ async def test_every_back_step_preserves_uploaded_materials(state, io):
 
 @pytest.mark.asyncio
 async def test_insufficient_balance_never_creates_task_and_preserves_draft(
-    state, io, billing, provider
+    state, io, billing, provider, active_topup_plan
 ):
     await ready(state, io)
     io.user.credits = 0
-    await action("launch", state, io)
+    call = await action("launch", state, io)
     assert await state.get_state() == "GenjutsuReplaceFSM:confirm"
     billing.spend.assert_not_awaited()
     provider.assert_not_awaited()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
 
 
 @pytest.mark.asyncio
