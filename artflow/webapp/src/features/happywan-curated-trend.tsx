@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { openStudioBalance, readStudioBalance, subscribeStudioBalance } from "@/lib/studio-balance";
+import { isInsufficientCreditError } from "@/lib/credit-recovery";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { happyWanAudioAccept, acceptsHappyWanPrice, hasHappyWanPrice } from "@/lib/happywan";
@@ -21,8 +23,8 @@ type Quote = {
 
 const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: happyWanAudioAccept };
 
-export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask }: {
-  id: number; viewerId: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
+export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask, onTopup }: {
+  id: number; viewerId: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void; onTopup?: () => void;
 }) {
   const [options, setOptions] = useState<Record<string, string | number | boolean>>({});
   const [prepared, setForm] = useState<Prepared | null>(null);
@@ -31,6 +33,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
   const [quote, setQuote] = useState<Quote | null>(null);
   const [shownPrice, setShownPrice] = useState<{ key: string; quote: Quote } | null>(null);
   const [priceError, setPriceError] = useState("");
+  const [creditRejected, setCreditRejected] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState<"opening" | "uploading" | "run" | "idle">("opening");
   const [uncertain, setUncertain] = useState(false);
@@ -74,6 +77,28 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
   }, [request, url, restoreFrom, viewerId]);
 
   const [priceRefresh, setPriceRefresh] = useState(0);
+  const balance = useSyncExternalStore(subscribeStudioBalance, readStudioBalance, () => null);
+  const previousBalance = useRef(balance);
+  function openTopup() {
+    if (onTopup) onTopup();
+    else openStudioBalance(viewerId);
+  }
+  useEffect(() => {
+    const previous = previousBalance.current;
+    previousBalance.current = balance;
+    if (balance?.actorId === viewerId && previous?.actorId === viewerId &&
+        ((previous.open && !balance.open) || previous.credits !== balance.credits)) {
+      setShownPrice(null);
+      setPriceRefresh(value => value + 1);
+    }
+  }, [balance, viewerId]);
+  useEffect(() => {
+    const refresh = () => {
+      if (document.visibilityState === "visible" && onTopup) { setShownPrice(null); setPriceRefresh(value => value + 1); }
+    };
+    document.addEventListener("visibilitychange", refresh);
+    return () => document.removeEventListener("visibilitychange", refresh);
+  }, [onTopup]);
   useEffect(() => {
     if (!bodyKey || missing || uncertain) return;
     const controller = new AbortController();
@@ -81,7 +106,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
       setPriceError("");
       void request<Quote>(`${url}/quote`, { method: "POST", body: bodyKey, signal: controller.signal }).then(value => {
         if (!value.confirmation || !hasHappyWanPrice(value)) throw new Error("Сервер не подтвердил резерв.");
-        if (!controller.signal.aborted) setShownPrice({ key: bodyKey, quote: value });
+        if (!controller.signal.aborted) { setShownPrice({ key: bodyKey, quote: value }); setCreditRejected(!value.can_run); }
       }).catch((cause: Error) => {
         if (!controller.signal.aborted) setPriceError(cause.message || "Стоимость недоступна.");
       });
@@ -104,6 +129,11 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
       } else {
         if (phase === "run") { if (form) forgetPending(form); setUncertain(false); setQuote(null); }
         setError(caught instanceof Error ? caught.message : "Не удалось выполнить действие.");
+        if (phase === "run" && isInsufficientCreditError(caught)) {
+          setCreditRejected(true); setShownPrice(null); setPriceRefresh(value => value + 1);
+          // Standalone web uses an explicit checkout link (no async popup).
+          if (!onTopup) openTopup();
+        }
       }
     } finally { if (!controller.signal.aborted) { operation.current = null; setStep("idle"); } }
   }
@@ -134,7 +164,9 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         if (signal.aborted) return;
         if (!acceptsHappyWanPrice(visibleQuote?.cost_credits, value)) {
           setShownPrice({ key: bodyKey, quote: value });
+          setCreditRejected(!value.can_run);
           if (value.can_run) setError("Проверьте новую цену перед запуском.");
+          else if (!onTopup) openTopup();
           return;
         }
         approved = value;
@@ -190,9 +222,11 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         <p>Резерв: <strong>{visibleQuote.cost_credits} кр.</strong> · {visibleQuote.billable_seconds} сек.</p>
         <p className="text-sm">Входное видео: {visibleQuote.reference_seconds} сек. Неиспользованный резерв вернётся.</p>
         {!visibleQuote.can_run ? <><p>Не хватает кредитов.</p>
+          <Button type="button" disabled={busy || uncertain} onClick={openTopup}>Пополнить баланс</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy || uncertain} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missing ? "Добавьте обязательные материалы." : priceError || "Проверяем стоимость…"}</p>}
-      <Button type="button" disabled={busy || missing || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
+      {creditRejected && !visibleQuote && !uncertain && <Button type="button" disabled={busy} onClick={openTopup}>Пополнить баланс</Button>}
+      <Button type="button" disabled={busy || missing || creditRejected || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
         {uncertain ? "Повторить отправку без второго списания" : "Создать видео"}
       </Button>
     </div> : null}

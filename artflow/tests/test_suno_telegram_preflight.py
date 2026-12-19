@@ -16,7 +16,7 @@ from bot.handlers import music_gen
     ],
 )
 async def test_suno_telegram_preflight(
-    monkeypatch, text, balance, atomic_result, balance_after, expected, should_reserve,
+    monkeypatch, text, balance, atomic_result, balance_after, expected, should_reserve, active_topup_plan,
 ):
     user = SimpleNamespace(credits=balance, id=1)
     model = SimpleNamespace(credits=20, model_key="suno/v5.5")
@@ -38,6 +38,9 @@ async def test_suno_telegram_preflight(
     message = SimpleNamespace(text=text, answer=AsyncMock())
     await music_gen.music_prompt(message, state, session, user)
     assert expected in message.answer.await_args.args[0]
+    if "не хватает" in expected:
+        markup = message.answer.await_args.kwargs["reply_markup"]
+        assert any(button.callback_data == active_topup_plan for row in markup.inline_keyboard for button in row)
     assert reserve.await_count == int(should_reserve)
     create_generation.assert_not_awaited()
     submit.assert_not_awaited()

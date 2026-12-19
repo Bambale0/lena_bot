@@ -4,6 +4,7 @@ export interface StudioBalance {
   readonly credits: number;
   readonly language: string;
   readonly open: boolean;
+  readonly showHeader?: boolean;
   readonly onOpen: () => void;
 }
 
@@ -34,4 +35,18 @@ export function publishStudioBalance(value: StudioBalance | null) {
   }) : null;
   snapshot = published;
   listeners.forEach(listener => listener());
+}
+
+/** Open the existing payment form only for the current authenticated viewer. */
+export function openStudioBalance(actorId: number): boolean {
+  const current = readStudioBalance();
+  if (!current || current.actorId !== actorId || readStudioActor() !== actorId) return false;
+  if (!current.open) current.onOpen();
+  return true;
+}
+
+/** The standard skin also has a balance bridge, but a studio downgrade still revokes open studio forms. */
+export function studioBalanceRevoked(previous: StudioBalance | null, current: StudioBalance | null): boolean {
+  return Boolean(previous && (!current || previous.actorId !== current.actorId
+    || (previous.showHeader === true && current.showHeader === false)));
 }

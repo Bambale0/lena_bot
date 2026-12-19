@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { TaskDetailSheet } from "@/components/task-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
+import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance, studioBalanceRevoked } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import { canReopenPayment, paymentFromResponse, paymentResolution, type RepeatPayment, type PaymentProvider } from "@/features/feed-repeat-payment";
 import { isPinterestServiceTrend } from "@/features/pinterest-service";
@@ -351,7 +351,7 @@ function TrendRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
-    if (previous && (!balance || previous.actorId !== balance.actorId)) {
+    if (studioBalanceRevoked(previous, balance)) {
       resetRunner(); setTrend(null); setCuratedTrend(null); return;
     }
     if (!trend) return;
@@ -843,6 +843,9 @@ function TrendRunnerPortal() {
                     }}>Историю проверил — разрешить новое пополнение</Button>
                   </> : null}
                 </div> : null}
+                {checkout && !checkout.can_run && !paymentWaiting && (!checkout.recommended_plan || paymentMethods.length === 0) ? (
+                  <Button type="button" disabled={paymentBusy || genericBusy} onClick={() => { const owner = paymentOwner.current; if (owner !== null) openStudioBalance(owner); }}>Пополнить баланс</Button>
+                ) : null}
                 {checkout && !checkout.can_run && checkout.recommended_plan ? (
                   <div className="mt-3 grid gap-1.5">
                     <Button

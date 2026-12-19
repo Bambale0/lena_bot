@@ -24,6 +24,7 @@ from api.minimax_h3_adapter import (
     PUBLIC_MODEL,
 )
 from api.public_files import mirror_telegram_file, save_public_file
+from bot.keyboards.payment import show_credit_shortfall
 from bot.keyboards.video_navigation import video_back_kb as back_to_menu_kb
 from bot.states import VideoGenFSM
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
@@ -119,11 +120,7 @@ async def choose_h3_model(
         return
     minimum = float(cheapest.credits) * 4
     if float(db_user.credits) < minimum:
-        await safe_answer_callback(
-            call,
-            f"Недостаточно 💋. Минимальная генерация H3 стоит {minimum:g} 💋.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Минимальная генерация H3 стоит {minimum:g} 💋.")
         return
 
     old = await state.get_data()

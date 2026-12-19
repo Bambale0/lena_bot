@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.public_files import mirror_telegram_file, public_url_is_available
 from bot.handlers import image_gen, marketplace, repeat_references
 from bot.keyboards.main_menu import back_to_menu_kb
+from bot.keyboards.payment import show_credit_shortfall
 from bot.states import PromptUseFSM
 from bot.utils.feed_media import feed_identity_references
 from bot.utils.telegram_ui import safe_answer_callback
@@ -591,10 +592,7 @@ async def _run(
         await call.answer("Модель недоступна", show_alert=True)
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return
 
     feed_prompt = data.get("feed_use_prompt")

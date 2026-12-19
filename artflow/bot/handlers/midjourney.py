@@ -40,6 +40,7 @@ from bot.keyboards.midjourney import (
     mj_submenu_kb,
     mj_video_speed_kb,
 )
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.states import MidjourneyFSM
 from bot.utils.generation_reference import provider_task_reference
 from bot.utils.midjourney_state import owns_midjourney_task
@@ -354,10 +355,7 @@ async def cb_speed(call: CallbackQuery, state: FSMContext, session: AsyncSession
         db_user.credits < credits
         and not await repo.has_unlimited_image_model(session, db_user.id, _MJ_IMAGINE_MODEL)
     ):
-        await call.answer(
-            f"Недостаточно 💋! Нужно {credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋! Нужно {credits}, у тебя {db_user.credits}.")
         return
 
     await state.update_data(speed=speed_val, credits=credits)
@@ -454,7 +452,7 @@ async def handle_imagine_prompt(
         amount=credits,
     )
     if not charge.allowed:
-        await message.answer("❌ Недостаточно 💋.", reply_markup=main_menu_kb())
+        await message.answer("❌ Недостаточно 💋.", reply_markup=await credit_topup_kb(session, db_user))
         await state.clear()
         return
     credits = charge.charged_credits
@@ -540,7 +538,7 @@ async def cb_mj_action(
         amount=credits,
     )
     if not charge.allowed:
-        await call.answer("Недостаточно 💋", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, "Недостаточно 💋")
         return
     credits = charge.charged_credits
 
@@ -713,7 +711,7 @@ async def cb_blend_start(call: CallbackQuery, state: FSMContext, session: AsyncS
         db_user.credits < credits
         and not await repo.has_unlimited_image_model(session, db_user.id, _MJ_BLEND_MODEL)
     ):
-        await call.answer(f"Недостаточно 💋 ({credits})", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋 ({credits})")
         return
 
     await state.clear()
@@ -784,7 +782,7 @@ async def cb_blend_submit(
         amount=credits,
     )
     if not charge.allowed:
-        await call.answer("Недостаточно 💋", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, "Недостаточно 💋")
         return
     credits = charge.charged_credits
 
@@ -846,7 +844,7 @@ async def cb_describe_start(call: CallbackQuery, state: FSMContext, session: Asy
         db_user.credits < credits
         and not await repo.has_unlimited_image_model(session, db_user.id, _MJ_DESCRIBE_MODEL)
     ):
-        await call.answer(f"Недостаточно 💋 ({credits})", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋 ({credits})")
         return
 
     await state.clear()
@@ -884,7 +882,7 @@ async def handle_describe_photo(
         amount=credits,
     )
     if not charge.allowed:
-        await message.answer("❌ Недостаточно 💋.", reply_markup=main_menu_kb())
+        await message.answer("❌ Недостаточно 💋.", reply_markup=await credit_topup_kb(session, db_user))
         await state.clear()
         return
     credits = charge.charged_credits
@@ -939,7 +937,7 @@ async def cb_mj_video_start(call: CallbackQuery, state: FSMContext, session: Asy
     credits = model_cost.credits if model_cost else 15
 
     if db_user.credits < credits:
-        await call.answer(f"Недостаточно 💋 ({credits})", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋 ({credits})")
         return
 
     await state.clear()
@@ -1019,7 +1017,7 @@ async def _submit_mj_video(
 
     ok = await repo.spend_credits(session, db_user.id, credits)
     if not ok:
-        await message.answer("❌ Недостаточно 💋.", reply_markup=main_menu_kb())
+        await message.answer("❌ Недостаточно 💋.", reply_markup=await credit_topup_kb(session, db_user))
         await state.clear()
         return
 

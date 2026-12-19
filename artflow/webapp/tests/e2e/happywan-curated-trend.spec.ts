@@ -44,6 +44,16 @@ test("HappyWan restored trend does not launch on open and retries the same confi
   expect(sent).toHaveLength(0);
   const create = dialog.getByRole("button", { name: "Создать видео" });
   await expect(create).toBeDisabled();
+  await page.evaluate(() => {
+    window.open = ((url: string) => {
+      document.documentElement.dataset.topupDestination = url;
+      return null;
+    }) as typeof window.open;
+  });
+  await dialog.getByRole("button", { name: "Пополнить баланс" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-topup-destination", "/account.html#billing");
+  await expect(dialog).toContainText("Материал добавлен");
+  expect(sent).toHaveLength(0);
   credits = 100;
   await dialog.getByRole("button", { name: "Обновить баланс" }).click();
   await expect(create).toBeEnabled();

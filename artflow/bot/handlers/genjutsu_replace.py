@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.seedance25_adapter import MODEL_KEY, RESOLUTIONS
 from bot.handlers import video_gen as legacy
+from bot.keyboards.payment import show_credit_shortfall
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
 from core.config import settings
 from core.seedance_repeat_overrides import (
@@ -325,9 +326,8 @@ async def navigate(
                 )
                 return
             if db_user.credits < total:
-                raise ValueError(
-                    f"Недостаточно ROX: нужно {total:g}. Пополни баланс и повтори запуск."
-                )
+                await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋: нужно {total:g}.")
+                return
         except ValueError as exc:
             await safe_answer_callback(call, str(exc), show_alert=True)
             return

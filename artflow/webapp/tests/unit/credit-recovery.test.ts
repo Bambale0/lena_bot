@@ -3,7 +3,7 @@ import test from "node:test";
 import { isInsufficientCreditError } from "../../src/lib/credit-recovery.ts";
 
 test("recognizes actual pre-spend shortage responses without interpreting amounts", () => {
-  for (const message of ["Insufficient credits: need 10, have 0", "Insufficient credits: need 1.5", "Недостаточно кредитов. Нужно 10 💋"]) {
+  for (const message of ["Insufficient credits", "Недостаточно кредитов", "Insufficient credits: need 10, have 0", "Insufficient credits: need 1.5", "Недостаточно кредитов. Нужно 10 💋"]) {
     assert.equal(isInsufficientCreditError(Object.assign(new Error(message), { status: 402 })), true);
   }
 });

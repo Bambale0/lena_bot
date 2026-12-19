@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.image_service import ImageModel
 from bot.keyboards.models import IMAGE_CAPS
+from bot.keyboards.payment import show_credit_shortfall
 from bot.states import ImageGenFSM
 from bot.ui.image_menu import render_image_scenarios
 from bot.ui.model_labels import model_display_name
@@ -206,10 +207,7 @@ async def _prepare_default_flow(
         db_user.credits < model_cost.credits
         and not await repo.has_unlimited_image_model(session, db_user.id, _DEFAULT_MODEL)
     ):
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.")
         return False
 
     await state.clear()

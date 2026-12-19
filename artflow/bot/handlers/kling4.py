@@ -24,6 +24,7 @@ from api.kling4_contract import (
     RESERVED,
     Kling4Input,
 )
+from bot.keyboards.payment import credit_topup_kb
 from core.kling4_access import kling4_visible, set_kling4_access
 
 router = Router(name="kling4")
@@ -394,7 +395,10 @@ async def action(call: CallbackQuery, state, session, db_user):
                 body_from_state(data), data.get("prompt") or "", session, db_user
             )
         except (HTTPException, ValueError) as exc:
-            await call.message.answer(escape(str(getattr(exc, "detail", exc)))[:2000])
+            if isinstance(exc, HTTPException) and exc.status_code == 402 and str(exc.detail) == "Недостаточно кредитов":
+                await call.message.answer(escape(str(exc.detail)), reply_markup=await credit_topup_kb(session, db_user))
+            else:
+                await call.message.answer(escape(str(getattr(exc, "detail", exc)))[:2000])
         else:
             token = secrets.token_hex(8)
             await state.update_data(quoted_credits=quote.credits, k4_quote_token=token)
@@ -425,7 +429,10 @@ async def action(call: CallbackQuery, state, session, db_user):
                 callback_url=_kie_callback_url(),
             )
         except HTTPException as exc:
-            await call.message.answer(escape(str(exc.detail))[:2000])
+            if exc.status_code == 402 and str(exc.detail) == "Недостаточно кредитов":
+                await call.message.answer(escape(str(exc.detail)), reply_markup=await credit_topup_kb(session, db_user))
+            else:
+                await call.message.answer(escape(str(exc.detail))[:2000])
         else:
             if gen.status.value == "failed":
                 await call.message.answer(

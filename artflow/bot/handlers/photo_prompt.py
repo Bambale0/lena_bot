@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.photo_prompt_service import generate_prompt_from_photo
 from bot.keyboards.models import IMAGE_CAPS
+from bot.keyboards.payment import show_credit_shortfall
 from bot.states import ImageGenFSM
 from bot.ui.router import render_screen
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
@@ -546,10 +547,7 @@ async def cb_generate_selected_model(
         await call.answer("Модель временно недоступна", show_alert=True)
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.")
         return
 
     image_session = await repo.create_image_session(

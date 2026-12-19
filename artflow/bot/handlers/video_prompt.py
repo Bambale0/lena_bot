@@ -15,6 +15,7 @@ from api.video_prompt_service import (
     generate_prompt_from_video_url,
     is_supported_video_prompt_video,
 )
+from bot.keyboards.payment import credit_topup_kb
 from bot.states import VideoGenFSM
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message, split_text_chunks
 from core.config import settings
@@ -150,7 +151,7 @@ async def _analyse_video(
         if not spent:
             await wait_msg.edit_text(
                 f"😔 Недостаточно 💋. Нужно <b>{credits:g}</b>, у тебя <b>{float(db_user.credits):g}</b>.",
-                reply_markup=_cancel_kb(),
+                reply_markup=await credit_topup_kb(session, db_user),
             )
             return
         video_url = await asyncio.to_thread(

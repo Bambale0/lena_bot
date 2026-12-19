@@ -51,6 +51,7 @@ from bot.keyboards.models import (
     public_prompt_text,
     reference_upload_kb,
 )
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.states import ImageGenFSM
 from bot.ui.router import render_screen
 from bot.utils.feed_media import (
@@ -1528,7 +1529,7 @@ async def _launch_session_generation(
         amount=nominal_credits,
     )
     if not charge.allowed:
-        await source_message.answer("❌ Недостаточно 💋.", reply_markup=main_menu_kb())
+        await source_message.answer("❌ Недостаточно 💋.", reply_markup=await credit_topup_kb(session, db_user))
         return False
     charged_credits = charge.charged_credits
 
@@ -1932,10 +1933,7 @@ async def _show_nana_banano_flow(
         db_user.credits < model_cost.credits
         and not await repo.has_unlimited_image_model(session, db_user.id, model_key)
     ):
-        await call.answer(
-            f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return False
 
     data = await state.get_data()
@@ -2020,10 +2018,7 @@ async def _start_image_model_flow(
         db_user.credits < model_cost.credits
         and not await repo.has_unlimited_image_model(session, db_user.id, model_key)
     ):
-        await call.answer(
-            f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return
 
     from bot.handlers.image_wizard_v2 import open_model_composer_for_selection
@@ -3937,10 +3932,7 @@ async def cb_image_session_animate(
         await call.answer("Модель Grok Animate недоступна", show_alert=True)
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋! Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return
 
     await state.set_state(VideoGenFSM.params_select)

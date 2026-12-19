@@ -657,3 +657,51 @@ test("opening network error does not lock the application", async ({ page }) => 
   await expect(page.locator("#apix-opening")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Лента" })).toBeVisible();
 });
+
+test("ordinary image generation opens top-up on user-credit rejection and preserves prompt", async ({ page }) => {
+  let requests = 0;
+  await page.route("**/api/v1/generate/image", route => {
+    requests++;
+    return route.fulfill({ status: 402, json: { detail: "Insufficient credits: need 1.5, have 0" } });
+  });
+  await page.goto("/?tgWebAppData=test");
+  await page.getByRole("tab", { name: "Фото", exact: true }).click();
+  const prompt = page.getByPlaceholder("Сцена, стиль, свет, движение, детали");
+  await prompt.fill("Светлый кинопортрет");
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
+  const payment = page.getByRole("dialog").filter({ hasText: "1. Пакет поцелуев" });
+  await expect(payment).toBeVisible();
+  expect(requests).toBe(1);
+  await payment.getByRole("button", { name: "Закрыть", exact: true }).last().click();
+  await expect(prompt).toHaveValue("Светлый кинопортрет");
+  expect(requests).toBe(1);
+});
+
+test("ordinary video quote opens top-up and closing it only refreshes the quote", async ({ page }) => {
+  let quotes = 0;
+  let launches = 0;
+  await page.route("**/api/v1/generate/video/quote", route => {
+    quotes++;
+    return route.fulfill({ json: { cost_credits: 20, balance_credits: 3, can_run: false,
+      output_seconds: 5, reference_seconds: 0, billable_seconds: 5 } });
+  });
+  await page.route("**/api/v1/generate/video", route => {
+    launches++;
+    return route.fulfill({ json: { id: 501, status: "pending" } });
+  });
+  await page.goto("/?tgWebAppData=test");
+  await page.getByRole("tab", { name: "Видео", exact: true }).click();
+  const prompt = page.getByPlaceholder("Сцена, стиль, свет, движение, детали");
+  await prompt.fill("Кинематографичный ролик");
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
+  const payment = page.getByRole("dialog").filter({ hasText: "1. Пакет поцелуев" });
+  await expect(payment).toBeVisible();
+  expect(launches).toBe(0);
+  await payment.getByRole("button", { name: "Закрыть", exact: true }).last().click();
+  await expect.poll(() => quotes).toBeGreaterThanOrEqual(2);
+  const review = page.getByRole("dialog", { name: "Стоимость видео" });
+  await expect(review).toBeVisible();
+  await expect(review.getByRole("button", { name: /Запустить за/ })).toBeDisabled();
+  await expect(payment).toHaveCount(0);
+  expect(launches).toBe(0);
+});

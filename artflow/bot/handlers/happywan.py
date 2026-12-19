@@ -27,6 +27,7 @@ from api.happywan_checkout import (
 from api.kling4_assets import EXTENSIONS, MAX_ASSET_BYTES, store_happywan_asset
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
 from api.video_prompt_limits import TELEGRAM_TEXT_MESSAGE_MAX_CHARS
+from bot.keyboards.payment import credit_topup_kb
 from db import repository as repo
 from db.models import GenerationStatus, GenerationType
 
@@ -481,7 +482,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         if not confirmation:
             quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
             if not quote["can_run"]:
-                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None, reply_markup=await credit_topup_kb(session, db_user))
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -499,7 +500,9 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
             await _update(state)
             await session.refresh(db_user)
             await _show_curated(message, state, session, db_user)
-        await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None)
+        await message.answer(str(getattr(exc, "detail", "Не удалось поставить видео в очередь.")), parse_mode=None,
+            reply_markup=await credit_topup_kb(session, db_user) if isinstance(exc, HTTPException)
+            and exc.status_code == 402 and str(exc.detail) in ("Недостаточно кредитов", "Insufficient credits") else None)
         return
     await state.clear()
     await message.answer(f'HappyWan №{result["task"]["id"]} в очереди. Бот пришлёт ролик по готовности.')
@@ -729,7 +732,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
             body = _body(data)
             quote = await happywan_quote_response(body, body.prompt, session, db_user)
             if not quote["can_run"]:
-                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None, reply_markup=await credit_topup_kb(session, db_user))
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -751,7 +754,9 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
             await _show_compose(message, state, session, db_user)
             await message.answer("Цена или параметры изменились. Отправь промпт ещё раз, если всё подходит.")
         else:
-            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None)
+            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None,
+            reply_markup=await credit_topup_kb(session, db_user) if isinstance(exc, HTTPException)
+            and exc.status_code == 402 and str(exc.detail) in ("Недостаточно кредитов", "Insufficient credits") else None)
         return
     await state.clear()
     await message.answer(f"HappyWan №{gen.id} в очереди. Бот пришлёт ролик по готовности.")
