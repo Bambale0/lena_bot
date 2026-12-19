@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bot.keyboards.payment import show_credit_shortfall
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton
@@ -9,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.image_service import ImageModel
 from bot.keyboards.models import IMAGE_CAPS
+from bot.keyboards.payment import show_credit_shortfall
 from bot.states import ImageGenFSM
 from bot.ui.image_menu import render_image_scenarios
 from bot.ui.model_labels import model_display_name

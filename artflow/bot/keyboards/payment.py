@@ -201,7 +201,7 @@ async def credit_topup_kb(session, db_user) -> InlineKeyboardMarkup:
     """Show the same live package picker as the normal balance menu."""
     from db import repository as repo
 
-    return topup_kb(await repo.get_active_price_plans(session), lang=db_user.language or "ru")
+    return topup_kb(await repo.get_active_price_plans(session), lang=getattr(db_user, "language", None) or "ru")
 
 
 async def show_credit_shortfall(call: CallbackQuery, session, db_user, text: str) -> None:

@@ -8,7 +8,6 @@ Midjourney handler — полный flow:
 """
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import asyncio
 import base64
 import logging
@@ -41,6 +40,7 @@ from bot.keyboards.midjourney import (
     mj_submenu_kb,
     mj_video_speed_kb,
 )
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.states import MidjourneyFSM
 from bot.utils.generation_reference import provider_task_reference
 from bot.utils.midjourney_state import owns_midjourney_task

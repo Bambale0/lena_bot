@@ -1,7 +1,6 @@
 # bot/handlers/video_gen.py
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import asyncio
 import hashlib
 import json
@@ -90,6 +89,7 @@ from bot.keyboards.models import (
     video_models_kb,
     video_params_kb,
 )
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.keyboards.video_navigation import video_back_kb
 from bot.states import VideoGenFSM
 from bot.utils.feed_media import canonical_generation_result_url

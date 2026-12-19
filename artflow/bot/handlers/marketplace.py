@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import logging
 
 from aiogram import Bot, F, Router
@@ -19,6 +18,7 @@ from api.public_files import (
 )
 from bot.filters.admin import IsAdmin
 from bot.keyboards.main_menu import back_to_menu_kb
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.keyboards.prompts import (
     moderation_kb,
     my_prompt_detail_kb,

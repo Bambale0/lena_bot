@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bot.keyboards.payment import show_credit_shortfall
 import logging
 import secrets
 from html import escape
@@ -17,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.seedance25_adapter import MODEL_KEY, RESOLUTIONS
 from bot.handlers import video_gen as legacy
+from bot.keyboards.payment import show_credit_shortfall
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
 from core.config import settings
 from core.seedance_repeat_overrides import (

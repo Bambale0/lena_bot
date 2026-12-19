@@ -1,4 +1,3 @@
-from bot.keyboards.payment import credit_topup_kb
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -12,6 +11,7 @@ from api.music_service import (
 )
 from api.suno_source_audio import create_source_audio_generation, upload_source_audio
 from bot.keyboards.main_menu import back_to_menu_kb
+from bot.keyboards.payment import credit_topup_kb
 from bot.states import MusicFSM
 from bot.ui.router import render_screen
 from bot.utils.generation_reference import provider_task_reference

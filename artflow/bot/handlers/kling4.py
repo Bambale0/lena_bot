@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb
 import re
 import secrets
 from copy import deepcopy
@@ -25,6 +24,7 @@ from api.kling4_contract import (
     RESERVED,
     Kling4Input,
 )
+from bot.keyboards.payment import credit_topup_kb
 from core.kling4_access import kling4_visible, set_kling4_access
 
 router = Router(name="kling4")

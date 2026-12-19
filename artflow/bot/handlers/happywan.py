@@ -1,7 +1,6 @@
 """HappyWan composer in Telegram, backed by the common APIX quote and queue."""
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb
 import asyncio
 import logging
 import os
@@ -28,6 +27,7 @@ from api.happywan_checkout import (
 from api.kling4_assets import EXTENSIONS, MAX_ASSET_BYTES, store_happywan_asset
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
 from api.video_prompt_limits import TELEGRAM_TEXT_MESSAGE_MAX_CHARS
+from bot.keyboards.payment import credit_topup_kb
 from db import repository as repo
 from db.models import GenerationStatus, GenerationType
 

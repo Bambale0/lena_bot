@@ -246,7 +246,7 @@ async function request(path, options = {}) {
     const error = new ApiRequestError(json.error || json.detail || `HTTP ${response.status}`, response.status);
     // Only definitive user-credit errors from explicit generation requests.
     if (ownerId && state.user?.id === ownerId && state.authEpoch === epoch &&
-        options.method === "POST" && !path.includes("/quote") && isCreditShortfall(error)) {
+        options.method === "POST" && /^(?:\/api\/web)?\/(?:generate|feed|trends|prompt|assistant|image-sessions)(?:\/|$)/.test(path) && !path.includes("/quote") && isCreditShortfall(error)) {
       openCreditTopup();
     }
     throw error;
@@ -3709,7 +3709,25 @@ function openCreditTopup() {
     dialog.id = "credit-topup-dialog";
     dialog.setAttribute("aria-labelledby", "credit-topup-title");
     dialog.style.cssText = "width:min(94vw,720px);max-height:85dvh;overflow:auto;padding:20px;border-radius:20px;border:1px solid #797385;background:#201b2a;color:#fff;margin:auto;";
-    dialog.innerHTML = '<header style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 id="credit-topup-title">Пополнить баланс</h2><form method="dialog"><button class="button ghost" type="submit">Закрыть</button></form></header><div class="billing-grid" data-credit-topup-grid></div>';
+    dialog.innerHTML = '<header style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2 id="credit-topup-title">Пополнить баланс</h2><form method="dialog"><button class="button ghost" type="submit">Закрыть</button></form></header><div class="billing-grid" data-credit-topup-grid></div><button class="button ghost" type="button" data-credit-topup-refresh>Обновить баланс</button>';
+    dialog.querySelector("[data-credit-topup-refresh]").addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const owner = state.user?.id, epoch = state.authEpoch;
+      if (!owner || button.disabled) return;
+      button.disabled = true;
+      try {
+        const user = await request("/me");
+        if (state.authEpoch !== epoch || state.user?.id !== owner || user?.id !== owner) {
+          if (dialog.open) dialog.close();
+          return;
+        }
+        state.user = user;
+        renderBilling(dialog.querySelector("[data-credit-topup-grid]"));
+        renderAuth();
+      } catch {
+        toast("Не удалось обновить баланс. Попробуйте ещё раз.", "info");
+      } finally { button.disabled = false; }
+    });
     document.body.appendChild(dialog);
   }
   renderBilling(dialog.querySelector("[data-credit-topup-grid]"));
@@ -5075,7 +5093,7 @@ async function submitGeneration(form, { quoteOnly = false } = {}) {
         syncFeedRepeatControls();
       }
       if (!quote.can_run) {
-        if (!quoteOnly && state.user && state.authEpoch === repeatAuthEpoch) openCreditTopup();
+        if (state.user && state.authEpoch === repeatAuthEpoch) openCreditTopup();
         setGenerationStatus({ status: "failed", error: `Недостаточно кредитов: нужно ${cost} 💋.`, progress: 100 });
         return;
       }
@@ -6374,7 +6392,17 @@ function bindUi() {
       return;
     }
     const topupButton = target.closest("[data-topup-plan]");
-    if (topupButton) topup(topupButton.dataset.topupProvider, topupButton.dataset.topupPlan);
+    if (topupButton) {
+      const modal = topupButton.closest("#credit-topup-dialog");
+      if (modal) {
+        if (modal.dataset.paying === "true") return;
+        modal.dataset.paying = "true";
+        topupButton.disabled = true;
+        void topup(topupButton.dataset.topupProvider, topupButton.dataset.topupPlan).finally(() => {
+          delete modal.dataset.paying; topupButton.disabled = false;
+        });
+      } else topup(topupButton.dataset.topupProvider, topupButton.dataset.topupPlan);
+    }
     const referralButton = target.closest("[data-copy-referral]");
     if (referralButton) {
       navigator.clipboard?.writeText(referralButton.dataset.copyReferral || "");

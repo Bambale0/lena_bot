@@ -954,7 +954,7 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
       }
       notifyHaptic("error");
       if (latestActor.current === data.user.id && isInsufficientCreditError(error)) {
-        setBalanceOpen(true);
+        if (!refreshOnly) setBalanceOpen(true);
         const prefix = createdTasks.length ? `Уже создано задач: ${createdTasks.length}. Не запускай их повторно. ` : "";
         toast.error(prefix + "Недостаточно кредитов. Пополни баланс, затем подтверди новый запуск.", { action: { label: "Пополнить", onClick: () => { if (latestActor.current === data.user.id) setBalanceOpen(true); } } });
         return;

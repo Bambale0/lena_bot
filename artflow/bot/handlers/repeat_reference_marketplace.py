@@ -1,7 +1,6 @@
 """Multi-reference collection for feed repeats and prompt-library launches."""
 from __future__ import annotations
 
-from bot.keyboards.payment import show_credit_shortfall
 from types import SimpleNamespace
 from typing import Any
 
@@ -14,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.public_files import mirror_telegram_file, public_url_is_available
 from bot.handlers import image_gen, marketplace, repeat_references
 from bot.keyboards.main_menu import back_to_menu_kb
+from bot.keyboards.payment import show_credit_shortfall
 from bot.states import PromptUseFSM
 from bot.utils.feed_media import feed_identity_references
 from bot.utils.telegram_ui import safe_answer_callback

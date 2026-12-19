@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bot.keyboards.payment import show_credit_shortfall
 import asyncio
 import os
 import subprocess
@@ -25,6 +24,7 @@ from api.minimax_h3_adapter import (
     PUBLIC_MODEL,
 )
 from api.public_files import mirror_telegram_file, save_public_file
+from bot.keyboards.payment import show_credit_shortfall
 from bot.keyboards.video_navigation import video_back_kb as back_to_menu_kb
 from bot.states import VideoGenFSM
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message

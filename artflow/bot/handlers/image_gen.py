@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import hashlib
 import html
 import json
@@ -52,6 +51,7 @@ from bot.keyboards.models import (
     public_prompt_text,
     reference_upload_kb,
 )
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 from bot.states import ImageGenFSM
 from bot.ui.router import render_screen
 from bot.utils.feed_media import (

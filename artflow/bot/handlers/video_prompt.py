@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from bot.keyboards.payment import credit_topup_kb
 import asyncio
 import html
 import logging
@@ -16,6 +15,7 @@ from api.video_prompt_service import (
     generate_prompt_from_video_url,
     is_supported_video_prompt_video,
 )
+from bot.keyboards.payment import credit_topup_kb
 from bot.states import VideoGenFSM
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message, split_text_chunks
 from core.config import settings
