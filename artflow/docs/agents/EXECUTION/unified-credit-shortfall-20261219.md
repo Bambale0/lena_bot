@@ -11,3 +11,8 @@ Current gaps: generic video price confirmation does not open top-up on insuffici
 Reuse studio balance owner bridge, existing shared cabinet (pending-payment guard), native payment plan keyboard and existing website billing. No tariff/provider, balance ledger, webhook, migration, or admin change. Never intercept upstream provider 402 errors indiscriminately.
 Tests: exact credit-shortage classifier, UI close/requote/no auto-launch, generic model image/video and music, HappyWan feed/trend, bot keyboard/shortfall, web billing. Browser/dispatcher and required CI gates before protected release.
 Steps: 1. Inventory source/preflight complete. 2. Add failing regression(s). 3. Implement scoped adapters and reuse payment entry points. 4. Review and test exact commit. 5. Protected PR/autodeploy and verify public health.
+
+### Implementation and verification progress
+- PR #446 created; common Mini App balance bridge and standard-skin support, landing payment dialog, native active plan picker, HappyWan web handoff, generic feed/trend fallback and explicit post-402 refresh implemented.
+- Local regression suite 5/5, Python compile and JS parse passed. CI on 447b64cc: backend-quality, bot-navigation, provider-contracts, repeat-references, photo-prompt passed; browser checks not yet confirmed. Added final standalone late-rejection regression; rerun exact head before release.
+- No ledger, database, tariff, provider or migration changes. Retained existing payment selection and no paid auto-launch. Production verification remains outstanding.

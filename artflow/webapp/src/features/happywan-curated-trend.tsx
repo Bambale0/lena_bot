@@ -33,6 +33,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
   const [quote, setQuote] = useState<Quote | null>(null);
   const [shownPrice, setShownPrice] = useState<{ key: string; quote: Quote } | null>(null);
   const [priceError, setPriceError] = useState("");
+  const [creditRejected, setCreditRejected] = useState(false);
   const [error, setError] = useState("");
   const [step, setStep] = useState<"opening" | "uploading" | "run" | "idle">("opening");
   const [uncertain, setUncertain] = useState(false);
@@ -105,7 +106,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
       setPriceError("");
       void request<Quote>(`${url}/quote`, { method: "POST", body: bodyKey, signal: controller.signal }).then(value => {
         if (!value.confirmation || !hasHappyWanPrice(value)) throw new Error("Сервер не подтвердил резерв.");
-        if (!controller.signal.aborted) setShownPrice({ key: bodyKey, quote: value });
+        if (!controller.signal.aborted) { setShownPrice({ key: bodyKey, quote: value }); setCreditRejected(!value.can_run); }
       }).catch((cause: Error) => {
         if (!controller.signal.aborted) setPriceError(cause.message || "Стоимость недоступна.");
       });
@@ -129,7 +130,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         if (phase === "run") { if (form) forgetPending(form); setUncertain(false); setQuote(null); }
         setError(caught instanceof Error ? caught.message : "Не удалось выполнить действие.");
         if (phase === "run" && isInsufficientCreditError(caught)) {
-          setShownPrice(null); setPriceRefresh(value => value + 1);
+          setCreditRejected(true); setShownPrice(null); setPriceRefresh(value => value + 1);
           // Standalone web uses an explicit checkout link (no async popup).
           if (!onTopup) openTopup();
         }
@@ -163,6 +164,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         if (signal.aborted) return;
         if (!acceptsHappyWanPrice(visibleQuote?.cost_credits, value)) {
           setShownPrice({ key: bodyKey, quote: value });
+          setCreditRejected(!value.can_run);
           if (value.can_run) setError("Проверьте новую цену перед запуском.");
           else if (!onTopup) openTopup();
           return;
@@ -223,7 +225,8 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
           <Button type="button" disabled={busy || uncertain} onClick={openTopup}>Пополнить баланс</Button>
           <Button type="button" variant="ghost" size="sm" disabled={busy || uncertain} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missing ? "Добавьте обязательные материалы." : priceError || "Проверяем стоимость…"}</p>}
-      <Button type="button" disabled={busy || missing || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
+      {creditRejected && !visibleQuote && !uncertain && <Button type="button" disabled={busy} onClick={openTopup}>Пополнить баланс</Button>}
+      <Button type="button" disabled={busy || missing || creditRejected || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>
         {uncertain ? "Повторить отправку без второго списания" : "Создать видео"}
       </Button>
     </div> : null}

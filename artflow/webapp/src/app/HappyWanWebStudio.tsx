@@ -7,6 +7,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice } from "@/lib/happywan";
 import { kling4Intent } from "@/lib/kling4";
 import { safeExternalUrl } from "@/lib/utils";
+import { isInsufficientCreditError } from "@/lib/credit-recovery";
 import type { GenerationTask, ModelInfo, UserProfile } from "@/lib/types";
 
 type Quote = {
@@ -49,6 +50,7 @@ export function HappyWanWebStudio() {
   const [waiting, setWaiting] = useState(false);
   const [quoteState, setQuoteState] = useState<{ key: string; quote: Quote } | null>(null);
   const [quoteError, setQuoteError] = useState("");
+  const [creditRejected, setCreditRejected] = useState(false);
   const priceKey = JSON.stringify({ model: HAPPYWAN, prompt: "Проверка стоимости",
     happywan: happyWanBody(draft), happywan_owner_id: user?.id });
   const quote = quoteState?.key === priceKey ? quoteState.quote : null;
@@ -157,7 +159,7 @@ export function HappyWanWebStudio() {
         method: "POST", body: priceKey, signal: abort.signal,
       }).then(value => {
         if (!hasHappyWanPrice(value)) throw new Error("Сервер не подтвердил стоимость.");
-        if (!abort.signal.aborted) setQuoteState({ key: priceKey, quote: value });
+        if (!abort.signal.aborted) { setQuoteState({ key: priceKey, quote: value }); setCreditRejected(!value.can_run); }
       }).catch((error: Error) => {
         if (!abort.signal.aborted) setQuoteError(error.message);
       });
@@ -183,6 +185,7 @@ export function HappyWanWebStudio() {
       if (!acceptsHappyWanPrice(quote?.cost_credits, current)) {
         setNotice(current.can_run ? "Проверьте новую цену перед запуском." : "Недостаточно кредитов.");
         setQuoteState({ key: priceKey, quote: current });
+        setCreditRejected(!current.can_run);
         return;
       }
       const intent = await kling4Intent(body, user.id, 0);
@@ -195,6 +198,9 @@ export function HappyWanWebStudio() {
     } catch (error) {
       if ((error as {status?: number}).status === 401) {
         setUser(null); setAccount("signed-out"); setDraft(defaultHappyWan()); setPrompt(""); setQuoteState(null);
+      }
+      if (isInsufficientCreditError(error)) {
+        setCreditRejected(true); setQuoteState(null); setPriceRefresh(value => value + 1);
       }
       setNotice(error instanceof Error ? error.message : "Не удалось подтвердить запуск.");
     } finally { action.current = false; setWaiting(false); }
@@ -233,7 +239,8 @@ export function HappyWanWebStudio() {
           <Button type="button" disabled={waiting || uploading} onClick={openWebTopup}>Пополнить баланс</Button>
           <Button type="button" variant="ghost" size="sm" disabled={waiting || uploading} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
-      <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}
+      {creditRejected && !quote && <Button type="button" disabled={waiting || uploading} onClick={openWebTopup}>Пополнить баланс</Button>}
+      <Button type="button" disabled={creditRejected || (!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}
         onClick={() => void submit()}>Создать видео</Button>
       </>}
       {task ? <section aria-label="Результат HappyWan" className="grid gap-1 rounded-lg border p-3 text-sm">

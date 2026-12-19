@@ -162,3 +162,31 @@ test("top-up rechecks an insufficient quote without starting a job", async ({ pa
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("33");
   expect(submissions).toBe(1);
 });
+
+test("late credit rejection in standalone studio exposes top-up and preserves prompt", async ({ page }) => {
+  let credits = 100;
+  let submissions = 0;
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: yes({ ...fixture, credits }) }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/generate/video/quote", route => route.fulfill({ json: yes({
+    cost_credits: 10, balance_credits: credits, billable_seconds: 5, output_seconds: 5,
+    reference_seconds: 0, can_run: credits >= 10,
+  }) }));
+  await page.route("**/api/web/generate/video", route => {
+    submissions++;
+    credits = 0;
+    return route.fulfill({ status: 402, json: { detail: "Недостаточно кредитов" } });
+  });
+  await page.goto("/app/?service=happywan");
+  const prompt = page.getByLabel("Промпт");
+  await prompt.fill("Сохранить этот промпт");
+  const create = page.getByRole("button", { name: "Создать видео" });
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(page.getByRole("button", { name: "Пополнить баланс" })).toBeVisible();
+  await expect(create).toBeDisabled();
+  await expect(prompt).toHaveValue("Сохранить этот промпт");
+  expect(submissions).toBe(1);
+});
