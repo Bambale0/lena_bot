@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
+import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance, studioBalanceRevoked } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import type { FeedItem, GenerationTask, ModelInfo } from "@/lib/types";
 import { notifyHaptic, openExternalUrl } from "@/lib/telegram";
@@ -570,13 +570,13 @@ function FeedRemixRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
-    if (happySource && previous && previous.actorId !== balance?.actorId) {
+    if (happySource && studioBalanceRevoked(previous, balance)) {
       setHappySource(null);
       cancelPending("Аккаунт изменился. Откройте повтор заново.");
       return;
     }
     if (!item) return;
-    if (previous && (!balance || previous.actorId !== balance.actorId)) {
+    if (studioBalanceRevoked(previous, balance)) {
       paymentAbort.current?.abort(); paymentCheckAbort.current?.abort();
       quoteRequestSequence.current++;
       openSequence.current++;

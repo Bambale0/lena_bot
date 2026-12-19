@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { TaskDetailSheet } from "@/components/task-detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
+import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance, studioBalanceRevoked } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import { canReopenPayment, paymentFromResponse, paymentResolution, type RepeatPayment, type PaymentProvider } from "@/features/feed-repeat-payment";
 import { isPinterestServiceTrend } from "@/features/pinterest-service";
@@ -351,7 +351,7 @@ function TrendRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
-    if (previous && (!balance || previous.actorId !== balance.actorId)) {
+    if (studioBalanceRevoked(previous, balance)) {
       resetRunner(); setTrend(null); setCuratedTrend(null); return;
     }
     if (!trend) return;

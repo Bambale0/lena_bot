@@ -44,3 +44,9 @@ export function openStudioBalance(actorId: number): boolean {
   if (!current.open) current.onOpen();
   return true;
 }
+
+/** The standard skin also has a balance bridge, but a studio downgrade still revokes open studio forms. */
+export function studioBalanceRevoked(previous: StudioBalance | null, current: StudioBalance | null): boolean {
+  return Boolean(previous && (!current || previous.actorId !== current.actorId
+    || (previous.showHeader === true && current.showHeader === false)));
+}
