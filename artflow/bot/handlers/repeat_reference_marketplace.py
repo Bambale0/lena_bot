@@ -1,6 +1,7 @@
 """Multi-reference collection for feed repeats and prompt-library launches."""
 from __future__ import annotations
 
+from bot.keyboards.payment import show_credit_shortfall
 from types import SimpleNamespace
 from typing import Any
 
@@ -591,10 +592,7 @@ async def _run(
         await call.answer("Модель недоступна", show_alert=True)
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return
 
     feed_prompt = data.get("feed_use_prompt")

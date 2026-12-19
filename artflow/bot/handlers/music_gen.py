@@ -1,3 +1,4 @@
+from bot.keyboards.payment import credit_topup_kb
 from aiogram import Bot, F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
@@ -283,7 +284,7 @@ async def music_prompt(msg: Message, state: FSMContext, session: AsyncSession, d
                       f"не хватает <b>{missing:g}</b>. Пополни баланс и отправь запрос ещё раз.")
         else:
             detail = "Не удалось подтвердить списание. Генерация не запущена. Отправь запрос ещё раз."
-        await msg.answer(detail, reply_markup=back_to_menu_kb(back_cb="menu:music"))
+        await msg.answer(detail, reply_markup=await credit_topup_kb(session, db_user) if missing else back_to_menu_kb(back_cb="menu:music"))
 
     available = float(db_user.credits or 0)
     if available < music_cost:

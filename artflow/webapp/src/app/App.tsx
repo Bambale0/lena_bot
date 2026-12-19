@@ -245,15 +245,15 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
   const [taskBusy, setTaskBusy] = useState(false);
   const [balanceOpen, setBalanceOpen] = useState(false);
   useLayoutEffect(() => {
-    if (mode !== "live" || !lilac || !data?.user.miniapp_ux2_available) {
+    if (mode !== "live" || !data?.user.id) {
       publishStudioBalance(null);
       return;
     }
     const actorId = data.user.id;
-    publishStudioBalance({ actorId, credits: data.user.credits, language: data.user.language || "ru", open: balanceOpen,
+    publishStudioBalance({ actorId, credits: data.user.credits, language: data.user.language || "ru", open: balanceOpen, showHeader: lilac && Boolean(data.user.miniapp_ux2_available),
       onOpen: () => { if (latestActor.current === actorId) setBalanceOpen(true); } });
-    return () => publishStudioBalance(null);
   }, [mode, lilac, data?.user.id, data?.user.credits, data?.user.language, data?.user.miniapp_ux2_available, balanceOpen]);
+  useLayoutEffect(() => () => publishStudioBalance(null), []);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const paymentRequest = useRef(false);
   const [paymentError, setPaymentError] = useState("");
@@ -781,7 +781,7 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
     return api.quoteVideo(body, signal);
   }, [api]);
 
-  const submitGeneration = useCallback(async (kind: "image" | "video" | "motion", confirmed?: VideoConfirmation, shownHappyWanPrice?: number) => {
+  const submitGeneration = useCallback(async (kind: "image" | "video" | "motion", confirmed?: VideoConfirmation, shownHappyWanPrice?: number, refreshOnly = false) => {
     if (!api || !data || submitting || submissionLock.current) return;
     const sourceDraft = currentDraft[kind];
     if (!isKling4(sourceDraft.model) && sourceDraft.model !== HAPPYWAN && photoQueue.hasPending(kind)) return;
@@ -906,8 +906,10 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
           && confirmed.bodyKey === bodyKey && confirmed.quote.cost_credits === quote.cost_credits
           && confirmed.count === taskCount;
         const authorized = exactConfirmation || (draft.model === HAPPYWAN && acceptsHappyWanPrice(shownHappyWanPrice, quote));
-        if (!quote.can_run || quote.balance_credits < quote.cost_credits * taskCount || !authorized) {
+        const shortfall = !quote.can_run || quote.balance_credits < quote.cost_credits * taskCount;
+        if (refreshOnly || shortfall || !authorized) {
           setVideoConfirmation({ kind, bodyKey, owner: data.user.id, quote, count: taskCount });
+          if (shortfall && !refreshOnly) setBalanceOpen(true);
           if (confirmed) toast.info("Цена или параметры изменились. Проверьте расчёт ещё раз.");
           return;
         }
@@ -952,7 +954,9 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
       }
       notifyHaptic("error");
       if (latestActor.current === data.user.id && isInsufficientCreditError(error)) {
-        toast.error("Недостаточно кредитов. Пополни баланс, затем вернись и подтверди запуск.", { action: { label: "Пополнить", onClick: () => { if (latestActor.current === data.user.id) setBalanceOpen(true); } } });
+        setBalanceOpen(true);
+        const prefix = createdTasks.length ? `Уже создано задач: ${createdTasks.length}. Не запускай их повторно. ` : "";
+        toast.error(prefix + "Недостаточно кредитов. Пополни баланс, затем подтверди новый запуск.", { action: { label: "Пополнить", onClick: () => { if (latestActor.current === data.user.id) setBalanceOpen(true); } } });
         return;
       }
       const prefix = createdTasks.length ? `Создано ${createdTasks.length}, дальше ошибка: ` : "";
@@ -976,7 +980,7 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
       // Resume only recalculates. Passing no confirmation cannot create a video.
       setVideoQuoteRefreshing(true);
       setVideoConfirmation(null);
-      void submitGeneration(videoConfirmation.kind).finally(() => setVideoQuoteRefreshing(false));
+      void submitGeneration(videoConfirmation.kind, undefined, undefined, true).finally(() => setVideoQuoteRefreshing(false));
     }
   }, [balanceOpen, videoConfirmation, submitGeneration]);
 

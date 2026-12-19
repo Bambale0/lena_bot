@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
-import { readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
+import { openStudioBalance, readStudioActor, readStudioBalance, subscribeStudioActor, subscribeStudioBalance } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import type { FeedItem, GenerationTask, ModelInfo } from "@/lib/types";
 import { notifyHaptic, openExternalUrl } from "@/lib/telegram";
@@ -985,10 +985,10 @@ function FeedRemixRunnerPortal() {
                 {paymentBusy ? <LoaderCircle className="size-4 animate-spin" /> : null}
                 {`Пополнить здесь · ${checkoutAmountLabel(paymentOption)}`}
               </Button>
-            </div> : <p className="text-xs text-destructive">Для этого пакета пока нет доступного способа оплаты.</p>
+            </div> : <div><p className="text-xs text-destructive">Для этого пакета пока нет доступного способа оплаты.</p><Button type="button" disabled={busy || paymentBusy} onClick={() => { const scope = activeScope.current; if (scope) openStudioBalance(scope.actorId); }}>Пополнить баланс</Button></div>
           ) : null}
           {!paymentWaiting && quoteReady && !quote?.can_run && !quote?.recommended_plan ? (
-            <p className="text-xs text-destructive">Недостаточно 💋, активных пакетов пополнения пока нет.</p>
+            <div><p className="text-xs text-destructive">Недостаточно 💋.</p><Button type="button" disabled={busy || paymentBusy} onClick={() => { const scope = activeScope.current; if (scope) openStudioBalance(scope.actorId); }}>Пополнить баланс</Button></div>
           ) : null}
           <Button className="min-h-11 rounded-xl" disabled={busy || paymentBusy || !canLaunch} onClick={() => void submit()}>
             {phase === "generating" ? <LoaderCircle className="size-4 animate-spin" /> : <Repeat2 className="size-4" />}

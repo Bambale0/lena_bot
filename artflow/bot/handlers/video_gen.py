@@ -1,6 +1,7 @@
 # bot/handlers/video_gen.py
 from __future__ import annotations
 
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import asyncio
 import hashlib
 import json
@@ -1531,10 +1532,7 @@ async def cb_video_model(
     # Wan3 is quoted exactly after resolution and source-media selection.
     # A customer who cannot afford the default 720p may afford 480p.
     if model_key not in {VideoModel.WAN_30, VideoModel.WAN_30_PRIME} and db_user.credits < min_credits:
-        await call.answer(
-            f"Недостаточно 💋! Нужно минимум {_video_price_text(model_key, default_duration, model_cost.credits)}, у тебя {db_user.credits:g} 💋.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋! Нужно минимум {_video_price_text(model_key, default_duration, model_cost.credits)}, у тебя {db_user.credits:g} 💋.")
         return
 
     await state.update_data(
@@ -1789,7 +1787,7 @@ async def handle_video_upload(
             f"❌ Недостаточно 💋!\n"
             f"Видео: {_video_price_text(model_key, billable_duration, rate_or_flat)}\n"
             f"Баланс: {db_user.credits:g} 💋.",
-            reply_markup=video_back_kb(),
+            reply_markup=await credit_topup_kb(session, db_user),
         )
         return
 
@@ -1845,7 +1843,7 @@ async def handle_video_upload(
             await message.answer(
                 f"❌ Недостаточно 💋! Нужно {_video_price_text(model_key, video_duration, rate_or_flat)}, "
                 f"на балансе {db_user.credits:g} 💋.",
-                reply_markup=video_back_kb(),
+                reply_markup=await credit_topup_kb(session, db_user),
             )
             return
         await state.update_data(
@@ -3099,7 +3097,7 @@ async def _launch_video_generation_from_state(
             await state.update_data(**{quote_key: None})
     ok = await repo.spend_credits(session, db_user.id, credits)
     if not ok:
-        await source_message.answer("❌ Недостаточно 💋.", reply_markup=main_menu_kb())
+        await source_message.answer("❌ Недостаточно 💋.", reply_markup=await credit_topup_kb(session, db_user))
         await state.clear()
         return False
 
@@ -3981,7 +3979,7 @@ async def cb_regen_video(
         await state.update_data(video_regen_quote=None)
     ok = await repo.spend_credits(session, db_user.id, credits)
     if not ok:
-        await call.answer("Недостаточно 💋", show_alert=True)
+        await show_credit_shortfall(call, session, db_user, "Недостаточно 💋")
         return
 
     await safe_answer_callback(call, "🔁 Запускаю ещё вариант")

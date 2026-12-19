@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.keyboards.payment import show_credit_shortfall
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InlineKeyboardButton
@@ -206,10 +207,7 @@ async def _prepare_default_flow(
         db_user.credits < model_cost.credits
         and not await repo.has_unlimited_image_model(session, db_user.id, _DEFAULT_MODEL)
     ):
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits:g}, у тебя {db_user.credits:g}.")
         return False
 
     await state.clear()

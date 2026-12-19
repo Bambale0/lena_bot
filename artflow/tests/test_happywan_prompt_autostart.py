@@ -147,3 +147,22 @@ async def test_compose_refreshes_expired_actor_before_requote(checkout):
     admit.assert_awaited_once()
     assert quote.await_count == 2
     assert "Отправь промпт ещё раз" in message.answer.await_args.args[0]
+
+@pytest.mark.asyncio
+async def test_shortfall_shows_active_topup_packages_without_launch(checkout, monkeypatch):
+    quote, admit = checkout
+    quote.return_value["can_run"] = False
+    storage, state, person, session = _scene()
+    person.language = "ru"
+    plan = SimpleNamespace(key="test", label="Тест", credits=100, price_rub=200)
+    get_plans = AsyncMock(return_value=[plan])
+    monkeypatch.setattr("db.repository.get_active_price_plans", get_plans)
+    monkeypatch.setattr("bot.keyboards.payment.settings.TRIBUTE_API_KEY", "")
+    message = _message("Видео")
+    await happywan.prompt(message, state, session, person)
+    admit.assert_not_awaited()
+    state.clear.assert_not_awaited()
+    get_plans.assert_awaited_once_with(session)
+    markup = message.answer.await_args.kwargs["reply_markup"]
+    assert any(button.callback_data == "topup:plan:test" for row in markup.inline_keyboard for button in row)
+    assert storage["intent"]

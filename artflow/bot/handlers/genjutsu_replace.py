@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from bot.keyboards.payment import show_credit_shortfall
 import logging
 import secrets
 from html import escape
@@ -325,9 +326,8 @@ async def navigate(
                 )
                 return
             if db_user.credits < total:
-                raise ValueError(
-                    f"Недостаточно ROX: нужно {total:g}. Пополни баланс и повтори запуск."
-                )
+                await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋: нужно {total:g}.")
+                return
         except ValueError as exc:
             await safe_answer_callback(call, str(exc), show_alert=True)
             return

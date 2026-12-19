@@ -136,7 +136,7 @@ function Sheet({ open, title, description, children, footer, className, onOpenCh
             <X />
           </Button>
         </header>
-        {balance && !balanceSheet && <div className="studio-overlay-balance">
+        {balance && balance.showHeader !== false && !balanceSheet && <div className="studio-overlay-balance">
           <span>{balance.language === "en" ? "Balance" : "Баланс"}: {formatKisses(balance.credits)}</span>
           <button type="button" className="apix-focus-ring" disabled={Boolean(balanceUnavailableReason)} onClick={balance.onOpen}>{balance.language === "en" ? "Top up" : "Пополнить"}</button>
           {balanceUnavailableReason && <p role="status">{balanceUnavailableReason}</p>}

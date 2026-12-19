@@ -1,3 +1,4 @@
+import { openStudioBalance } from "@/lib/studio-balance";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice, type HappyWanPrice } from "@/lib/happywan";
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
@@ -858,6 +859,7 @@ function GenerationScreen({
               {preserveMedia && mediaInspection.issues.length > 0 ? <ValidationError>Проверьте сохранённые материалы</ValidationError> : null}
               {happyWanSelected && happyQuote?.error ? <ValidationError>{happyQuote.error}</ValidationError> : null}
               {happyWanSelected && happyQuote?.quote && !happyQuote.quote.can_run ? <><ValidationError>Недостаточно кредитов</ValidationError>
+                <Button type="button" disabled={submitting || happyWanUploading} onClick={() => openStudioBalance(user.id)}>Пополнить баланс</Button>
                 <Button type="button" variant="ghost" size="sm" disabled={submitting || happyWanUploading} onClick={() => setHappyQuoteRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
               {missingPrompt ? <ValidationError>Нужен промпт</ValidationError> : null}
               {missingReference ? <ValidationError>{kind === "motion" ? "Нужно фото персонажа" : "Нужен референс"}</ValidationError> : null}
@@ -870,7 +872,7 @@ function GenerationScreen({
               {tooManyAudioIds ? <ValidationError>Слишком много Audio ID</ValidationError> : null}
               {tooManyCharacterIds ? <ValidationError>Слишком много Character ID</ValidationError> : null}
               {mediaUploading ? <ValidationError>Дождись загрузки файла</ValidationError> : null}
-              {insufficientCredits ? <ValidationError>Мало кредитов</ValidationError> : null}
+              {insufficientCredits && !happyWanSelected ? <><ValidationError>Мало кредитов</ValidationError><Button type="button" size="sm" disabled={submitting} onClick={() => openStudioBalance(user.id)}>Пополнить баланс</Button></> : null}
               {!availableModels.length ? <ValidationError>Нет моделей</ValidationError> : null}
             </div>
           </CardContent>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.keyboards.payment import credit_topup_kb
 import asyncio
 import html
 import logging
@@ -150,7 +151,7 @@ async def _analyse_video(
         if not spent:
             await wait_msg.edit_text(
                 f"😔 Недостаточно 💋. Нужно <b>{credits:g}</b>, у тебя <b>{float(db_user.credits):g}</b>.",
-                reply_markup=_cancel_kb(),
+                reply_markup=await credit_topup_kb(session, db_user),
             )
             return
         video_url = await asyncio.to_thread(

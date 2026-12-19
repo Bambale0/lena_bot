@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.keyboards.payment import credit_topup_kb, show_credit_shortfall
 import logging
 
 from aiogram import Bot, F, Router
@@ -279,10 +280,7 @@ async def _launch_prompt_generation(
         await call.answer("Модель для этого промпта недоступна", show_alert=True)
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         return
 
     prompt, rewards = await use_prompt(
@@ -562,10 +560,7 @@ async def cb_prompt_skip_ref(
         await state.clear()
         return
     if db_user.credits < model_cost.credits:
-        await call.answer(
-            f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.")
         await state.clear()
         return
 
@@ -654,7 +649,7 @@ async def fsm_prompt_use_reference(
         if db_user.credits < model_cost.credits:
             await message.answer(
                 f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-                reply_markup=back_to_menu_kb(),
+                reply_markup=await credit_topup_kb(session, db_user),
             )
             await state.clear()
             return
@@ -716,7 +711,7 @@ async def fsm_prompt_use_reference(
     if db_user.credits < model_cost.credits:
         await message.answer(
             f"Недостаточно 💋. Нужно {model_cost.credits}, у тебя {db_user.credits}.",
-            reply_markup=back_to_menu_kb(),
+            reply_markup=await credit_topup_kb(session, db_user),
         )
         await state.clear()
         return

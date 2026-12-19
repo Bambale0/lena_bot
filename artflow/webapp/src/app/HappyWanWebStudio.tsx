@@ -1,6 +1,6 @@
 import { HappyWanPermissions } from "@/features/happywan-permissions";
 import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -165,6 +165,8 @@ export function HappyWanWebStudio() {
     return () => { abort.abort(); window.clearTimeout(timer); };
   }, [account, user, manage, trendId, priceKey, missingAssets, uploading, priceRefresh]);
 
+  const openWebTopup = useCallback(() => { window.open("/account.html#billing", "_blank", "noopener,noreferrer"); }, []);
+
   async function submit() {
     if (!user || action.current || uploading || missingAssets || !prompt.trim()) return;
     action.current = true;
@@ -212,7 +214,7 @@ export function HappyWanWebStudio() {
       {manage ? <HappyWanPermissions id={manage} request={cookieRequest} /> : trendId ? <>
         {curatedOpen ? <HappyWanCuratedTrend key={`${user.id}:${trendId}`} viewerId={user.id}
           id={trendId} restoreFrom={restoreFrom ?? task?.id}
-          request={cookieRequest} onClose={() => setCuratedOpen(false)}
+          request={cookieRequest} onTopup={openWebTopup} onClose={() => setCuratedOpen(false)}
           onTask={generation => { setTask(generation); setCuratedOpen(false); }} /> :
           <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт</Button>}
       </> : <>
@@ -228,6 +230,7 @@ export function HappyWanWebStudio() {
         <p>Максимальный резерв: <strong>{quote.cost_credits} кр.</strong> · {quote.billable_seconds} сек.</p>
         <p>Баланс: {quote.balance_credits} кр. Неиспользованный резерв вернётся.</p>
         {!quote.can_run ? <><p>Недостаточно кредитов.</p>
+          <Button type="button" disabled={waiting || uploading} onClick={openWebTopup}>Пополнить баланс</Button>
           <Button type="button" variant="ghost" size="sm" disabled={waiting || uploading} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
       <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}

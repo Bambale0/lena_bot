@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bot.keyboards.payment import show_credit_shortfall
 import asyncio
 import os
 import subprocess
@@ -119,11 +120,7 @@ async def choose_h3_model(
         return
     minimum = float(cheapest.credits) * 4
     if float(db_user.credits) < minimum:
-        await safe_answer_callback(
-            call,
-            f"Недостаточно 💋. Минимальная генерация H3 стоит {minimum:g} 💋.",
-            show_alert=True,
-        )
+        await show_credit_shortfall(call, session, db_user, f"Недостаточно 💋. Минимальная генерация H3 стоит {minimum:g} 💋.")
         return
 
     old = await state.get_data()

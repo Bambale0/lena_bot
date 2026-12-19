@@ -516,7 +516,7 @@ function MusicSunoPanel({ onCreated, initialModel, initialPrompt, onInitialPromp
           {selectedModel && <div className="rounded-lg border border-border bg-background/45 px-3 py-2 text-xs" aria-live="polite">
             <p>Стоимость: <strong>{formatKisses(selectedModel.credits)}</strong></p>
             {typeof balanceCredits === "number" && <p>Баланс: {formatKisses(balanceCredits)}</p>}
-            {insufficientBalance && <p role="alert">Не хватает: {formatKisses(creditShortfall)}. Пополните баланс перед генерацией.</p>}
+            {insufficientBalance && <><p role="alert">Не хватает: {formatKisses(creditShortfall)}. Пополните баланс перед генерацией.</p>{onBalanceOpen && <Button type="button" disabled={busy || loading} onClick={onBalanceOpen}>Пополнить баланс</Button>}</>}
           </div>}
           <Button disabled={busy || loading || !selectedModel || !prompt.trim() || promptTooLong || !customDetailsComplete || insufficientBalance} onClick={() => void createMusic()}><Music2 className="size-4" /> {busy ? "Создаём…" : copy.createMusic}</Button>
           {!loading && !models.length && <p role="status">Музыкальные модели сейчас недоступны. Обновите список позже.</p>}

@@ -1,4 +1,4 @@
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from core.config import settings
@@ -195,3 +195,21 @@ def tribute_plans_kb(plans: list[PricePlan], lang: str = "ru") -> InlineKeyboard
         )
     builder.row(InlineKeyboardButton(text=back_text, callback_data="menu:topup"))
     return builder.as_markup()
+
+
+async def credit_topup_kb(session, db_user) -> InlineKeyboardMarkup:
+    """Show the same live package picker as the normal balance menu."""
+    from db import repository as repo
+
+    return topup_kb(await repo.get_active_price_plans(session), lang=db_user.language or "ru")
+
+
+async def show_credit_shortfall(call: CallbackQuery, session, db_user, text: str) -> None:
+    """Send an actionable payment form without consuming the generation callback."""
+    from bot.utils.telegram_ui import safe_answer_callback
+
+    if isinstance(call.message, Message):
+        await safe_answer_callback(call)
+        await call.message.answer(text, reply_markup=await credit_topup_kb(session, db_user))
+    else:
+        await safe_answer_callback(call, text, show_alert=True)
