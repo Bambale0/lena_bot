@@ -219,12 +219,28 @@ async def _reconcile_transaction_status(
 
 
 @router.callback_query(F.data == "menu:topup")
-async def cb_topup(call: CallbackQuery, session: AsyncSession, db_user: User) -> None:
+async def cb_topup(
+    call: CallbackQuery, session: AsyncSession, db_user: User, state: FSMContext | None = None,
+) -> None:
     lang = db_user.language or "ru"
     plans = await repo.get_active_price_plans(session)
+    markup = topup_kb(plans, lang=lang)
+    if state is not None and isinstance(call.message, Message):
+        data = await state.get_data()
+        if data.get("happywan_payment_message_id") == call.message.message_id:
+            return_callback, return_label = await _payment_return_context(state)
+            if return_callback and return_label:
+                # The ordinary promo flow clears FSM data. Resume first to leave this panel.
+                markup.inline_keyboard = [
+                    row for row in markup.inline_keyboard
+                    if not any(button.callback_data == "promo:enter" for button in row)
+                ]
+                markup.inline_keyboard.insert(-1, [
+                    InlineKeyboardButton(text=return_label, callback_data=return_callback),
+                ])
     await call.message.edit_text(  # type: ignore[union-attr]
         t("topup_title", lang),
-        reply_markup=topup_kb(plans, lang=lang),
+        reply_markup=markup,
     )
     await call.answer()
 

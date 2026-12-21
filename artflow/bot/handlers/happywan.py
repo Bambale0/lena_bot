@@ -49,6 +49,7 @@ def _ratio_label(value: str | None) -> str:
 class HappyWanFSM(StatesGroup):
     compose = State()
     curated = State()
+    paying = State()
 
 
 def _keyboard(data: dict | None = None) -> InlineKeyboardMarkup:
@@ -141,13 +142,67 @@ def _cost_text(quote) -> str:
     return f'Резерв: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек. Неиспользованный резерв вернётся.'
 
 
-async def _offer_topup(message, quote=None) -> None:
+async def _offer_topup(message, data, quote=None) -> None:
     text = "Недостаточно кредитов. Пополни баланс и вернись к запуску."
     if quote is not None:
         text = f"{_cost_text(quote)}\n{text}"
     await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="Пополнить баланс", callback_data="menu:topup"),
+        InlineKeyboardButton(text="Пополнить баланс", callback_data=f'hwpay:open:{data["intent"]}'),
     ]]), parse_mode=None)
+
+
+@router.callback_query(HappyWanFSM.compose, F.data.startswith("hwpay:open:"))
+@router.callback_query(HappyWanFSM.curated, F.data.startswith("hwpay:open:"))
+async def open_topup(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+    from bot.handlers.payment import cb_topup
+
+    if not isinstance(call.message, Message) or call.message.chat.type != ChatType.PRIVATE:
+        await call.answer()
+        return
+    data = await state.get_data()
+    flow = await state.get_state()
+    intent = data.get("intent")
+    if not intent or call.data != f"hwpay:open:{intent}" or flow not in {
+        HappyWanFSM.compose.state, HappyWanFSM.curated.state,
+    }:
+        await call.answer("Этот черновик уже изменился.", show_alert=True)
+        return
+    await state.update_data(
+        happywan_payment_message_id=call.message.message_id,
+        happywan_payment_flow=flow,
+        payment_return_callback=f"hwpay:resume:{intent}",
+        payment_return_label="Вернуться к HappyWan",
+    )
+    await state.set_state(HappyWanFSM.paying)
+    await cb_topup(call, session, db_user, state)
+
+
+@router.callback_query(HappyWanFSM.paying, F.data.startswith("hwpay:resume:"))
+async def resume_topup(call: CallbackQuery, session, db_user, state: FSMContext) -> None:
+    data = await state.get_data()
+    flow = data.get("happywan_payment_flow")
+    if (
+        not isinstance(call.message, Message)
+        or call.message.chat.type != ChatType.PRIVATE
+        or not data.get("intent")
+        or call.data != f'hwpay:resume:{data["intent"]}'
+        or flow not in {HappyWanFSM.compose.state, HappyWanFSM.curated.state}
+    ):
+        await call.answer("Этот черновик уже изменился.", show_alert=True)
+        return
+    await call.answer()
+    await state.update_data(
+        happywan_payment_message_id=None,
+        happywan_payment_flow=None,
+        payment_return_callback=None,
+        payment_return_label=None,
+    )
+    await state.set_state(flow)
+    if flow == HappyWanFSM.compose.state:
+        await state.update_data(ready_recipe=bool(data.get("prompt")))
+        await _show_compose(call.message, state, session, db_user)
+    else:
+        await _show_curated(call.message, state, session, db_user)
 
 
 async def _show(message: Message, data: dict, quote=None, *, edit=False):
@@ -490,7 +545,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         if not confirmation:
             quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
             if not quote["can_run"]:
-                await _offer_topup(message, quote)
+                await _offer_topup(message, data, quote)
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -506,7 +561,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         await session.rollback()
         if isinstance(exc, HTTPException) and exc.status_code == 402:
             await state.update_data(pending_confirmation=None)
-            await _offer_topup(message)
+            await _offer_topup(message, data)
             return
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await _update(state)
@@ -742,7 +797,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
             body = _body(data)
             quote = await happywan_quote_response(body, body.prompt, session, db_user)
             if not quote["can_run"]:
-                await _offer_topup(message, quote)
+                await _offer_topup(message, data, quote)
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -760,7 +815,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await state.update_data(pending_prompt=None, pending_credits=None)
         if isinstance(exc, HTTPException) and exc.status_code == 402:
-            await _offer_topup(message)
+            await _offer_topup(message, data)
         elif isinstance(exc, HTTPException) and exc.status_code == 409:
             await session.refresh(db_user)
             await _show_compose(message, state, session, db_user)
