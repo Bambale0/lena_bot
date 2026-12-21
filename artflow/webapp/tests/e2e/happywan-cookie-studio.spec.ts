@@ -154,6 +154,9 @@ test("top-up rechecks an insufficient quote without starting a job", async ({ pa
   const create = page.getByRole("button", { name: "Создать видео" });
   await expect(page.getByText("Недостаточно кредитов.")).toBeVisible();
   await expect(create).toBeDisabled();
+  const topup = page.getByRole("link", { name: "Пополнить баланс" });
+  await expect(topup).toHaveAttribute("href", "/account.html#billing");
+  await expect(topup).toHaveAttribute("target", "_blank");
   credits = 20;
   await page.getByRole("button", { name: "Обновить баланс" }).click();
   await expect(create).toBeEnabled();

@@ -54,6 +54,12 @@ class NavigationMiddleware(BaseMiddleware):
             "/starshelp",
             "/assistant",
         }:
+            # Provider submenus use menu:topup as Back on the same payment panel.
+            # Ordinary menu entry must still abandon the active input flow.
+            if entry == "menu:topup" and isinstance(event, CallbackQuery) and isinstance(event.message, Message):
+                draft = await state.get_data()
+                if draft.get("happywan_payment_message_id") == event.message.message_id:
+                    return await handler(event, data)
             previous = await state.get_state()
             await state.clear()
             data["raw_state"] = None

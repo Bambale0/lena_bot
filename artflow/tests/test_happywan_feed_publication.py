@@ -79,16 +79,20 @@ async def test_unpublished_hidden_and_opted_out_remain_closed(monkeypatch):
             await feed.load_feed(None, -8)
 
 
-def test_telegram_happywan_feed_buttons_open_native_repeat_only_when_available():
+def test_telegram_happywan_feed_buttons_offer_bot_and_app_when_available():
     from bot.keyboards.feed import feed_card_kb
+    from core.config import settings
 
     def repeat_buttons(**kwargs):
         markup = feed_card_kb(8, index=0, **kwargs)
         return [button for row in markup.inline_keyboard for button in row
                 if button.web_app is not None or "Повторить" in button.text]
 
-    native, = repeat_buttons(happywan=True)
-    assert native.text == "💬 Повторить в чате"
+    native, miniapp = repeat_buttons(happywan=True)
+    assert native.text == "Повторить в боте"
+    assert miniapp.text == "Повторить в приложении"
+    assert miniapp.web_app.url == f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?remix=8"
+    assert miniapp.callback_data is None
     assert native.callback_data == "hw:feed:8"
     assert native.url is None and native.web_app is None
     assert repeat_buttons(happywan=True, can_repeat=False) == []
@@ -157,3 +161,27 @@ async def test_repeat_chain_respects_publication_and_receipt(monkeypatch, blocke
     monkeypatch.setattr(feed, "_rows", AsyncMock(side_effect=lookup))
     with pytest.raises(HTTPException):
         await feed.load_feed(None, -9)
+
+
+@pytest.mark.asyncio
+async def test_happywan_share_keeps_bot_referral_and_offers_miniapp(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from bot.handlers import feed
+
+    gen = SimpleNamespace(id=8, model="happywan")
+    monkeypatch.setattr(feed.repo, "increment_feed_share", AsyncMock(return_value=gen))
+    eligible = AsyncMock(return_value=True)
+    monkeypatch.setattr(feed, "_happywan_card_can_repeat", eligible)
+    call, bot = AsyncMock(), AsyncMock()
+    call.data = "feed:share:8"
+    bot.get_me.return_value = SimpleNamespace(username="apix_test_bot")
+    await feed.cb_feed_share(call, AsyncMock(), SimpleNamespace(referral_code="abc"), bot)
+    first, second, *_ = call.message.answer.await_args.kwargs["reply_markup"].inline_keyboard
+    assert first[0].url == "https://t.me/apix_test_bot?start=ref_abc__feed_8"
+    assert second[0].web_app.url.endswith("/app?remix=8")
+
+    eligible.return_value = False
+    await feed.cb_feed_share(call, AsyncMock(), SimpleNamespace(referral_code="abc"), bot)
+    rows = call.message.answer.await_args.kwargs["reply_markup"].inline_keyboard
+    assert not any(button.web_app for row in rows for button in row)

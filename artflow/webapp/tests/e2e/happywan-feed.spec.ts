@@ -90,7 +90,9 @@ test("a viewer switch cannot restore or send another account's pending repeat", 
   expect(quotes).toBe(0);
 });
 
-test("Telegram opens public HappyWan without calling the legacy paid trend route", async ({ page }) => {
+for (const missingPhoto of [true, false]) test(
+  missingPhoto ? "Telegram app button opens repeat without a paid request" : "Telegram repeat opens checkout with no paid request",
+  async ({ page }) => {
   const trend = { id: 77, kind: "video", title: "Тренд движения", studio: "happywan-curated" };
   let paidCalls = 0;
   let opens = 0;
@@ -104,7 +106,7 @@ test("Telegram opens public HappyWan without calling the legacy paid trend route
   await page.route("**/api/**", route => {
     const path = new URL(route.request().url()).pathname;
     const json = (value: unknown) => route.fulfill({ json: value });
-    if (path.endsWith("/me")) return json({ id: 8, tg_id: 8, full_name: "Тест", credits: 100, language: "ru" });
+    if (path.endsWith("/me")) return json({ id: 8, tg_id: 8, full_name: "Тест", credits: missingPhoto ? 100 : 3, language: "ru" });
     if (path.endsWith("/trends/runs/recoverable")) return json({ runs: [] });
     if (path.endsWith("/feed")) return json([{ id: 77, model: "happywan", gen_type: "video",
       result_url: "https://example.test/output.mp4", author: "Автор" }]);
@@ -113,15 +115,30 @@ test("Telegram opens public HappyWan without calling the legacy paid trend route
       expect(route.request().headers()["x-telegram-init-data"]).toContain("hash=curated-fixture");
       return json({ revision: 1, owner_id: 8, requires_confirmation: true, trend,
         recipe: { duration: 5, resolution: "720p", aspect_ratio: "9:16",
-          slots: [{ id: "image", kind: "image", title: "Своё фото", replaceable: true, required: true }] } });
+          slots: [{ id: "image", kind: "image", title: "Своё фото", replaceable: true, required: missingPhoto }] } });
     }
-    if (path.endsWith("/run") || path.endsWith("/quote") || path.endsWith("/checkout") || path.endsWith("/remix")) paidCalls += 1;
+    if (path.endsWith("/trends/-77/happywan/quote")) {
+      expect(missingPhoto).toBe(false);
+      return json({ confirmation: "fixture", cost_credits: 10, billable_seconds: 5, reference_seconds: 0, can_run: false });
+    }
+    if (path.endsWith("/run") || path.endsWith("/checkout") || path.endsWith("/remix") ||
+      (route.request().method() === "POST" && path.includes("/payments/"))) paidCalls += 1;
     return json([]);
   });
-  await page.goto("/?tgWebAppData=test&feed=77");
+  await page.goto("/app/?tgWebAppData=test&remix=77");
   const dialog = page.getByRole("dialog", { name: "Тренд движения" });
   await expect(dialog.getByLabel("Загрузить: Своё фото")).toBeVisible();
   await expect(dialog.getByRole("button", { name: "Создать видео" })).toBeDisabled();
+  if (!missingPhoto) {
+    await dialog.getByLabel("Пожелания к ролику").fill("Снег");
+    await dialog.getByRole("button", { name: "Пополнить баланс" }).click();
+    const checkout = page.getByRole("dialog", { name: "Кабинет оплаты" });
+    await expect(checkout).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await checkout.getByRole("button", { name: "Закрыть" }).click();
+    await expect(dialog.getByLabel("Загрузить: Своё фото")).toBeVisible();
+    await expect(dialog.getByLabel("Пожелания к ролику")).toHaveValue("Снег");
+  }
   expect(opens).toBe(1);
   expect(paidCalls).toBe(0);
 });

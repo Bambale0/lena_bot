@@ -1,3 +1,4 @@
+import { HappyWanTopup } from "@/features/happywan-topup";
 import { HappyWanPermissions } from "@/features/happywan-permissions";
 import { HappyWanCuratedTrend } from "@/features/happywan-curated-trend";
 import { useEffect, useRef, useState } from "react";
@@ -194,6 +195,9 @@ export function HappyWanWebStudio() {
       if ((error as {status?: number}).status === 401) {
         setUser(null); setAccount("signed-out"); setDraft(defaultHappyWan()); setPrompt(""); setQuoteState(null);
       }
+      if ((error as {status?: number}).status === 402) {
+        setQuoteState(current => current ? { ...current, quote: { ...current.quote, can_run: false } } : current);
+      }
       setNotice(error instanceof Error ? error.message : "Не удалось подтвердить запуск.");
     } finally { action.current = false; setWaiting(false); }
   }
@@ -228,6 +232,7 @@ export function HappyWanWebStudio() {
         <p>Максимальный резерв: <strong>{quote.cost_credits} кр.</strong> · {quote.billable_seconds} сек.</p>
         <p>Баланс: {quote.balance_credits} кр. Неиспользованный резерв вернётся.</p>
         {!quote.can_run ? <><p>Недостаточно кредитов.</p>
+          <HappyWanTopup viewerId={user.id} />
           <Button type="button" variant="ghost" size="sm" disabled={waiting || uploading} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
       <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}

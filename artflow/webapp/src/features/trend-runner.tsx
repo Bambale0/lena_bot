@@ -352,6 +352,7 @@ function TrendRunnerPortal() {
     const previous = previousBalance.current;
     previousBalance.current = balance;
     if (previous && (!balance || previous.actorId !== balance.actorId)) {
+      if (curatedTrend && !balance && previous.actorId === readStudioActor()) return;
       resetRunner(); setTrend(null); setCuratedTrend(null); return;
     }
     if (!trend) return;
@@ -361,7 +362,7 @@ function TrendRunnerPortal() {
     } else if (previous?.open && balance) {
       void refreshCheckout(trend.id);
     }
-  }, [balance, trend?.id, refreshCheckout, resetRunner]);
+  }, [balance, curatedTrend, trend?.id, refreshCheckout, resetRunner]);
 
   useEffect(() => {
     if (!trend?.id) return;
@@ -984,7 +985,7 @@ function TrendRunnerPortal() {
       </Sheet>
 
       {curatedTrend && viewerId ? <HappyWanCuratedTrend key={`${viewerId}:${curatedTrend.id}:${curatedTrend.restoreFrom || 0}`}
-        viewerId={viewerId} id={curatedTrend.id} restoreFrom={curatedTrend.restoreFrom} request={apiJson}
+        viewerId={viewerId} id={curatedTrend.id} restoreFrom={curatedTrend.restoreFrom} request={apiJson} miniApp
         onClose={() => setCuratedTrend(null)} onTask={task => {
           setCuratedTrend(null); setSelectedTask(task); setTaskOpen(true);
         }} /> : null}

@@ -21,6 +21,14 @@ export function publishStudioActor(id: number | null) {
   actorListeners.forEach(listener => listener());
 }
 
+let topup: { actorId: number; onOpen: () => void } | null = null;
+export function publishStudioTopup(value: typeof topup) {
+  topup = value;
+}
+export function openStudioTopup(actorId: number) {
+  if (actor === actorId && topup?.actorId === actorId) topup.onOpen();
+}
+
 let snapshot: StudioBalance | null = null;
 const listeners = new Set<() => void>();
 export const readStudioBalance = () => snapshot;
