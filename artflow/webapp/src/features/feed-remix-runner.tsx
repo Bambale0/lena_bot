@@ -570,9 +570,11 @@ function FeedRemixRunnerPortal() {
   useLayoutEffect(() => {
     const previous = previousBalance.current;
     previousBalance.current = balance;
-    if (happySource && previous && previous.actorId !== balance?.actorId) {
-      setHappySource(null);
-      cancelPending("Аккаунт изменился. Откройте повтор заново.");
+    if (happySource) {
+      if (previous && previous.actorId !== readStudioActor()) {
+        setHappySource(null);
+        cancelPending("Аккаунт изменился. Откройте повтор заново.");
+      }
       return;
     }
     if (!item) return;
@@ -927,7 +929,7 @@ function FeedRemixRunnerPortal() {
   }, [phase]);
 
   if (happySource) return viewerId ? <HappyWanCuratedTrend key={`${viewerId}:${happySource}`}
-    viewerId={viewerId} id={-happySource} request={apiJson}
+    viewerId={viewerId} id={-happySource} request={apiJson} miniApp
     onClose={() => { setHappySource(null); cancelPending(); }}
     onTask={task => { setHappySource(null); pendingRemix?.resolve(task); pendingRemix = null; }} /> : null;
 

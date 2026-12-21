@@ -141,6 +141,15 @@ def _cost_text(quote) -> str:
     return f'Резерв: {quote["cost_credits"]:g} кр. · {quote["billable_seconds"]:g} сек. Неиспользованный резерв вернётся.'
 
 
+async def _offer_topup(message, quote=None) -> None:
+    text = "Недостаточно кредитов. Пополни баланс и вернись к запуску."
+    if quote is not None:
+        text = f"{_cost_text(quote)}\n{text}"
+    await message.answer(text, reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="Пополнить баланс", callback_data="menu:topup"),
+    ]]), parse_mode=None)
+
+
 async def _show(message: Message, data: dict, quote=None, *, edit=False):
     d = data["draft"]
     audio = "со звуком" if d["generate_audio"] else "без звука"
@@ -481,7 +490,7 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         if not confirmation:
             quote = await quote_happywan_trend(data["source"], _curated_body(data), session, db_user)
             if not quote["can_run"]:
-                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                await _offer_topup(message, quote)
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -495,6 +504,10 @@ async def _submit_curated(message, state, session, db_user, data) -> None:
         result = await admit_happywan_trend(data["source"], body, session, db_user, surface="telegram")
     except (HTTPException, ValueError) as exc:
         await session.rollback()
+        if isinstance(exc, HTTPException) and exc.status_code == 402:
+            await state.update_data(pending_confirmation=None)
+            await _offer_topup(message)
+            return
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await _update(state)
             await session.refresh(db_user)
@@ -729,7 +742,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
             body = _body(data)
             quote = await happywan_quote_response(body, body.prompt, session, db_user)
             if not quote["can_run"]:
-                await message.answer(_cost_text(quote) + "\nНедостаточно кредитов.", parse_mode=None)
+                await _offer_topup(message, quote)
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
@@ -746,7 +759,9 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
         await session.rollback()
         if not isinstance(exc, HTTPException) or exc.status_code < 500:
             await state.update_data(pending_prompt=None, pending_credits=None)
-        if isinstance(exc, HTTPException) and exc.status_code == 409:
+        if isinstance(exc, HTTPException) and exc.status_code == 402:
+            await _offer_topup(message)
+        elif isinstance(exc, HTTPException) and exc.status_code == 409:
             await session.refresh(db_user)
             await _show_compose(message, state, session, db_user)
             await message.answer("Цена или параметры изменились. Отправь промпт ещё раз, если всё подходит.")

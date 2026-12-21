@@ -28,3 +28,24 @@ async def test_bot_disabled_happywan_does_not_open_workflow(monkeypatch):
     message.answer.assert_awaited_once()
     state.clear.assert_not_awaited()
     state.set_state.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_bot_shortage_opens_topup_without_queuing(monkeypatch):
+    from bot.handlers.happywan import _submit_compose
+
+    data = {"intent": str(uuid4()), "prompt": "Smoke", "draft": HappyWanInput().model_dump()}
+    state, message = AsyncMock(), AsyncMock()
+    state.get_data.return_value = data
+    quote = AsyncMock(return_value={"can_run": False, "cost_credits": 10, "billable_seconds": 5})
+    create = AsyncMock()
+    monkeypatch.setattr("bot.handlers.happywan.happywan_quote_response", quote)
+    monkeypatch.setattr("bot.handlers.happywan.create_happywan_job", create)
+
+    await _submit_compose(message, state, AsyncMock(), object(), "Smoke")
+
+    markup = message.answer.await_args.kwargs["reply_markup"]
+    button, = markup.inline_keyboard[0]
+    assert button.callback_data == "menu:topup"
+    create.assert_not_awaited()
+    state.clear.assert_not_awaited()

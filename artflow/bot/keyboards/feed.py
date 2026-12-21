@@ -6,6 +6,17 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from core.config import settings
 
 
+def happywan_repeat_buttons(gen_id: int, *, bot_url: str | None = None) -> tuple[InlineKeyboardButton, InlineKeyboardButton]:
+    bot = InlineKeyboardButton(text="Повторить в боте", url=bot_url) if bot_url else InlineKeyboardButton(
+        text="Повторить в боте", callback_data=f"hw:feed:{gen_id}",
+    )
+    miniapp = InlineKeyboardButton(
+        text="Повторить в приложении",
+        web_app=WebAppInfo(url=f"{settings.WEB_PUBLIC_URL.rstrip('/')}/app?remix={gen_id}"),
+    )
+    return bot, miniapp
+
+
 def feed_card_kb(
     gen_id: int,
     *,
@@ -26,7 +37,8 @@ def feed_card_kb(
         ),
     )
     if can_repeat and happywan:
-        builder.row(InlineKeyboardButton(text="💬 Повторить в чате", callback_data=f"hw:feed:{gen_id}"))
+        for button in happywan_repeat_buttons(gen_id):
+            builder.row(button)
     elif can_repeat:
         builder.row(
             InlineKeyboardButton(

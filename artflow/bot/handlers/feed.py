@@ -11,6 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import (
     CallbackQuery,
     FSInputFile,
+    InlineKeyboardMarkup,
     InputMediaPhoto,
     InputMediaVideo,
     Message,
@@ -18,7 +19,7 @@ from aiogram.types import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.public_files import local_upload_path_from_url, public_url_is_available
-from bot.keyboards.feed import empty_feed_kb, feed_card_kb
+from bot.keyboards.feed import empty_feed_kb, feed_card_kb, happywan_repeat_buttons
 from bot.keyboards.main_menu import back_to_menu_kb
 from bot.keyboards.models import IMAGE_CAPS, VIDEO_CAPS, feed_video_models_kb
 from bot.keyboards.prompts import prompt_use_model_kb
@@ -410,10 +411,16 @@ async def cb_feed_share(call: CallbackQuery, session: AsyncSession, db_user: Use
     bot_info = await bot.get_me()
     share_payload = build_start_payload(ref_code=db_user.referral_code, target_kind="feed", target_id=gen.id)
     share_link = f"https://t.me/{bot_info.username}?start={share_payload}"
+    markup = back_to_menu_kb()
+    if getattr(gen, "model", None) == "happywan" and await _happywan_card_can_repeat(session, gen):
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            *([button] for button in happywan_repeat_buttons(gen.id, bot_url=share_link)),
+            *markup.inline_keyboard,
+        ])
     await call.message.answer(
         f"📤 <b>Ссылка на пост</b>\n{share_link}\n\n"
         f"👥 Твоя партнёрская ссылка:\nhttps://t.me/{bot_info.username}?start={db_user.referral_code}",
-        reply_markup=back_to_menu_kb(),
+        reply_markup=markup,
     )
     await safe_answer_callback(call, "Ссылка готова")
 

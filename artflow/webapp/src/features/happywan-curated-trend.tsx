@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { HappyWanTopup } from "@/features/happywan-topup";
 import { Sheet } from "@/components/ui/sheet";
 import { happyWanAudioAccept, acceptsHappyWanPrice, hasHappyWanPrice } from "@/lib/happywan";
 import type { GenerationTask } from "@/lib/types";
@@ -21,8 +22,8 @@ type Quote = {
 
 const allowed: Record<Kind, string> = { image: ".jpg,.jpeg,.png,.webp", video: ".mp4,.mov,.webm", audio: happyWanAudioAccept };
 
-export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask }: {
-  id: number; viewerId: number; restoreFrom?: number; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
+export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClose, onTask, miniApp = false }: {
+  id: number; viewerId: number; restoreFrom?: number; miniApp?: boolean; request: Requester; onClose: () => void; onTask: (task: GenerationTask) => void;
 }) {
   const [options, setOptions] = useState<Record<string, string | number | boolean>>({});
   const [prepared, setForm] = useState<Prepared | null>(null);
@@ -103,6 +104,9 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         setError("Не удалось получить подтверждение. Можно повторить отправку той же попытки: второго списания не будет.");
       } else {
         if (phase === "run") { if (form) forgetPending(form); setUncertain(false); setQuote(null); }
+        if (phase === "run" && status === 402) {
+          setShownPrice(current => current ? { ...current, quote: { ...current.quote, can_run: false } } : current);
+        }
         setError(caught instanceof Error ? caught.message : "Не удалось выполнить действие.");
       }
     } finally { if (!controller.signal.aborted) { operation.current = null; setStep("idle"); } }
@@ -190,6 +194,7 @@ export function HappyWanCuratedTrend({ id, viewerId, restoreFrom, request, onClo
         <p>Резерв: <strong>{visibleQuote.cost_credits} кр.</strong> · {visibleQuote.billable_seconds} сек.</p>
         <p className="text-sm">Входное видео: {visibleQuote.reference_seconds} сек. Неиспользованный резерв вернётся.</p>
         {!visibleQuote.can_run ? <><p>Не хватает кредитов.</p>
+          <HappyWanTopup viewerId={viewerId} miniApp={miniApp} disabled={busy || uncertain} />
           <Button type="button" variant="ghost" size="sm" disabled={busy || uncertain} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missing ? "Добавьте обязательные материалы." : priceError || "Проверяем стоимость…"}</p>}
       <Button type="button" disabled={busy || missing || (!visibleQuote && !priceError) || visibleQuote?.can_run === false} onClick={() => void checkout()}>

@@ -35,7 +35,7 @@ import { LilacAdminSystemPanel } from "@/features/lilac/admin/system-panel";
 import { LilacAccountEditor } from "@/features/lilac/account-editor";
 import { LilacImageSeries } from "@/features/lilac/image-series";
 import { lilacRequested } from "@/lib/lilac";
-import { publishStudioActor, publishStudioBalance } from "@/lib/studio-balance";
+import { publishStudioActor, publishStudioBalance, publishStudioTopup } from "@/lib/studio-balance";
 import { clearPendingTopup, readPendingTopup, savePendingTopup, sameTopupAttempt, revokePaymentAccess, subscribePaymentAccessRevoked } from "@/lib/topup-recovery";
 import { isInsufficientCreditError } from "@/lib/credit-recovery";
 import { creditErrorToast } from "@/lib/credit-error-toast";
@@ -245,7 +245,14 @@ function App({ onStartupSettled, winterEnabled = false }: { onStartupSettled?: (
   const [taskBusy, setTaskBusy] = useState(false);
   const [balanceOpen, setBalanceOpen] = useState(false);
   useLayoutEffect(() => {
-    if (mode !== "live" || !lilac || !data?.user.miniapp_ux2_available) {
+    const actorId = data?.user.id;
+    publishStudioTopup(mode === "live" && actorId ? {
+      actorId, onOpen: () => { if (latestActor.current === actorId) setBalanceOpen(true); },
+    } : null);
+    return () => publishStudioTopup(null);
+  }, [mode, data?.user.id]);
+  useLayoutEffect(() => {
+    if (mode !== "live" || !data?.user || (!balanceOpen && (!lilac || !data.user.miniapp_ux2_available))) {
       publishStudioBalance(null);
       return;
     }

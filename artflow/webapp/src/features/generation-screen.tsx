@@ -1,3 +1,4 @@
+import { HappyWanTopup } from "@/features/happywan-topup";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice, type HappyWanPrice } from "@/lib/happywan";
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
@@ -858,6 +859,7 @@ function GenerationScreen({
               {preserveMedia && mediaInspection.issues.length > 0 ? <ValidationError>Проверьте сохранённые материалы</ValidationError> : null}
               {happyWanSelected && happyQuote?.error ? <ValidationError>{happyQuote.error}</ValidationError> : null}
               {happyWanSelected && happyQuote?.quote && !happyQuote.quote.can_run ? <><ValidationError>Недостаточно кредитов</ValidationError>
+                <HappyWanTopup viewerId={user.id} miniApp disabled={submitting || happyWanUploading} />
                 <Button type="button" variant="ghost" size="sm" disabled={submitting || happyWanUploading} onClick={() => setHappyQuoteRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
               {missingPrompt ? <ValidationError>Нужен промпт</ValidationError> : null}
               {missingReference ? <ValidationError>{kind === "motion" ? "Нужно фото персонажа" : "Нужен референс"}</ValidationError> : null}
