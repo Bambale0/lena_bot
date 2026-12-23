@@ -11,7 +11,7 @@ class StartPayload:
     target_id: int | None = None
 
 
-_TARGET_PREFIXES = ("feed_", "prompt_", "trend_")
+_TARGET_PREFIXES = ("feed_", "prompt_", "trend_", "sharefeed_")
 
 
 def parse_start_payload(raw: str | None) -> StartPayload:
@@ -30,6 +30,13 @@ def parse_start_payload(raw: str | None) -> StartPayload:
     for part in parts:
         if part.startswith("ref_") and len(part) > 4:
             ref_code = part[4:]
+            continue
+
+        if part.startswith("sharefeed_"):
+            raw_id = part.split("_", 1)[1]
+            if raw_id.isascii() and raw_id.isdigit() and 0 < len(raw_id) <= 18:
+                target_kind = "sharefeed"
+                target_id = int(raw_id)
             continue
 
         if part.startswith("feed_"):

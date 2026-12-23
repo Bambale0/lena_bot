@@ -123,6 +123,12 @@ async def cmd_start(message: Message, db_user: User, state: FSMContext, session:
     await state.clear()
     parts = (message.text or "").split(maxsplit=1)
     start_payload = parse_start_payload(parts[1] if len(parts) == 2 else None)
+    if start_payload.target_kind == "sharefeed" and start_payload.target_id is not None:
+        from bot.handlers.channel_share import offer_channel_share
+
+        if not await offer_channel_share(message, session, state, int(db_user.tg_id), start_payload.target_id):
+            await message.answer("Публикация недоступна. Откройте готовую работу из ленты.")
+        return
     if start_payload.target_kind == "feed" and start_payload.target_id is not None:
         # Public Mini App feed cards render the first canonical item from
         # result_urls. Old rows may keep a stale legacy result_url, which made a

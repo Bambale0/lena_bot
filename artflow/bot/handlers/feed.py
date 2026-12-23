@@ -418,6 +418,12 @@ async def cb_feed_share(call: CallbackQuery, session: AsyncSession, db_user: Use
             *([button] for button in happywan_repeat_buttons(gen.id, bot_url=share_link)),
             *markup.inline_keyboard,
         ])
+    from bot.handlers.channel_share import channel_share_button
+
+    if getattr(gen, "gen_type", None) in {GenerationType.image, GenerationType.video}:
+        markup = InlineKeyboardMarkup(inline_keyboard=[
+            [channel_share_button(gen.id)], *markup.inline_keyboard,
+        ])
     await call.message.answer(
         f"📤 <b>Ссылка на пост</b>\n{share_link}\n\n"
         f"👥 Твоя партнёрская ссылка:\nhttps://t.me/{bot_info.username}?start={db_user.referral_code}",
@@ -774,6 +780,8 @@ async def cb_publish_generation(call: CallbackQuery, session: AsyncSession, db_u
     await session.commit()
 
     if bot and call.message:
+        from bot.handlers.channel_share import channel_share_button
+
         bot_info = await bot.get_me()
         share_payload = build_start_payload(
             ref_code=getattr(db_user, "referral_code", None),
@@ -784,7 +792,9 @@ async def cb_publish_generation(call: CallbackQuery, session: AsyncSession, db_u
         await call.message.answer(
             "📤 <b>Фото добавлено в ленту и библиотеку</b>\n\n"
             f"🔗 Ссылка на пост для повтора:\n{share_link}",
-            reply_markup=back_to_menu_kb(),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                [channel_share_button(gen.id)], *back_to_menu_kb().inline_keyboard,
+            ]) if gen.gen_type in {GenerationType.image, GenerationType.video} else back_to_menu_kb(),
         )
         await safe_answer_callback(call, "✅ Ссылка на пост готова")
         return

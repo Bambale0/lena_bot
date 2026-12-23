@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { ChannelShareButton } from "@/components/channel-share-button";
 import { RepeatCount } from "@/components/repeat-count";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -715,6 +716,7 @@ function MediaViewer({
           <Button className="feed-viewer-repeat" disabled={remixing} onClick={() => onRemix(viewer.item, url)}>
             <Repeat2 aria-hidden="true" className={cn(remixing && "animate-spin")} />{remixing ? "Запуск повтора" : "Повторить эту работу"}
           </Button>
+          {(!viewer.item.gen_type || ["image", "video"].includes(viewer.item.gen_type)) && <ChannelShareButton generationId={viewer.item.id} className="feed-viewer-repeat" />}
         </footer>
       </div>
     </div>
