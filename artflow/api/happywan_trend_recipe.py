@@ -13,7 +13,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from api.happywan_checkout import HappyWanInput
-from api.happywan_contract import build_happywan_payload
+from api.happywan_contract import HAPPYWAN_PROMPT_MAX_CHARS, build_happywan_payload
 
 Kind = Literal["image", "video", "audio"]
 AssetHandle = Annotated[str, Field(strict=True, pattern=r"^[a-zA-Z0-9_-]{20,128}$")]
@@ -41,7 +41,7 @@ class Slot(BaseModel):
 class TrendRecipe(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    prompt: Annotated[str, Field(strict=True, min_length=1, max_length=8000)]
+    prompt: Annotated[str, Field(strict=True, min_length=1, max_length=HAPPYWAN_PROMPT_MAX_CHARS)]
     options: HappyWanInput
     slots: Annotated[tuple[Slot, ...], Field(max_length=70)]
 

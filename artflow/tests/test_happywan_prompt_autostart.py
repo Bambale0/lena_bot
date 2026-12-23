@@ -67,12 +67,16 @@ async def test_higher_price_needs_another_intentional_send(checkout):
 @pytest.mark.asyncio
 async def test_pasted_telegram_fragments_wait_then_queue_verbatim_once(checkout):
     _, admit = checkout
-    _, state, person, session = _scene()
+    from tests.factories import make_callback
+
+    storage, state, person, session = _scene()
     first = "a" * 4095 + " "
     await happywan.prompt(_message(first, 1), state, session, person)
     await happywan.prompt(_message(first, 1), state, session, person)
     admit.assert_not_awaited()
     await happywan.prompt(_message("последняя часть", 2), state, session, person)
+    admit.assert_not_awaited()
+    await happywan.action(make_callback(data=f'hw:done:{storage["intent"]}'), session, person, state)
     admit.assert_awaited_once()
     assert admit.await_args.args[0].prompt == first + "последняя часть"
 
@@ -147,3 +151,75 @@ async def test_compose_refreshes_expired_actor_before_requote(checkout):
     admit.assert_awaited_once()
     assert quote.await_count == 2
     assert "Отправь промпт ещё раз" in message.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", ["a" * 4061, "😀" * 2048])
+async def test_near_limit_and_utf16_split_never_submit_partial(checkout, first):
+    from tests.factories import make_callback
+
+    _, admit = checkout
+    storage, state, person, session = _scene()
+    await happywan.prompt(_message(first, 1), state, session, person)
+    admit.assert_not_awaited()
+    tail = " продолжение"
+    await happywan.prompt(_message(tail, 2), state, session, person)
+    admit.assert_not_awaited()
+    assert storage["prompt_buffer"] == first + tail
+    await happywan.action(make_callback(data=f'hw:done:{storage["intent"]}'), session, person, state)
+    admit.assert_awaited_once()
+    assert admit.await_args.args[0].prompt == first + tail
+
+
+@pytest.mark.asyncio
+async def test_explicit_long_mode_collected_up_to_native_maximum(checkout):
+    from tests.factories import make_callback
+
+    _, admit = checkout
+    storage, state, person, session = _scene()
+    await happywan.action(make_callback(data="hw:long"), session, person, state)
+    chunks = ["a" * 2500] * 8
+    for i, chunk in enumerate(chunks, 1):
+        await happywan.prompt(_message(chunk, i), state, session, person)
+    admit.assert_not_awaited()
+    await happywan.action(make_callback(data=f'hw:done:{storage["intent"]}'), session, person, state)
+    admit.assert_awaited_once()
+    assert admit.await_args.args[0].prompt == "".join(chunks)
+
+
+@pytest.mark.asyncio
+async def test_over_limit_never_admits_prefix_or_following_chunk(checkout):
+    from tests.factories import make_callback
+
+    _, admit = checkout
+    storage, state, person, session = _scene()
+    await happywan.action(make_callback(data="hw:long"), session, person, state)
+    for i in range(5):
+        await happywan.prompt(_message("a" * 4000, i + 1), state, session, person)
+    await happywan.prompt(_message("x", 6), state, session, person)
+    assert storage["prompt_overflow"]
+    await happywan.action(make_callback(data=f'hw:done:{storage["intent"]}'), session, person, state)
+    await happywan.prompt(_message("tail", 7), state, session, person)
+    admit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_long_prompt_uncertain_retry_keeps_entire_text_and_intent(checkout):
+    from fastapi import HTTPException
+
+    from tests.factories import make_callback
+
+    quote, admit = checkout
+    admit.side_effect = [HTTPException(503, "Unknown"), SimpleNamespace(id=42)]
+    storage, state, person, session = _scene()
+    await happywan.action(make_callback(data="hw:long"), session, person, state)
+    text = "я" * 4000
+    for i in range(5):
+        await happywan.prompt(_message(text, i + 1), state, session, person)
+    await happywan.action(make_callback(data=f'hw:done:{storage["intent"]}'), session, person, state)
+    await happywan.action(make_callback(data=f'hw:run:{storage["intent"]}'), session, person, state)
+    quote.assert_awaited_once()
+    calls = [call.args[0] for call in admit.await_args_list]
+    assert len(calls) == 2
+    assert calls[0].intent_id == calls[1].intent_id
+    assert calls[0].prompt == calls[1].prompt == text * 5

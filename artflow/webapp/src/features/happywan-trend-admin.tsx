@@ -1,4 +1,4 @@
-import { happyWanAudioAccept } from "@/lib/happywan";
+import { happyWanAudioAccept, HAPPYWAN_PROMPT_MAX_CHARS, happyWanPromptLength, happyWanPromptTooLong } from "@/lib/happywan";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -99,7 +99,7 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
     setNotice("Разрешение отозвано. Проверьте рецепт перед новой публикацией.");
   });
   const publish = () => act(async () => {
-    if (!draft) return;
+    if (!draft || happyWanPromptTooLong(recipe.prompt)) return;
     const next = await client.request<Draft>(`${BASE}/${draft.id}/publish`, { method: "POST", body: JSON.stringify({
       previous_revision: draft.revision,
       recipe: { ...recipe, options: { ...recipe.options, ...(recipe.options.scenario === "edit" ? { duration: null, aspect_ratio: null } : {}) } },
@@ -134,7 +134,7 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
           <Button type="button" disabled={busy || title.trim().length < 3 || !previewUrl || !categories.length} onClick={() => void saveCard()}>Сохранить карточку</Button>
         </div></details>
         <fieldset className="grid gap-2" disabled={busy}>
-          <label className="grid gap-1">Скрытый промпт<Textarea value={recipe.prompt} maxLength={8000} onChange={event => setRecipe({ ...recipe, prompt: event.target.value })} /></label>
+          <label className="grid gap-1">Скрытый промпт<Textarea value={recipe.prompt} aria-invalid={happyWanPromptTooLong(recipe.prompt) || undefined} onChange={event => setRecipe({ ...recipe, prompt: event.target.value })} /><span className="text-xs text-muted-foreground">{happyWanPromptLength(recipe.prompt).toLocaleString("ru-RU")} / {HAPPYWAN_PROMPT_MAX_CHARS.toLocaleString("ru-RU")}</span>{happyWanPromptTooLong(recipe.prompt) ? <span role="alert" className="text-destructive">Сократите промпт до 20 000 символов.</span> : null}</label>
           <label className="grid gap-1">Режим<Select value={recipe.options.scenario} onChange={event => setRecipe({ ...recipe, options: { ...recipe.options, scenario: event.target.value as Recipe["options"]["scenario"] } })}>
             <option value="text">По тексту</option><option value="reference">С референсами</option><option value="edit">Редактирование видео</option>
           </Select></label>
@@ -159,7 +159,7 @@ export function HappyWanTrendAdmin({ client, categories, onChanged }: {
             <Button type="button" variant="outline" onClick={() => setRecipe(current => ({ ...current, slots: current.slots.filter(row => row.id !== slot.id) }))}>Убрать слот из следующей ревизии</Button>
           </div>)}
         </fieldset>
-        <Button type="button" disabled={busy || !recipe.prompt.trim()} onClick={() => void publish()}>Опубликовать ревизию</Button>
+        <Button type="button" disabled={busy || !recipe.prompt.trim() || happyWanPromptTooLong(recipe.prompt)} onClick={() => void publish()}>Опубликовать ревизию</Button>
         <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(null); setGrants({}); }}>Закрыть редактор</Button>
       </>}
       {notice ? <p role="status">{notice}</p> : null}

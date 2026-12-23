@@ -165,3 +165,33 @@ test("top-up rechecks an insufficient quote without starting a job", async ({ pa
   await expect(page.getByRole("region", { name: "Результат HappyWan" })).toContainText("33");
   expect(submissions).toBe(1);
 });
+
+
+test("full HappyWan Unicode prompt reaches checkout and excess stays visible without a charge", async ({ page }) => {
+  const submitted: Record<string, unknown>[] = [];
+  await page.route("https://telegram.org/js/telegram-web-app.js", route =>
+    route.fulfill({ contentType: "application/javascript", body: "" }));
+  await page.route("**/api/web/me", route => route.fulfill({ json: yes(fixture) }));
+  await page.route("**/api/web/models/video", route => route.fulfill({ json: yes([{ key: "happywan" }]) }));
+  await page.route("**/api/web/generate/video/quote", route => route.fulfill({ json: yes({
+    cost_credits: 10, balance_credits: 100, billable_seconds: 5, output_seconds: 5, reference_seconds: 0, can_run: true,
+  }) }));
+  await page.route("**/api/web/generate/video", route => {
+    submitted.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: yes({ id: 32, status: "done" }) });
+  });
+  await page.goto("/app/?service=happywan");
+  const input = page.getByLabel("Промпт");
+  const full = "😀".repeat(10_000) + "я".repeat(9_997) + "END";
+  await input.fill(full + "x");
+  await expect(input).toHaveValue(full + "x");
+  await expect(page.getByRole("alert")).toContainText("20 000");
+  const create = page.getByRole("button", { name: "Создать видео" });
+  await expect(create).toBeDisabled();
+  expect(submitted).toHaveLength(0);
+  await input.fill(full);
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect.poll(() => submitted.length).toBe(1);
+  expect(submitted[0].prompt).toBe(full);
+});

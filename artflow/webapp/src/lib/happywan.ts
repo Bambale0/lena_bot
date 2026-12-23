@@ -1,4 +1,11 @@
 export const HAPPYWAN = "happywan";
+export const HAPPYWAN_PROMPT_MAX_CHARS = 20_000;
+export function happyWanPromptLength(prompt: string): number {
+  return Array.from(prompt).length;
+}
+export function happyWanPromptTooLong(prompt: string): boolean {
+  return happyWanPromptLength(prompt) > HAPPYWAN_PROMPT_MAX_CHARS;
+}
 export const happyWanDuration = { min: 2, max: 45, presets: [5, 10, 15, 20, 30, 45] } as const;
 export const happyWanResolutions = ["480p", "720p", "1080p"] as const;
 export const happyWanRatios = ["adaptive", "1:1", "16:9", "9:16", "4:3", "3:4", "21:9"] as const;

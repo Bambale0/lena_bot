@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { HappyWanMaterials } from "@/components/happywan-materials";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice } from "@/lib/happywan";
+import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, HAPPYWAN, HAPPYWAN_PROMPT_MAX_CHARS, happyWanPromptLength, happyWanPromptTooLong, happyWanBody, happyWanMissingAssets, hasHappyWanPrice } from "@/lib/happywan";
 import { kling4Intent } from "@/lib/kling4";
 import { safeExternalUrl } from "@/lib/utils";
 import type { GenerationTask, ModelInfo, UserProfile } from "@/lib/types";
@@ -46,6 +46,7 @@ export function HappyWanWebStudio() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [draft, setDraft] = useState(defaultHappyWan);
   const [prompt, setPrompt] = useState("");
+  const promptTooLong = happyWanPromptTooLong(prompt);
   const [uploading, setUploading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const [quoteState, setQuoteState] = useState<{ key: string; quote: Quote } | null>(null);
@@ -167,7 +168,7 @@ export function HappyWanWebStudio() {
   }, [account, user, manage, trendId, priceKey, missingAssets, uploading, priceRefresh]);
 
   async function submit() {
-    if (!user || action.current || uploading || missingAssets || !prompt.trim()) return;
+    if (!user || action.current || uploading || missingAssets || !prompt.trim() || promptTooLong) return;
     action.current = true;
     setWaiting(true);
     setNotice("");
@@ -221,8 +222,10 @@ export function HappyWanWebStudio() {
           <Button type="button" onClick={() => setCuratedOpen(true)}>Открыть рецепт</Button>}
       </> : <>
       <label className="grid gap-1 text-sm">Промпт
-        <Textarea className="min-h-24" value={prompt} maxLength={20_000} disabled={uploading || waiting}
+        <Textarea className="min-h-24" value={prompt} aria-invalid={promptTooLong || undefined} disabled={uploading || waiting}
           onChange={event => setPrompt(event.target.value)} />
+        <span className="text-xs text-muted-foreground">{happyWanPromptLength(prompt).toLocaleString("ru-RU")} / {HAPPYWAN_PROMPT_MAX_CHARS.toLocaleString("ru-RU")}</span>
+        {promptTooLong ? <span role="alert" className="text-destructive">Промпт длиннее 20 000 символов. Сократите текст перед запуском.</span> : null}
       </label>
       <HappyWanMaterials key={user.id} value={draft} prompt={prompt} busy={uploading || waiting}
         onBusyChange={setUploading} onUpload={upload} onChange={(next, updatedPrompt) => {
@@ -235,7 +238,7 @@ export function HappyWanWebStudio() {
           <HappyWanTopup viewerId={user.id} />
           <Button type="button" variant="ghost" size="sm" disabled={waiting || uploading} onClick={() => setPriceRefresh(value => value + 1)}>Обновить баланс</Button></> : null}
       </section> : <p role="status">{missingAssets ? "Добавьте материалы для расчёта стоимости." : quoteError || "Проверяем стоимость…"}</p>}
-      <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim()}
+      <Button type="button" disabled={(!quote && !quoteError) || quote?.can_run === false || waiting || uploading || missingAssets || !prompt.trim() || promptTooLong}
         onClick={() => void submit()}>Создать видео</Button>
       </>}
       {task ? <section aria-label="Результат HappyWan" className="grid gap-1 rounded-lg border p-3 text-sm">
