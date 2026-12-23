@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Iterable
 
+from core.neironych_nano3_contract import CONTRACTS
+
 QUALITY_LABELS: dict[str, str] = {
     "basic": "2K",
     "high": "4K",
@@ -64,13 +66,13 @@ def pricing_variant_key(
 
 
 def image_pricing_keys(model_key: str, quality: str | None = None) -> list[str]:
-    if model_key == "nano-banana-3":
+    if model_key in CONTRACTS:
         resolved = str(quality or "1K").upper()
         if resolved == "BASIC":
             resolved = "1K"
         if resolved == "1K":
             return [model_key]
-        if resolved in {"2K", "4K"}:
+        if resolved in CONTRACTS[model_key].qualities:
             return [pricing_variant_key(model_key, quality=resolved)]
         return []
     keys: list[str] = []

@@ -19,6 +19,7 @@ from core.gemini_omni import (
     GEMINI_OMNI_VIDEO_MODEL,
 )
 from core.model_pricing import duration_label, pricing_variant_key, quality_label, resolution_label
+from core.neironych_nano3_contract import MUSE_MODEL
 from db.models import GenerationType, ModelCost, PricePlan
 from db.session import AsyncSessionLocal
 
@@ -367,6 +368,27 @@ async def _seed_nano_banana_3_prices(session: AsyncSession) -> None:
     await session.commit()
 
 
+def derive_muse_image_2_prices(rows: Iterable[ModelCost]) -> list[dict[str, Any]]:
+    """One-time approved initial tariff; subsequent admin changes are authoritative."""
+    keys = (MUSE_MODEL, pricing_variant_key(MUSE_MODEL, quality="2K"))
+    existing = {row.model_key for row in rows}
+    # Never silently repair a partial or operator-managed tariff.
+    if existing.intersection(keys):
+        return []
+    return [
+        {"model_key": key, "display_name": f"🎨 Muse Image 2 · {tier}",
+         "gen_type": GenerationType.image, "credits": 1.0, "is_active": True}
+        for key, tier in zip(keys, ("1K", "2K"), strict=True)
+    ]
+
+
+async def _seed_muse_image_2_prices(session: AsyncSession) -> None:
+    rows = (await session.execute(select(ModelCost).where(ModelCost.model_key.like("muse-image-2%")))).scalars().all()
+    for values in derive_muse_image_2_prices(rows):
+        session.add(ModelCost(**values))
+    await session.commit()
+
+
 async def run_seed() -> None:
     """Вставляет данные только если таблицы пустые."""
     async with AsyncSessionLocal() as session:
@@ -374,6 +396,7 @@ async def run_seed() -> None:
         await _seed_model_costs(session)
         await _seed_nano_banana_21_prices(session)
         await _seed_nano_banana_3_prices(session)
+        await _seed_muse_image_2_prices(session)
         await _seed_gpt25_prices(session)
         await _disable_legacy_model_aliases(session)
 

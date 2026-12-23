@@ -657,3 +657,31 @@ test("opening network error does not lock the application", async ({ page }) => 
   await expect(page.locator("#apix-opening")).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Лента" })).toBeVisible();
 });
+
+test("Muse Image 2 uses the standard photo composer and four-output price", async ({ page }) => {
+  await page.route("**/api/v1/models/image", route => route.fulfill({ json: [{
+    key: "muse-image-2", display_name: "Muse Image 2", credits: 1,
+    modes: ["text", "image"], aspect_ratios: ["1:1", "9:16", "9:21"],
+    quality_options: [{ value: "1K", label: "1K" }, { value: "2K", label: "2K" }],
+    quality_prices: { "1K": 1, "2K": 1 }, counts: [1, 2, 3, 4], max_refs: 10,
+    has_quality: true, price_per_output: true,
+  }] }));
+  let submitted: unknown;
+  await page.route("**/api/v1/generate/image", route => {
+    submitted = route.request().postDataJSON();
+    return route.fulfill({ status: 202, json: { id: 901, model: "muse-image-2", status: "pending", gen_type: "image" } });
+  });
+  await page.route("**/api/v1/generations/901", route => route.fulfill({ json: { id: 901, model: "muse-image-2", status: "pending", gen_type: "image" } }));
+  await page.goto("/?tgWebAppData=test");
+  await page.getByRole("tab", { name: "Фото" }).click();
+  await page.getByPlaceholder("Сцена, стиль, свет, движение, детали").fill("A red cup");
+  await page.getByRole("button", { name: "9:21", exact: true }).click();
+  await page.getByRole("button", { name: "2K", exact: true }).click();
+  await page.getByRole("button", { name: "4", exact: true }).first().click();
+  await expect(page.getByText("4 кр.", { exact: true })).toBeVisible();
+  expect(submitted).toBeUndefined();
+  await page.getByRole("button", { name: "Создать", exact: true }).click();
+  await expect.poll(() => submitted).toMatchObject({
+    model: "muse-image-2", quality: "2K", count: 4, aspect_ratio: "9:21", prompt: "A red cup",
+  });
+});

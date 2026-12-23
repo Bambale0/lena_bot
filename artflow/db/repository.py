@@ -4051,7 +4051,9 @@ async def resolve_image_model_cost(
     *,
     quality: str | None = None,
 ) -> ModelCost | None:
-    if model_key == "nano-banana-3":
+    from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
+
+    if model_key in MULTI_IMAGE_MODELS:
         base = await get_first_active_model_cost(session, [model_key])
         if base is None or float(base.credits or 0) <= 0:
             return None
@@ -4210,20 +4212,26 @@ async def persist_neironych_nano3_submission(
     session: AsyncSession, gen_id: int, task_id: str, snapshot: dict,
 ) -> bool:
     """Single-use durable admission; no paid POST may precede this commit."""
-    from api.neironych_nano3 import MODEL, SNAPSHOT_KEY
+    from api.neironych_nano3 import snapshot_key
+    from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
+
+    model_key = snapshot.get("model_key")
+    if model_key not in MULTI_IMAGE_MODELS:
+        return False
+    key = snapshot_key(model_key)
 
     gen = (await session.execute(
         select(Generation).where(Generation.id == gen_id)
         .with_for_update().execution_options(populate_existing=True)
     )).scalar_one_or_none()
     params = parse_input_params(gen.input_params) if gen is not None else {}
-    if (gen is None or gen.model != MODEL or gen.gen_type != GenerationType.image
+    if (gen is None or gen.model != model_key or gen.gen_type != GenerationType.image
             or gen.status not in (GenerationStatus.pending, GenerationStatus.processing)
-            or gen.task_id != task_id or params.get(SNAPSHOT_KEY) or params.get("nexus_submission")
-            or snapshot.get("model_key") != MODEL):
+            or gen.task_id != task_id or params.get(key) or params.get("nexus_submission")
+            or snapshot.get("model_key") != gen.model):
         await session.commit()
         return False
-    params[SNAPSHOT_KEY] = snapshot
+    params[key] = snapshot
     gen.input_params = json.dumps(params, ensure_ascii=False)
     await session.commit()
     await _publish_generation_update(gen)

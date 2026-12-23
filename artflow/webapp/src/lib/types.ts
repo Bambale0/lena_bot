@@ -71,6 +71,9 @@ export interface ModelInfo {
   motion_controls?: string[];
   mode_options?: string[];
   counts?: number[];
+  price_per_output?: boolean;
+  repeat_max_refs?: number | null;
+  submission_timeout_ms?: number | null;
   max_refs?: number;
   max_refs_with_video?: number | null;
   has_quality?: boolean;

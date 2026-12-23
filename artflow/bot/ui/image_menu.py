@@ -27,12 +27,14 @@ def _pretty_quality(value: str | None) -> str:
     return value.upper() if value.lower() in {"1k", "2k", "4k"} else value
 
 
-def _image_start_kb(*, show_continue: bool = False):
+def _image_start_kb(*, show_continue: bool = False, show_count: bool = False):
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="📐 Формат", callback_data="img_v2:ratio"),
         InlineKeyboardButton(text="💎 Качество", callback_data="img_v2:quality"),
     )
+    if show_count:
+        builder.row(InlineKeyboardButton(text="🔢 Количество", callback_data="img_v2:count"))
     builder.row(
         InlineKeyboardButton(text="📎 Референсы", callback_data="img_v2:refs"),
         InlineKeyboardButton(text="🧠 Сменить модель", callback_data="img_menu:advanced"),
@@ -58,6 +60,8 @@ def render_image_scenarios(
     aspect_ratio: str = "1:1",
     quality: str = "1K",
     show_continue: bool = False,
+    count: int | None = None,
+    cost: float | None = None,
 ) -> ScreenRender:
     text = (
         f"🎨 <b>{model_title}</b>\n\n"
@@ -71,8 +75,10 @@ def render_image_scenarios(
         f"Референсы: {reference_count}/{max_refs}\n"
         f"Формат: {aspect_ratio}\n"
         f"Качество: {quality}"
+        + (f"\nКоличество: {count}" if count is not None else "")
+        + (f"\nСтоимость: {cost:g} 💋" if cost is not None else "")
     )
-    return ScreenRender(text=text, reply_markup=_image_start_kb(show_continue=show_continue))
+    return ScreenRender(text=text, reply_markup=_image_start_kb(show_continue=show_continue, show_count=count is not None))
 
 
 def render_image_advanced_menu(model_costs: list[ModelCost]) -> ScreenRender:

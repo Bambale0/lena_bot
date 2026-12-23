@@ -21,6 +21,7 @@ from bot.handlers import image_gen
 from bot.keyboards.models import IMAGE_CAPS
 from bot.utils.telegram_ui import safe_answer_callback
 from core.config import settings
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
 from db import repository as repo
 from db.models import GenerationStatus, GenerationType, ImageGenerationAction, User
 from db.repeat_lookup import (
@@ -276,7 +277,7 @@ async def _prepare_repeat(
         await safe_answer_callback(call, "Модель исходной генерации сейчас недоступна.", show_alert=True)
         return
     cost = 0.0 if _is_admin(db_user) else float(model_cost.credits or 0)
-    if model_key == "nano-banana-3":
+    if model_key in MULTI_IMAGE_MODELS:
         cost *= int(snapshot.get("count") or 1)
     public_id = str(payload.get("public_task_id") or raw_task_id or generation.id)
     confirm_key = f"repeat-{generation.id}-{db_user.id}-{secrets.token_urlsafe(8)}"

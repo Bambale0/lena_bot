@@ -14,6 +14,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from api import neironych_image_adapter
 from api.nexus_image_adapter import NEXUS_IMAGE_MODEL_MAP
 from core.config import settings
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
 from core.provider_routing import GPT_IMAGE_MODELS, NANO_PRO_MODELS, SEEDREAM_5_MODELS
 from db import repository as repo
 from db.models import Generation, GenerationStatus, GenerationType
@@ -34,7 +35,7 @@ def _eligible_query():
         Generation.status.in_((GenerationStatus.pending, GenerationStatus.processing)),
         or_(
             (
-                Generation.model.in_(("nano-banana-2.1", "nano-banana-2", "nano-banana-3", *sorted(NANO_PRO_MODELS | GPT_IMAGE_MODELS | SEEDREAM_5_MODELS)))
+                Generation.model.in_(("nano-banana-2.1", "nano-banana-2", *sorted(MULTI_IMAGE_MODELS | NANO_PRO_MODELS | GPT_IMAGE_MODELS | SEEDREAM_5_MODELS)))
                 & or_(Generation.task_id.like("%neironych-image:%"), Generation.task_id.like("%kie-submit:%"))
             ),
             (
