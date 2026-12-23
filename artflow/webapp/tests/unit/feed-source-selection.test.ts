@@ -28,6 +28,7 @@ const repeatCount = loadProduction("../../src/components/repeat-count.tsx", { "@
 const { MediaViewer } = loadProduction("../../src/features/feed-screen.tsx", {
   "sonner": {}, "@/components/ui/badge": { Badge: "badge" },
   "@/components/repeat-count": repeatCount,
+  "@/components/channel-share-button": { ChannelShareButton: "channel-share-button" },
   "@/components/ui/button": { Button: "button" }, "@/components/ui/card": { Card: "card" },
   "@/features/trend-runner": {}, "@/lib/telegram": {}, "@/lib/utils": utils,
 }, "\nexports.MediaViewer = MediaViewer;");
@@ -58,6 +59,7 @@ test("gallery next then repeat hands off the displayed result, not the item defa
   assert.equal(descendants(selected).find(node => node.type === "img")?.props?.src, urls[1]);
   descendants(selected).find(node => node.type === "button" && textOf(node).includes("Повторить эту работу"))!.props!.onClick();
   assert.deepEqual(handedOff, [item, urls[1]]);
+  assert.equal(descendants(selected).find(node => node.type === "channel-share-button")?.props?.generationId, 201);
 });
 
 test("deep-link API uses the same authenticated feed representation as normal cards", async (t) => {
@@ -251,6 +253,7 @@ test("card author opens the gallery while like and repeat stay independent", (t)
   const { FeedScreen } = loadProduction("../../src/features/feed-screen.tsx", {
     react, "react-dom": require("react-dom"), "sonner": {}, "@/components/ui/badge": { Badge: "badge" },
     "@/components/repeat-count": repeatCount,
+  "@/components/channel-share-button": { ChannelShareButton: "channel-share-button" },
     "@/components/ui/button": { Button: "button" }, "@/components/ui/card": { Card: "card" },
     "@/features/trend-runner": {}, "@/lib/telegram": {}, "@/lib/utils": utils,
   });

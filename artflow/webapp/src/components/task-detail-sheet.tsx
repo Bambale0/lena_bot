@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useEffect, useRef, useState } from "react";
 
 import { Badge } from "@/components/ui/badge";
+import { ChannelShareButton } from "@/components/channel-share-button";
 import { RepeatCount } from "@/components/repeat-count";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
@@ -128,6 +129,7 @@ function TaskDetailSheet({
     >
       <div className="grid gap-2.5">
         {(onDownload || onCopyLink) && <div className="grid gap-2"><div className="flex flex-wrap gap-2">{onDownload && canPublish && (!isVideo || Boolean(original)) && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onDownload, isVideo ? "Запрос на скачивание открыт" : "Файл подготовлен к скачиванию")}>{resultBusy ? "Подготавливаем…" : isVideo ? "Скачать видео" : "Скачать файл"}</Button>}{onCopyLink && task.is_public_feed && <Button variant="outline" disabled={busy || resultBusy} onClick={() => void runResultAction(onCopyLink, "Ссылка скопирована")}>Скопировать ссылку на работу</Button>}</div></div>}
+        {task.is_public_feed && canPublish && !isAudio && ["image", "video"].includes(task.gen_type) && <ChannelShareButton generationId={task.id} className="min-h-12" />}
         {confirmPublicActions && outputs.length > 1 && <div className="lilac-output-list"><p>Результатов: {outputs.length}. Открывайте оригиналы отдельно.</p>{outputs.map((url, index) => <Button key={url} variant="outline" onClick={() => openExternalUrl(url)}>Оригинал {index + 1}</Button>)}</div>}
         {media ? (
           <div className="overflow-hidden rounded-xl border border-border bg-muted">

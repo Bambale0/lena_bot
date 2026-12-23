@@ -229,7 +229,7 @@ async def test_cb_feed_publish_sends_share_link() -> None:
     bot = AsyncMock()
     bot.get_me = AsyncMock(return_value=SimpleNamespace(username="TestBot"))
     call = make_callback(data="feed:publish:42", bot=bot)
-    gen = SimpleNamespace(id=42, user_id=42, source_feed_gen_id=None, is_public_feed=False, is_prompt_library=False)
+    gen = SimpleNamespace(id=42, user_id=42, gen_type=GenerationType.image, source_feed_gen_id=None, is_public_feed=False, is_prompt_library=False)
 
     with patch("bot.handlers.feed.repo", AsyncMock(get_generation_by_id=AsyncMock(return_value=gen))):
         await feed.cb_publish_generation(
@@ -243,6 +243,7 @@ async def test_cb_feed_publish_sends_share_link() -> None:
     text = call.message.answer.await_args.args[0]
     assert "https://t.me/TestBot?start=" in text
     assert "__feed_42" in text
+    assert call.message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == "cs:begin:42"
 
 
 @pytest.mark.asyncio

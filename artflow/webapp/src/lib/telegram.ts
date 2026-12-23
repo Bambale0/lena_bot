@@ -124,6 +124,8 @@ export function readStartParam(): string {
 export function parseStartTarget(rawValue: string): StartTarget | null {
   const value = String(rawValue || "").trim();
   if (!value) return null;
+  const compound = /^remix_([1-9][0-9]{0,17})__ref_([A-Za-z0-9_-]{1,32})$/.exec(value);
+  if (compound) return { kind: "remix", value: compound[1] };
   const separator = value.indexOf("_");
   if (separator < 1) return null;
   const kind = value.slice(0, separator) as StartTarget["kind"];
@@ -226,4 +228,24 @@ export function openTelegramInvoice(url: string, callback?: (status: string) => 
     return;
   }
   openExternalUrl(url);
+}
+
+function telegramBotBase(username: string): string {
+  const name = username.replace(/^@/, "");
+  return /^[A-Za-z0-9_]{3,32}$/.test(name) ? `https://t.me/${name}` : "";
+}
+
+export function channelShareLink(username: string, generationId: number): string {
+  const base = telegramBotBase(username);
+  return base && Number.isSafeInteger(generationId) && generationId > 0
+    ? `${base}?start=sharefeed_${generationId}` : "";
+}
+
+export function registrationBotLink(username: string, rawValue: string): string {
+  const base = telegramBotBase(username);
+  if (!base) return "";
+  const compound = /^remix_([1-9][0-9]{0,17})__ref_([A-Za-z0-9_-]{1,32})$/.exec(rawValue);
+  if (compound) return `${base}?start=ref_${compound[2]}__feed_${compound[1]}`;
+  const target = /^(?:remix|feed)_([1-9][0-9]{0,17})$/.exec(rawValue);
+  return target ? `${base}?start=feed_${target[1]}` : base;
 }

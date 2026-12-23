@@ -2,7 +2,7 @@ import { ExternalLink, RefreshCw, ShieldCheck } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { openExternalUrl } from "@/lib/telegram";
+import { openExternalUrl, readStartParam, registrationBotLink } from "@/lib/telegram";
 
 interface LockedScreenProps {
   message?: string;
@@ -12,7 +12,7 @@ interface LockedScreenProps {
 }
 
 function LockedScreen({ message, botUsername, retrying, onRetry }: LockedScreenProps) {
-  const botLink = botUsername ? `https://t.me/${botUsername.replace(/^@/, "")}` : "";
+  const botLink = registrationBotLink(botUsername || "", readStartParam());
   return (
     <main className="grid min-h-[100dvh] place-items-center px-4 py-8">
       <Card className="w-full max-w-md overflow-hidden">

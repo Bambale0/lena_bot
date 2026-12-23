@@ -946,7 +946,10 @@ async def lifespan(app: FastAPI):
     dp.message.middleware(ThrottlingMiddleware(redis_client))
 
     # Routers
+    from bot.handlers import channel_share
+
     dp.include_router(start.router)
+    dp.include_router(channel_share.router)
     dp.include_router(assistant.router)
     dp.include_router(trends.router)
     dp.include_router(pinterest_flow.router)
