@@ -32,6 +32,7 @@ from bot.utils.deep_links import build_start_payload
 from core.config import settings
 from core.gemini_omni import GEMINI_OMNI_DURATIONS, GEMINI_OMNI_VIDEO_MODEL
 from core.model_pricing import split_pricing_variant_key
+from core.neironych_nano3_contract import CONTRACTS, MULTI_IMAGE_MODELS
 from core.repeat_duration import duration_offer, resolve_repeat_duration
 from core.trend_user_fields import (
     TrendUserFieldsError,
@@ -350,12 +351,12 @@ async def _trend_cost_credits(session: AsyncSession, trend: UserPrompt, duration
         quality=str(settings_payload.get("quality") or "basic"),
     )
     model_cost = await repo.resolve_image_model_cost(session, runtime_model, quality=quality)
-    if not model_cost and runtime_model != "nano-banana-3":
+    if not model_cost and runtime_model not in MULTI_IMAGE_MODELS:
         model_cost = await repo.get_model_cost(session, runtime_model)
     if not model_cost or not getattr(model_cost, "is_active", True):
         raise HTTPException(status_code=422, detail="Model not available")
-    count = _safe_int(settings_payload.get("count"), 1) if runtime_model == "nano-banana-3" else 1
-    if runtime_model == "nano-banana-3" and count not in (1, 2, 3, 4):
+    count = _safe_int(settings_payload.get("count"), 1) if runtime_model in MULTI_IMAGE_MODELS else 1
+    if runtime_model in MULTI_IMAGE_MODELS and count not in CONTRACTS[runtime_model].counts:
         raise HTTPException(status_code=422, detail="Выбери от 1 до 4 изображений")
     return round(float(model_cost.credits) * count, 6)
 

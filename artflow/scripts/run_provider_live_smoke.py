@@ -96,8 +96,8 @@ def _run_case(
     # operation gateway cannot count inbound reference-video seconds; bypass
     # that route here to smoke the actual customer checkout and recovery.
     is_wan = contract_id in {"video.wan30", "video.wan30.prime"}
-    is_nano3 = contract_id == "image.nano3"
-    uses_studio = is_wan or is_nano3
+    is_multi_image = contract_id in {"image.nano3", "image.muse2"}
+    uses_studio = is_wan or is_multi_image
     if is_wan:
         params["model"] = (
             "wan/3-0-video-prime" if contract_id.endswith(".prime")
@@ -119,7 +119,7 @@ def _run_case(
             raise RuntimeError("Wan smoke balance is insufficient; no provider job submitted")
         params["quoted_credits"] = float(amount)
         launch_path = "/api/v1/generate/video"
-    elif is_nano3:
+    elif is_multi_image:
         launch_path = "/api/v1/generate/image"
     else:
         launch_path = f"/api/v1/provider-operations/{contract_id}"

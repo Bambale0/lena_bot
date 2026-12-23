@@ -42,8 +42,7 @@ from api.image_errors import ImageReferenceUnavailable
 from api.kie_model_specs import IMAGE_SPECS, build_kie_input, resolve_model_for_reference
 from api.public_files import ensure_provider_safe_png_url, local_upload_path_from_url
 from core.config import settings
-from core.neironych_nano3_contract import MAX_REFERENCES as NANO3_MAX_REFERENCES
-from core.neironych_nano3_contract import RATIOS as NANO3_RATIOS
+from core.neironych_nano3_contract import CONTRACTS, MULTI_IMAGE_MODELS, MUSE_MODEL
 from core.provider_routing import NANO_PRO_MODELS
 
 logger = logging.getLogger(__name__)
@@ -66,6 +65,7 @@ class ImageModel(StrEnum):
     NANO_BANANA_2 = "nano-banana-2"
     NANO_BANANA_21 = "nano-banana-2.1"
     NANO_BANANA_3 = "nano-banana-3"
+    MUSE_IMAGE_2 = MUSE_MODEL
     NANO_BANANA_2_LITE = "nano-banana-2-lite"
     NANO_BANANA_PRO = "nano-banana-pro"
     NANO_BANANA_PRO_VIP = "nano-banana-pro-vip"
@@ -89,7 +89,7 @@ _SUPPORTS_IMG2IMG: set[ImageModel] = {
 } | {
     ImageModel.NANO_BANANA_PRO_VIP,
     ImageModel.NANO_BANANA_21,
-    ImageModel.NANO_BANANA_3,
+    *(ImageModel(key) for key in MULTI_IMAGE_MODELS),
     ImageModel.GPT_IMAGE_2_VIP,
 }
 
@@ -108,7 +108,7 @@ _QUALITY_MODELS: set[ImageModel] = {
 _COUNT_MODELS: set[ImageModel] = {
     ImageModel.WAN_27,
     ImageModel.WAN_27_PRO,
-    ImageModel.NANO_BANANA_3,
+    *(ImageModel(key) for key in MULTI_IMAGE_MODELS),
 }
 
 _SQUARE_4K_UNSUPPORTED_MODELS: set[ImageModel] = {
@@ -154,7 +154,7 @@ _REFERENCE_LIMITS: dict[str, int] = {
     ImageModel.WAN_27_PRO.value: 9,
     ImageModel.NANO_BANANA_2.value: 4,
     ImageModel.NANO_BANANA_21.value: 4,
-    ImageModel.NANO_BANANA_3.value: NANO3_MAX_REFERENCES,
+    **{key: contract.max_references for key, contract in CONTRACTS.items()},
     ImageModel.NANO_BANANA_2_LITE.value: 10,
     ImageModel.NANO_BANANA_PRO.value: 4,
     ImageModel.NANO_BANANA_PRO_VIP.value: 14,
@@ -179,7 +179,7 @@ MODEL_ASPECT_RATIOS: dict[ImageModel, list[str]] = {
     ImageModel.NANO_BANANA: ["auto", "1:1", "9:16", "16:9", "3:4", "4:3", "3:2", "2:3", "5:4", "4:5", "21:9"],
     ImageModel.NANO_BANANA_2: ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
     ImageModel.NANO_BANANA_21: ["1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9", "1:4", "4:1", "1:8", "8:1"],
-    ImageModel.NANO_BANANA_3: list(NANO3_RATIOS),
+    **{ImageModel(key): list(contract.ratios) for key, contract in CONTRACTS.items()},
     ImageModel.NANO_BANANA_2_LITE: ["auto", "1:1", "1:4", "1:8", "2:3", "3:2", "3:4", "4:1", "4:3", "4:5", "5:4", "8:1", "9:16", "16:9", "21:9"],
     ImageModel.NANO_BANANA_PRO: ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
     ImageModel.NANO_BANANA_PRO_VIP: ["auto", "1:1", "2:3", "3:2", "3:4", "4:3", "4:5", "5:4", "9:16", "16:9", "21:9"],
@@ -518,14 +518,15 @@ async def generate_image(
     validate_image_prompt(model, prompt)
     _validate_reference_count(model, image_url)
 
-    if model == ImageModel.NANO_BANANA_3:
+    if model in MULTI_IMAGE_MODELS:
         if primary_provider not in (None, "neironych"):
-            raise ValueError("Nano Banana 3 requires Neironych")
+            raise ValueError("Selected model requires its configured image route")
         if not request_id or before_neironych_submit is None:
-            raise ValueError("Nano Banana 3 requires durable admission")
+            raise ValueError("Selected model requires durable admission")
         urls = await neironych_nano3.generate(
             prompt=prompt, image_urls=_reference_list(image_url), aspect_ratio=aspect_ratio,
             quality=quality, n=n, request_id=request_id, before_submit=before_neironych_submit,
+            model_key=model.value,
         )
         return ImageResult(is_async=False, url=urls[0], result_urls=urls, provider="neironych",
                            task_id=neironych_image_adapter.encode_task_id(request_id))

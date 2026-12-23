@@ -94,6 +94,7 @@ from core.feed_remix_prompt import (
 )
 from core.kie_seedance_callback import callback_url_for_generation
 from core.model_pricing import pricing_variant_key
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
 from core.provider_routing import (
     GPT_IMAGE_MODELS,
     NANO_PRO_MODELS,
@@ -323,6 +324,8 @@ def _image_review_text(
     credits: float,
     has_reference: bool,
 ) -> str:
+    if image_session.model in MULTI_IMAGE_MODELS:
+        credits *= _normalize_image_count(image_session.model, image_session.count)
     mode_label = "img2img · по референсам" if has_reference else "text-to-image · с нуля"
     ratio = image_session.aspect_ratio or "auto"
     quality = _quality_label(image_session.model, image_session.quality)
@@ -352,7 +355,7 @@ def _image_review_text(
 
 
 def _normalize_session_quality(model_key: str, aspect_ratio: str | None, quality: str | None) -> str:
-    if model_key == ImageModel.NANO_BANANA_3.value and str(quality or "basic").lower() == "basic":
+    if model_key in MULTI_IMAGE_MODELS and str(quality or "basic").lower() == "basic":
         return "1K"
     normalized = normalize_quality_for_aspect_ratio(model_key, aspect_ratio, quality)
     return str(normalized or quality or "basic")
@@ -1479,11 +1482,11 @@ async def _launch_session_generation(
         image_session.model,
         quality=normalized_quality,
     )
-    if image_session.model == ImageModel.NANO_BANANA_3.value and model_cost is None:
+    if image_session.model in MULTI_IMAGE_MODELS and model_cost is None:
         await source_message.answer("Это качество временно недоступно. Выбери другое в настройках.")
         return False
     nominal_credits = float(model_cost.credits if model_cost else 1)
-    if image_session.model == ImageModel.NANO_BANANA_3.value:
+    if image_session.model in MULTI_IMAGE_MODELS:
         nominal_credits *= normalized_count
 
     model = _safe_image_model(image_session.model)
@@ -1495,7 +1498,7 @@ async def _launch_session_generation(
         return False
 
     image_primary = (
-        "neironych" if model == ImageModel.NANO_BANANA_3 else
+        "neironych" if model in MULTI_IMAGE_MODELS else
         (await get_nano21_route(session)).primary_provider
         if model == ImageModel.NANO_BANANA_21 else
         (await get_nano2_route(session)).primary_provider if model == ImageModel.NANO_BANANA_2 else
@@ -1555,7 +1558,7 @@ async def _launch_session_generation(
     status_msg = await source_message.answer(launching_text)
     image_request_id = (
         neironych_image_adapter.client_request_id_for_generation(gen.id)
-        if model in {ImageModel.NANO_BANANA_3, ImageModel.NANO_BANANA_21, ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP} or model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) else None
+        if model in (MULTI_IMAGE_MODELS | {ImageModel.NANO_BANANA_21, ImageModel.NANO_BANANA_2, ImageModel.NANO_BANANA_PRO, ImageModel.NANO_BANANA_PRO_VIP}) or model.value in (SEEDREAM_5_MODELS | GPT_IMAGE_MODELS) else None
     )
 
     async def persist_kie_handoff() -> None:
@@ -1570,7 +1573,7 @@ async def _launch_session_generation(
 
     async def persist_neironych_submission(request_id: str, snapshot: dict) -> None:
         saved = await (repo.persist_neironych_gpt_submission if model.value in GPT_IMAGE_MODELS else repo.persist_neironych_nano_pro_submission if model.value in NANO_PRO_MODELS
-            else repo.persist_neironych_nano3_submission if model == ImageModel.NANO_BANANA_3
+            else repo.persist_neironych_nano3_submission if model in MULTI_IMAGE_MODELS
             else repo.persist_neironych_nano2_submission)(
             session, gen.id, neironych_image_adapter.encode_task_id(request_id), snapshot,
         )
@@ -2510,7 +2513,7 @@ async def cb_image_ratio(
         await safe_edit_message(
             call.message,  # type: ignore[arg-type]
             f"✅ <b>{display_name}</b> · {ratio}\n\n💎 <b>Выбери детализацию</b>\n"
-            "2K обычно быстрее, 4K даёт больше деталей.",
+            "Доступные варианты качества для выбранной модели.",
             reply_markup=image_quality_kb(model_key),
         )
     elif len(caps.get("counts", [1])) > 1:
@@ -2720,7 +2723,7 @@ async def _after_ref_upload(
         await state.set_state(ImageGenFSM.count_select)
         await message.answer(
             f"✅ Референс загружен!\n\n💎 <b>Выбери детализацию</b> · {display_name}\n"
-            "2K обычно быстрее, 4K даёт больше деталей.",
+            "Доступные варианты качества для выбранной модели.",
             reply_markup=image_quality_kb(model_key),
         )
     elif len(caps.get("counts", [1])) > 1:
@@ -4076,7 +4079,7 @@ async def cb_image_settings_quality(
     await safe_edit_message(
         call.message,  # type: ignore[arg-type]
         "💎 <b>Выбери детализацию для активной серии</b>\n"
-        "2K обычно быстрее, 4K даёт больше деталей.",
+        "Доступные варианты качества для выбранной модели.",
         reply_markup=_session_quality_choices_kb(image_session),
     )
     await call.answer()

@@ -12,6 +12,7 @@ from bot.states import ImageGenFSM
 from bot.ui.image_menu import render_image_scenarios
 from bot.ui.model_labels import model_display_name
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
 from db import repository as repo
 from db.models import ImageSession, User
 
@@ -135,6 +136,8 @@ def _composer_screen(data: dict | None = None):
     payload = data or {}
     model_key = str(payload.get("model_key") or _DEFAULT_MODEL)
     max_refs = int(IMAGE_CAPS.get(model_key, {}).get("max_refs") or 10)
+    count = int(payload.get("count") or 1) if model_key in MULTI_IMAGE_MODELS else None
+    rate = payload.get("credits")
     return render_image_scenarios(
         model_title=_public_model_title(model_key),
         reference_count=_reference_count_from_state(payload),
@@ -142,6 +145,7 @@ def _composer_screen(data: dict | None = None):
         aspect_ratio=str(payload.get("aspect_ratio") or _DEFAULT_ASPECT_RATIO),
         quality=_quality_label(model_key, str(payload.get("quality") or _DEFAULT_QUALITY)),
         show_continue=bool(payload.get("image_params_changed")),
+        count=count, cost=float(rate) * count if count is not None and rate is not None else None,
     )
 
 
@@ -397,7 +401,7 @@ async def choose_default_quality(call: CallbackQuery, state: FSMContext) -> None
 
 
 @router.callback_query(ImageGenFSM.prompt_input, F.data.startswith("img_v2:quality:set:"))
-async def set_default_quality(call: CallbackQuery, state: FSMContext) -> None:
+async def set_default_quality(call: CallbackQuery, state: FSMContext, session: AsyncSession | None = None) -> None:
     next_quality = call.data.split(":", 3)[3]  # type: ignore[union-attr]
     data = await state.get_data()
     model_key = str(data.get("model_key") or _DEFAULT_MODEL)
@@ -405,16 +409,61 @@ async def set_default_quality(call: CallbackQuery, state: FSMContext) -> None:
     if allowed and next_quality not in allowed:
         await safe_answer_callback(call, "Это качество недоступно", show_alert=True)
         return
+    rate = data.get("credits")
+    if model_key in MULTI_IMAGE_MODELS:
+        row = await repo.resolve_image_model_cost(session, model_key, quality=next_quality) if session is not None else None
+        if row is None:
+            await safe_answer_callback(call, "Это качество временно недоступно", show_alert=True)
+            return
+        rate = row.credits
     await safe_answer_callback(call)
     await state.set_state(ImageGenFSM.prompt_input)
     await state.update_data(
         image_session_id=None,
+        credits=rate,
         quality=next_quality,
         image_quality=next_quality,
         image_params_changed=True,
     )
-    screen = _composer_screen({**data, "quality": next_quality, "image_quality": next_quality, "image_params_changed": True})
+    screen = _composer_screen({**data, "quality": next_quality, "image_quality": next_quality, "credits": rate, "image_params_changed": True})
     await safe_edit_message(call.message, screen.text, reply_markup=screen.reply_markup)
+
+
+@router.callback_query(ImageGenFSM.prompt_input, F.data == "img_v2:count")
+async def choose_image_count(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    model_key = str(data.get("model_key") or _DEFAULT_MODEL)
+    counts = IMAGE_CAPS.get(model_key, {}).get("counts") or [1]
+    if model_key not in MULTI_IMAGE_MODELS:
+        await safe_answer_callback(call, "Количество недоступно", show_alert=True)
+        return
+    builder = InlineKeyboardBuilder()
+    current = int(data.get("count") or 1)
+    for count in counts:
+        prefix = "✅ " if count == current else ""
+        builder.button(text=f"{prefix}{count}", callback_data=f"img_v2:count:set:{count}")
+    builder.adjust(4)
+    builder.row(InlineKeyboardButton(text="← Назад", callback_data="img_v2:back"))
+    await safe_edit_message(call.message, "🔢 <b>Выбери количество изображений</b>", reply_markup=builder.as_markup())
+    await safe_answer_callback(call)
+
+
+@router.callback_query(ImageGenFSM.prompt_input, F.data.startswith("img_v2:count:set:"))
+async def set_image_count(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    model_key = str(data.get("model_key") or _DEFAULT_MODEL)
+    try:
+        count = int(call.data.split(":", 3)[3])
+    except (ValueError, IndexError, AttributeError):
+        count = 0
+    if model_key not in MULTI_IMAGE_MODELS or count not in IMAGE_CAPS.get(model_key, {}).get("counts", []):
+        await safe_answer_callback(call, "Это количество недоступно", show_alert=True)
+        return
+    updates = {"image_session_id": None, "count": count, "image_count": count, "image_params_changed": True}
+    await state.update_data(**updates)
+    screen = _composer_screen({**data, **updates})
+    await safe_edit_message(call.message, screen.text, reply_markup=screen.reply_markup)
+    await safe_answer_callback(call)
 
 
 @router.callback_query(ImageGenFSM.prompt_input, F.data == "img_v2:back")
