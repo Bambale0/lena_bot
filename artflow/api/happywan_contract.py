@@ -7,6 +7,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 HAPPYWAN_MODEL = "happywan"
+HAPPYWAN_PROMPT_MAX_CHARS = 20_000
 _REFERENCES = {
     "Image": ("image_urls", "reference_images", 50),
     "Video": ("video_urls", "reference_videos", 10),
@@ -35,7 +36,7 @@ def build_happywan_payload(recipe: dict[str, Any]) -> dict[str, Any]:
     if recipe.keys() - _CONTROLS or recipe.get("model", HAPPYWAN_MODEL) != HAPPYWAN_MODEL:
         raise ValueError("Unsupported HappyWan control or model")
     prompt = recipe.get("prompt")
-    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20_000:
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > HAPPYWAN_PROMPT_MAX_CHARS:
         raise ValueError("HappyWan requires a prompt of up to 20000 characters")
 
     resolution = recipe.get("resolution", "720p")
@@ -69,7 +70,7 @@ def build_happywan_payload(recipe: dict[str, Any]) -> dict[str, Any]:
         return f"@{kind} {int(digits)}"
 
     prompt = _TOKEN.sub(normalize_token, prompt)
-    if len(prompt) > 20_000:
+    if len(prompt) > HAPPYWAN_PROMPT_MAX_CHARS:
         raise ValueError("HappyWan prompt exceeds 20000 characters after token expansion")
     payload["prompt"] = prompt
 

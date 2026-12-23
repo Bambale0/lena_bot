@@ -1,6 +1,6 @@
 import { HappyWanTopup } from "@/features/happywan-topup";
 import { HappyWanMaterials } from "@/components/happywan-materials";
-import { defaultHappyWan, HAPPYWAN, happyWanBody, happyWanMissingAssets, hasHappyWanPrice, type HappyWanPrice } from "@/lib/happywan";
+import { defaultHappyWan, HAPPYWAN, HAPPYWAN_PROMPT_MAX_CHARS, happyWanPromptLength, happyWanPromptTooLong, happyWanBody, happyWanMissingAssets, hasHappyWanPrice, type HappyWanPrice } from "@/lib/happywan";
 import { isKling4, KLING4_KEYFRAME, KLING4_REFERENCE, kling4Body, renameKling4Mentions } from "@/lib/kling4";
 import { SeedanceAudioInput } from "@/components/seedance-audio-input";
 import { Kling4Materials } from "@/components/kling4-materials";
@@ -68,7 +68,7 @@ const KLING_3_MODELS = new Set(["kling-3.0/video", "kling/v3-turbo-text-to-video
 function promptMaxLength(kind: "image" | "video" | "motion", modelKey: string | undefined): number {
   if (kind !== "video") return 4000;
   if (isKling4(modelKey || "")) return 8000;
-  if (modelKey === HAPPYWAN) return 20_000;
+  if (modelKey === HAPPYWAN) return HAPPYWAN_PROMPT_MAX_CHARS;
   if (WAN30_MODELS.has(modelKey || "")) return 4500;
   if (modelKey === SEEDANCE_25_MODEL) return 30000;
   if (modelKey && SEEDANCE_20_MODELS.has(modelKey)) return 20000;
@@ -291,7 +291,9 @@ function GenerationScreen({
   const tooManyRefs = draft.referenceUrls.length > maxRefs;
   const missingVideo = !kling4Selected && ((Boolean(selectedModel?.requires_video_input) || draft.mode === "video" || kind === "motion") && !draft.videoUrl);
   const missingPrompt = !draft.prompt.trim() && !draft.promptId && !selectedModel?.key.startsWith("higgsfield/genjutsu/");
-  const maxPromptLength = promptMaxLength(kind, selectedModel?.key);
+  const promptLimit = promptMaxLength(kind, selectedModel?.key);
+  const maxPromptLength = happyWanSelected ? undefined : promptLimit;
+  const happyPromptTooLong = happyWanSelected && !draft.promptId && happyWanPromptTooLong(draft.prompt);
   const insufficientCredits = !referenceVideoPricePending && estimate > Number(user.credits || 0);
   const mediaUploading = (!happyWanSelected && !kling4Selected && (referenceUploading || videoUploading)) || kling4Uploading || happyWanUploading || seedanceAudioUploading;
   const invalidSeed = Boolean(
@@ -358,7 +360,7 @@ function GenerationScreen({
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [happyWanSelected, onQuoteHappyWan, missingHappyWanAssets, happyWanUploading, happyQuoteKey, user.id, user.credits, happyQuoteRefresh]);
   const disabled = submitting || mediaUploading || !selectedModel || missingPrompt || (happyWanSelected
-    ? missingHappyWanAssets || !happyQuote || happyQuote.quote?.can_run === false
+    ? happyPromptTooLong || missingHappyWanAssets || !happyQuote || happyQuote.quote?.can_run === false
     : missingReference || missingVideo || tooManyRefs || advancedInvalid || unsupportedSettings || !quoteReady || (preserveMedia && mediaInspection.issues.length > 0));
   const showReferenceUploader = !happyWanSelected && !kling4Selected && (kind === "image" || draft.mode === "image" || kind === "motion" || (isWan30 && draft.mode === "video") || selectedModel?.key === SEEDANCE_25_MODEL || (preserveMedia && (allReferences.length > 0 || (mediaInspection.referenceInputsSupported && (selectedModel?.auto_route_by_inputs === true || modes.includes("multimodal"))))));
   const showVideoUploader = !happyWanSelected && !kling4Selected && (draft.mode === "video" || kind === "motion" || Boolean(selectedModel?.supports_video_input && !isWan30) || (preserveMedia && Boolean(draft.videoUrl)));
@@ -511,9 +513,11 @@ function GenerationScreen({
                 disabled={Boolean(draft.promptId)}
                 placeholder={draft.promptId ? "Скрытый промпт тренда" : "Сцена, стиль, свет, движение, детали"}
                 maxLength={maxPromptLength}
+                aria-invalid={happyPromptTooLong || undefined}
                 onChange={(event) => onChange({ prompt: event.target.value })}
               />
-              {!draft.promptId ? <span className="text-[10px] text-muted-foreground">{draft.prompt.length.toLocaleString("ru-RU")} / {maxPromptLength.toLocaleString("ru-RU")}</span> : null}
+              {!draft.promptId ? <span className="text-[10px] text-muted-foreground">{(happyWanSelected ? happyWanPromptLength(draft.prompt) : draft.prompt.length).toLocaleString("ru-RU")} / {promptLimit.toLocaleString("ru-RU")}</span> : null}
+              {happyPromptTooLong ? <span role="alert" className="text-destructive">Промпт длиннее 20 000 символов. Сократите текст перед запуском.</span> : null}
             </label>
 
             </fieldset>

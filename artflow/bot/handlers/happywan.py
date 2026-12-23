@@ -24,6 +24,7 @@ from api.happywan_checkout import (
     happywan_is_open,
     happywan_quote_response,
 )
+from api.happywan_contract import HAPPYWAN_PROMPT_MAX_CHARS
 from api.kling4_assets import EXTENSIONS, MAX_ASSET_BYTES, store_happywan_asset
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url
 from api.video_prompt_limits import TELEGRAM_TEXT_MESSAGE_MAX_CHARS
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 _MODES = {"text": "По описанию", "reference": "PRO · референсы", "edit": "PRO · монтаж"}
 _LIMITS = {"image": 50, "video": 10, "audio": 10}
 _DURATION_MIN, _DURATION_MAX = 2, 45
+# Telegram clients may split at a nearby word/newline, not exactly 4096.
+_LONG_PROMPT_THRESHOLD = TELEGRAM_TEXT_MESSAGE_MAX_CHARS - 512
 _RATIOS = ("adaptive", "9:16", "16:9", "1:1", "3:4", "4:3", "21:9")
 
 
@@ -97,9 +100,12 @@ def _keyboard(data: dict | None = None) -> InlineKeyboardMarkup:
             text=("Звук: вкл." if draft.get("generate_audio", True) else "Звук: выкл."),
             callback_data="hw:audio",
         )],
+        [InlineKeyboardButton(text="Длинный промпт", callback_data="hw:long")],
         [InlineKeyboardButton(text="Отмена", callback_data="hw:cancel")],
     ])
-    if data and data.get("ready_recipe") and data.get("prompt"):
+    if data and data.get("prompt_buffer") and not data.get("prompt_overflow"):
+        rows.insert(-1, [InlineKeyboardButton(text="Готово", callback_data=f'hw:done:{data["intent"]}')])
+    elif data and data.get("ready_recipe") and data.get("prompt") and not data.get("long_prompt"):
         rows.insert(-1, [InlineKeyboardButton(text="Создать видео", callback_data=f'hw:run:{data["intent"]}')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -219,7 +225,7 @@ async def _show(message: Message, data: dict, quote=None, *, edit=False):
         + ('Сначала пришли материалы. Слоты: @Image 1, @Video 1, @Audio 1.\n'
            if d["scenario"] != "text" else "")
         + f'{_cost_text(quote) if quote else "Цена появится, когда настройки и материалы готовы."}\n'
-        + 'Отправь промпт — видео запустится по указанной цене.'
+        + 'Отправь промпт — видео запустится по указанной цене. Для длинного текста до 20 000 символов нажми «Длинный промпт».'
     )
     kwargs = {"reply_markup": _keyboard(data), "parse_mode": None}
     if not edit:
@@ -761,10 +767,15 @@ async def action(call: CallbackQuery, session, db_user, state: FSMContext) -> No
     elif choice in {"hw:quote", "hw:go"} or choice.startswith("hw:go:"):
         await _show_compose(message, state, session, db_user)
         return
-    elif choice == f'hw:done:{data["intent"]}' and data.get("prompt_buffer"):
+    elif choice == "hw:long":
+        await state.update_data(intent=str(uuid4()), prompt="", prompt_buffer="", long_prompt=True,
+                                prompt_overflow=False, ready_recipe=False)
+        await message.answer("Пришли весь промпт одной вставкой или частями, до 20 000 символов. Затем нажми «Готово».")
+        return
+    elif choice == f'hw:done:{data["intent"]}' and data.get("prompt_buffer") and not data.get("prompt_overflow"):
         await _submit_compose(message, state, session, db_user, data["prompt_buffer"].strip())
         return
-    elif choice == f'hw:run:{data["intent"]}' and data.get("ready_recipe") and data.get("prompt"):
+    elif choice == f'hw:run:{data["intent"]}' and data.get("ready_recipe") and data.get("prompt") and not data.get("long_prompt"):
         await _submit_compose(message, state, session, db_user, data["prompt"])
         return
     else:
@@ -789,7 +800,7 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
         return
     if text != data.get("prompt"):
         await state.update_data(intent=str(uuid4()), prompt=text)
-    await state.update_data(prompt_buffer="")
+    await state.update_data(prompt_buffer="", long_prompt=False, prompt_overflow=False, ready_recipe=True)
     data = await state.get_data()
     try:
         confirmed = data.get("pending_credits")
@@ -801,8 +812,10 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
                 return
             price = data.get("shown_price")
             if price is None or quote["cost_credits"] > price:
-                await message.answer(_cost_text(quote) + "\nОтправь промпт ещё раз, если цена подходит.", parse_mode=None)
-                await state.update_data(shown_price=quote["cost_credits"])
+                await state.update_data(shown_price=quote["cost_credits"], ready_recipe=True)
+                await message.answer(_cost_text(quote) + "\nОтправь промпт ещё раз или нажми «Создать видео», если цена подходит.",
+                                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                                         text="Создать видео", callback_data=f'hw:run:{data["intent"]}')]]), parse_mode=None)
                 return
             confirmed = quote["cost_credits"]
             await state.update_data(pending_prompt=text, pending_credits=confirmed)
@@ -821,7 +834,12 @@ async def _submit_compose(message, state, session, db_user, text: str) -> None:
             await _show_compose(message, state, session, db_user)
             await message.answer("Цена или параметры изменились. Отправь промпт ещё раз, если всё подходит.")
         else:
-            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")), parse_mode=None)
+            retry = None
+            if isinstance(exc, HTTPException) and exc.status_code >= 500:
+                retry = InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                    text="Повторить отправку", callback_data=f'hw:run:{data["intent"]}')]])
+            await message.answer(str(getattr(exc, "detail", "Проверь промпт и настройки HappyWan.")),
+                                 parse_mode=None, reply_markup=retry)
         return
     await state.clear()
     await message.answer(f"HappyWan №{gen.id} в очереди. Бот пришлёт ролик по готовности.")
@@ -838,17 +856,28 @@ async def prompt(message: Message, state: FSMContext, session, db_user) -> None:
     if data.get("pending_prompt") is not None and raw.strip() == data["pending_prompt"]:
         await _submit_compose(message, state, session, db_user, raw.strip())
         return
-    combined = str(data.get("prompt_buffer") or "") + raw
-    if not combined.strip() or len(combined) > 20_000:
-        await state.update_data(prompt_buffer="")
-        await message.answer("Напиши промпт до 20 000 символов.")
+    if data.get("pending_prompt") is not None:
+        await message.answer("Предыдущий запрос ещё проверяется. Используй прежний промпт или кнопку запуска.")
         return
-    if len(raw) >= TELEGRAM_TEXT_MESSAGE_MAX_CHARS:
-        await state.update_data(prompt_buffer=combined)
+    combined = str(data.get("prompt_buffer") or "") + raw
+    if data.get("prompt_overflow") or len(combined) > HAPPYWAN_PROMPT_MAX_CHARS:
+        await state.update_data(long_prompt=True, prompt_overflow=True)
+        await message.answer("Промпт длиннее 20 000 символов. Ничего не отправлено. Начни заново кнопкой «Длинный промпт».",
+                             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(
+                                 text="Длинный промпт", callback_data="hw:long")]]))
+        return
+    if not combined.strip():
+        await message.answer("Напиши непустой промпт.")
+        return
+    utf16_units = len(raw.encode("utf-16-le")) // 2
+    if data.get("long_prompt") or data.get("prompt_buffer") or utf16_units >= _LONG_PROMPT_THRESHOLD:
+        intent = data["intent"] if data.get("long_prompt") else str(uuid4())
+        await state.update_data(prompt_buffer=combined, long_prompt=True, intent=intent, ready_recipe=False)
         markup = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="Готово", callback_data=f'hw:done:{data["intent"]}')
-        ]])
-        await message.answer("Принял часть промпта. Пришли продолжение или нажми «Готово», если это всё.",
+            InlineKeyboardButton(text="Готово", callback_data=f"hw:done:{intent}")
+        ], [InlineKeyboardButton(text="Начать заново", callback_data="hw:long")]])
+        await message.answer(f"Принято {len(combined)} / {HAPPYWAN_PROMPT_MAX_CHARS} символов. "
+                             "Пришли продолжение или нажми «Готово», когда весь промпт получен.",
                              reply_markup=markup)
         return
     await _submit_compose(message, state, session, db_user, combined.strip())

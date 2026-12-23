@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, happyWanBody, singleHappyWanPhoto } from "../../src/lib/happywan.ts";
+import { happyWanPromptLength, happyWanPromptTooLong, acceptsHappyWanPrice, decodeHappyWan, defaultHappyWan, happyWanBody, singleHappyWanPhoto } from "../../src/lib/happywan.ts";
 
 test("text never forwards parked refs unlike PRO", () => {
   const options = { ...defaultHappyWan(), image_urls: ["https://media.example/first.jpg"] };
@@ -40,4 +40,12 @@ test("HappyWan accepts only a charge no higher than the visible price", () => {
   assert.equal(acceptsHappyWanPrice(15, quote), true);
   assert.equal(acceptsHappyWanPrice(15, { ...quote, can_run: false }), false);
   assert.equal(acceptsHappyWanPrice(15, { ...quote, cost_credits: Number.NaN }), false);
+});
+
+
+test("HappyWan native maximum counts Unicode codepoints, not UTF-16 units", () => {
+  const prompt = "😀".repeat(20_000);
+  assert.equal(happyWanPromptLength(prompt), 20_000);
+  assert.equal(happyWanPromptTooLong(prompt), false);
+  assert.equal(happyWanPromptTooLong(prompt + "x"), true);
 });

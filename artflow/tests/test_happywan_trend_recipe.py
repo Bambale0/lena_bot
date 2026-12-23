@@ -93,3 +93,11 @@ async def test_optional_positions_must_not_renumber_prompt_references():
     assert len(extended["image_urls"]) == 2
     with pytest.raises(ValueError):
         await resolve({"person": READER, "extra_b": "extra_owner_media_0123456789"})
+
+
+def test_trend_accepts_native_maximum_without_truncating():
+    prompt = "я" * 20_000
+    recipe = TrendRecipe.model_validate({**SRC, "prompt": prompt})
+    assert recipe.prompt == prompt
+    with pytest.raises(ValidationError):
+        TrendRecipe.model_validate({**SRC, "prompt": prompt + "я"})
