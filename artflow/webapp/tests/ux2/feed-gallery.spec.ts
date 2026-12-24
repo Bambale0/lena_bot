@@ -192,6 +192,49 @@ for (const [width, columns] of [[320, 1], [390, 2], [1440, 4]] as const) {
   });
 }
 
+test("offscreen gallery video does not request media until its card approaches the viewport", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const state = await prepare(page);
+  await openGallery(page);
+  const card = cardByAuthor(page, "Ещё один видеосюжет");
+  const video = card.locator("video");
+  await expect(video).toHaveAttribute("data-apix-preview-src", originalVideo);
+  await expect(video).not.toHaveAttribute("src", /.+/);
+  const box = await card.boundingBox();
+  expect(box!.y).toBeGreaterThan(640 + 240);
+  expect(state.mediaRequests).not.toContain(originalVideo);
+  await card.scrollIntoViewIfNeeded();
+  await expect.poll(() => state.mediaRequests.includes(originalVideo)).toBe(true);
+  expect(paidWrites(state.writes)).toEqual([]);
+});
+
+test("distant trend videos wait for scrolling before making media requests", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  const trends = Array.from({ length: 24 }, (_, i) => ({
+    id: 700 + i, title: `Видеотренд ${i + 1}`, kind: "video", category: "video",
+    category_title: "Видеотренды", preview_url: `${mediaOrigin}/lazy-trend-${i}.mp4`,
+  }));
+  const state = await prepare(page, false, trends);
+  await openGallery(page);
+  state.mediaRequests.length = 0;
+  await page.getByRole("group", { name: "Содержимое ленты", exact: true })
+    .getByRole("button", { name: "Тренды", exact: true }).click();
+  const cards = page.locator(".feed-trend-surface .apix-feed-card");
+  await expect(cards).toHaveCount(trends.length);
+  const distant = cards.last();
+  const video = distant.locator("video");
+  await expect(video).toHaveAttribute("data-apix-preview-src", /lazy-trend-\d+\.mp4$/);
+  const url = await video.getAttribute("data-apix-preview-src");
+  expect(url).toBeTruthy();
+  await expect(video).not.toHaveAttribute("src", /.+/);
+  const box = await distant.boundingBox();
+  expect(box!.y).toBeGreaterThan(640 + 240);
+  expect(state.mediaRequests).not.toContain(url);
+  await distant.scrollIntoViewIfNeeded();
+  await expect.poll(() => state.mediaRequests.includes(url!)).toBe(true);
+  expect(paidWrites(state.writes)).toEqual([]);
+});
+
 test("trend usage counts show their own label and preserve zero without inventing unknown counts", async ({ page }) => {
   const trends = [
     { id: 301, title: "Популярный фототренд", uses_count: 7 },

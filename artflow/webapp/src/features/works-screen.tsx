@@ -59,8 +59,8 @@ function WorkTile({ task, model, en, onOpen }: { task: GenerationTask; model?: M
   return <button type="button" className="ux2-work-tile apix-focus-ring" onClick={() => onOpen(task)} aria-label={`${title} — ${status}`}>
     <span className="ux2-work-preview">
       {media && !broken ? (/\.(mp4|webm|mov)(\?|$)/i.test(media)
-        ? <video src={media} muted playsInline preload="none" onError={() => setBroken(true)} />
-        : <img src={media} alt="" loading="lazy" onError={() => setBroken(true)} />)
+        ? <video key={media} data-apix-preview-src={media} muted playsInline preload="none" onError={() => setBroken(true)} />
+        : <img key={media} src={media} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />)
         : <Icon size={32} aria-hidden="true" />}
       <span className="ux2-work-status" data-status={task.status === "failed" ? "failed" : done(task) ? "done" : "pending"}>
         {running && <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />}{status}

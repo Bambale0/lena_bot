@@ -166,6 +166,7 @@ function TrendCard({
 }) {
   const media = safeExternalUrl(trend.preview_url);
   const isVideo = trend.kind === "video";
+  const [failedMedia, setFailedMedia] = useState<string | null>(null);
   const [editingFields, setEditingFields] = useState(false);
   const [userFields, setUserFields] = useState<TrendUserField[]>([]);
   const [savingFields, setSavingFields] = useState(false);
@@ -199,11 +200,11 @@ function TrendCard({
         className={cn("relative block w-full overflow-hidden bg-muted text-left", index % 5 === 0 ? "aspect-[3/4]" : "aspect-[4/5]")}
         onClick={() => openTrendRunner(trend)}
       >
-        {media ? (
+        {media && failedMedia !== media ? (
           isVideo ? (
-            <video src={media} muted playsInline preload="metadata" className="size-full object-cover" />
+            <video key={media} data-apix-preview-src={media} muted playsInline preload="none" className="size-full object-cover" onError={() => setFailedMedia(media)} />
           ) : (
-            <img src={media} alt="" loading="lazy" className="size-full object-cover" />
+            <img key={media} src={media} alt="" loading="lazy" decoding="async" className="size-full object-cover" onError={() => setFailedMedia(media)} />
           )
         ) : (
           <div className="grid size-full place-items-center text-muted-foreground">{isVideo ? <Film /> : <ImageIcon />}</div>
@@ -551,6 +552,7 @@ function LiveTrendMedia({ trend }: { trend: TrendItem }) {
   useEffect(() => {
     const node = frame.current;
     if (!node || trend.kind !== "video" || !src || failed) return;
+    if (typeof IntersectionObserver !== "function") { setVisible(true); return; }
     const observer = new IntersectionObserver(([entry]) => setVisible(Boolean(entry?.isIntersecting)), { root: null, threshold: 0.05 });
     observer.observe(node);
     return () => observer.disconnect();
@@ -563,7 +565,7 @@ function LiveTrendMedia({ trend }: { trend: TrendItem }) {
   }, [reduced, visible]);
   if (!src || failed) return <span ref={frame} className="trend-live-fallback"><SparklesFallback kind={trend.kind} /></span>;
   if (trend.kind === "video") return <span ref={frame} className="trend-live-media">{visible ? <video ref={video} src={src} muted loop playsInline preload="metadata" onError={() => setFailed(true)} /> : null}</span>;
-  return <span ref={frame} className="trend-live-media"><img src={src} alt="" loading="lazy" onError={() => setFailed(true)} /></span>;
+  return <span ref={frame} className="trend-live-media"><img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} /></span>;
 }
 
 function SparklesFallback({ kind }: { kind: TrendKind }) {
