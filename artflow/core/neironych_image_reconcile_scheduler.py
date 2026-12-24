@@ -11,11 +11,19 @@ import logging
 from sqlalchemy import cast, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 
-from api import neironych_image_adapter
+from api import neironych_gpt_image, neironych_image_adapter
 from api.nexus_image_adapter import NEXUS_IMAGE_MODEL_MAP
 from core.config import settings
 from core.neironych_nano3_contract import MULTI_IMAGE_MODELS
-from core.provider_routing import GPT_IMAGE_MODELS, NANO_PRO_MODELS, SEEDREAM_5_MODELS
+from core.provider_routing import (
+    GPT_IMAGE_MODELS,
+    NANO_2_MODEL,
+    NANO_21_MODEL,
+    NANO_PRO_MODEL,
+    NANO_PRO_MODELS,
+    SEEDREAM_5_MODEL,
+    SEEDREAM_5_MODELS,
+)
 from db import repository as repo
 from db.models import Generation, GenerationStatus, GenerationType
 from db.session import AsyncSessionLocal
@@ -116,6 +124,19 @@ async def reconcile_neironych_images_once(stop: asyncio.Event | None = None) -> 
     return checked
 
 
+def _supplier_review_expected_model(model: str) -> str | None:
+    """Use the submitted model's canonical transport identity, not a global allowlist."""
+    if model in neironych_gpt_image.MODELS:
+        return neironych_gpt_image.MODELS[model]
+    if model in NANO_PRO_MODELS:
+        return NANO_PRO_MODEL
+    if model in SEEDREAM_5_MODELS:
+        return SEEDREAM_5_MODEL
+    if model in MULTI_IMAGE_MODELS or model in {NANO_2_MODEL, NANO_21_MODEL}:
+        return model
+    return None
+
+
 async def reconcile_refunded_neironych_images_once(stop: asyncio.Event | None = None) -> int:
     """Read supplier outcomes after customer 5xx refunds; never retry a paid POST."""
     global _review_last_id
@@ -123,7 +144,7 @@ async def reconcile_refunded_neironych_images_once(stop: asyncio.Event | None = 
         cast(Generation.input_params, JSONB),
         repo.IMAGE_REFUND_PROVIDER_REVIEW_KEY, "state",
     )
-    query = select(Generation.id, Generation.task_id).where(
+    query = select(Generation.id, Generation.task_id, Generation.model).where(
         Generation.gen_type == GenerationType.image,
         Generation.status == GenerationStatus.failed,
         Generation.task_id.like("%neironych-image:%"),
@@ -143,15 +164,22 @@ async def reconcile_refunded_neironych_images_once(stop: asyncio.Event | None = 
             )).all()
         await session.rollback()
         checked = 0
-        for gen_id, task_id in rows:
+        for gen_id, task_id, model in rows:
             if stop is not None and stop.is_set():
                 break
             _review_last_id = gen_id
             request_id = neironych_image_adapter.decode_task_id(task_id)
             if not request_id:
                 continue
+            expected_model = _supplier_review_expected_model(model)
+            if expected_model is None:
+                logger.warning("Refunded image supplier review has unsupported model gen=%s", gen_id)
+                checked += 1
+                continue
             try:
-                state = await neironych_image_adapter.fetch_nano_banana21_status(request_id)
+                state = await neironych_image_adapter.fetch_nano_banana21_status(
+                    request_id, expected_model=expected_model,
+                )
                 provider_state = state["status"]
                 if provider_state not in {"completed", "failed", "timeout", "cancelled"}:
                     checked += 1
