@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.dialects import postgresql
@@ -159,13 +160,23 @@ async def test_image_supplier_review_queue_is_admin_only():
 
 
 @pytest.mark.asyncio
-async def test_refunded_neironych_image_poll_records_late_supplier_result(monkeypatch):
+@pytest.mark.parametrize(("model", "expected_model"), [
+    ("nano-banana-2.1", "nano-banana-2.1"),
+    ("nano-banana-2", "nano-banana-2"),
+    ("nano-banana-3", "nano-banana-3"),
+    ("muse-image-2", "muse-image-2"),
+    ("nano-banana-pro-vip", "nano-banana-pro"),
+    ("seedream/5-pro-image-to-image", "seedream-5.0-pro"),
+    ("gpt-image-2-vip", "gpt-image-2"),
+    ("gpt-image-2.5-sunburst", "gpt-image-2.5-sunburst"),
+])
+async def test_refunded_neironych_image_poll_records_late_supplier_result(monkeypatch, model, expected_model):
     from core import neironych_image_reconcile_scheduler as scheduler
 
     request_id = "32929649-2aa4-4736-90e1-d5dc568dcb39"
     task_id = neironych_image_adapter.encode_task_id(request_id)
     session = SimpleNamespace(
-        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(89, task_id)])),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(89, task_id, model)])),
         rollback=AsyncMock(),
     )
     class Context:
@@ -183,11 +194,56 @@ async def test_refunded_neironych_image_poll_records_late_supplier_result(monkey
     monkeypatch.setattr(scheduler, "send_admin_alert_once", alert, raising=False)
 
     assert await scheduler.reconcile_refunded_neironych_images_once() == 1
-    fetch.assert_awaited_once_with(request_id)
+    fetch.assert_awaited_once_with(request_id, expected_model=expected_model)
     assert record.await_args.kwargs == {
         "provider": "neironych", "provider_task_id": task_id, "succeeded": True,
     }
     alert.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["muse-image-2", "nano-banana-3"])
+@pytest.mark.parametrize("matches", [True, False])
+async def test_refunded_review_reads_exact_model_without_paid_request(monkeypatch, model, matches):
+    from core import neironych_image_reconcile_scheduler as scheduler
+
+    request_id = "32929649-2aa4-4736-90e1-d5dc568dcb39"
+    task_id = neironych_image_adapter.encode_task_id(request_id)
+    async def execute(query):
+        values = {"id": 89, "task_id": task_id, "model": model}
+        return SimpleNamespace(all=lambda: [tuple(values[col.key] for col in query.selected_columns)])
+
+    session = SimpleNamespace(execute=execute, rollback=AsyncMock())
+    class Context:
+        async def __aenter__(self):
+            return session
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    seen = []
+    def respond(request):
+        seen.append(request)
+        return httpx.Response(200, json={
+            "model_slug": model if matches else "nano-banana-2.1",
+            "status": "completed",
+            "result_url": "https://example.test/result.jpg",
+        })
+    original = httpx.AsyncClient
+    monkeypatch.setattr(neironych_image_adapter.httpx, "AsyncClient",
+                        lambda **kw: original(transport=httpx.MockTransport(respond), **kw))
+    monkeypatch.setattr(neironych_image_adapter.settings, "NEIRONYCH_API_BASE_URL", "https://provider.test")
+    monkeypatch.setattr(neironych_image_adapter.settings, "NEIRONYCH_API_KEY", "test-key")
+    monkeypatch.setattr(scheduler, "AsyncSessionLocal", Context)
+    monkeypatch.setattr(scheduler, "_review_last_id", 0)
+    record = AsyncMock(return_value=True)
+    monkeypatch.setattr(scheduler.repo, "record_late_image_provider_outcome", record)
+    assert await scheduler.reconcile_refunded_neironych_images_once() == 1
+    assert len(seen) == 1 and seen[0].method == "GET"
+    assert seen[0].url.path.endswith(f"by-client-request-id/{request_id}")
+    if matches:
+        record.assert_awaited_once_with(session, 89, provider="neironych", provider_task_id=task_id, succeeded=True)
+    else:
+        record.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -221,10 +277,10 @@ async def test_refunded_neironych_review_defers_gateway_outage_and_revisits(monk
     second_task = neironych_image_adapter.encode_task_id(second)
     session = SimpleNamespace(
         execute=AsyncMock(side_effect=[
-            SimpleNamespace(all=lambda: [(89, first_task), (90, second_task)]),
-            SimpleNamespace(all=lambda: [(90, second_task)]),
+            SimpleNamespace(all=lambda: [(89, first_task, "muse-image-2"), (90, second_task, "nano-banana-3")]),
+            SimpleNamespace(all=lambda: [(90, second_task, "nano-banana-3")]),
             SimpleNamespace(all=lambda: []),
-            SimpleNamespace(all=lambda: [(89, first_task)]),
+            SimpleNamespace(all=lambda: [(89, first_task, "muse-image-2")]),
         ]),
         rollback=AsyncMock(),
     )
@@ -250,17 +306,19 @@ async def test_refunded_neironych_review_defers_gateway_outage_and_revisits(monk
     monkeypatch.setattr(scheduler.repo, "record_late_image_provider_outcome", record)
 
     assert await scheduler.reconcile_refunded_neironych_images_once() == 1
-    fetch.assert_awaited_once_with(first)
+    fetch.assert_awaited_once_with(first, expected_model="muse-image-2")
     record.assert_not_awaited()
     assert scheduler._review_last_id == 89
 
     assert await scheduler.reconcile_refunded_neironych_images_once() == 1
     assert fetch.await_args.args == (second,)
+    assert fetch.await_args.kwargs == {"expected_model": "nano-banana-3"}
     assert record.await_args.args == (session, 90)
     assert record.await_args.kwargs["succeeded"] is True
 
     assert await scheduler.reconcile_refunded_neironych_images_once() == 1
     assert fetch.await_args.args == (first,)
+    assert fetch.await_args.kwargs == {"expected_model": "muse-image-2"}
     assert record.await_args.args == (session, 89)
     assert record.await_args.kwargs["succeeded"] is False
     assert record.await_count == 2
