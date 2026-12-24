@@ -1455,7 +1455,7 @@ async def test_gen_share_labels_video_posts() -> None:
     call = SimpleNamespace(
         data="gen:share:77",
         answer=AsyncMock(),
-        message=SimpleNamespace(answer=AsyncMock()),
+        message=SimpleNamespace(answer=AsyncMock(), chat=SimpleNamespace(type="private")),
     )
     session_obj = AsyncMock()
     existing = SimpleNamespace(id=77, user_id=42, source_feed_gen_id=None)
@@ -1478,6 +1478,7 @@ async def test_gen_share_labels_video_posts() -> None:
     text = call.message.answer.await_args.args[0]
     assert "Видео добавлено в ленту" in text
     assert "Фото добавлено" not in text
+    assert call.message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == "cs:begin:77"
 
 
 
@@ -1486,7 +1487,7 @@ async def test_gen_share_allows_video_derived_from_other_feed_post() -> None:
     call = SimpleNamespace(
         data="gen:share:78",
         answer=AsyncMock(),
-        message=SimpleNamespace(answer=AsyncMock()),
+        message=SimpleNamespace(answer=AsyncMock(), chat=SimpleNamespace(type="private")),
     )
     session_obj = AsyncMock()
     existing = SimpleNamespace(
@@ -1513,6 +1514,66 @@ async def test_gen_share_allows_video_derived_from_other_feed_post() -> None:
 
     repo_stub.share_to_feed.assert_awaited_once_with(session_obj, 78, 42)
     assert "Видео добавлено в ленту" in call.message.answer.await_args.args[0]
+    assert call.message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == "cs:begin:78"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "gen_type", "source", "chat_type", "expect_share"),
+    [
+        ("happywan", GenerationType.video, None, "private", True),
+        ("happywan", GenerationType.video, 12, "private", True),
+        ("nano-banana-pro", GenerationType.image, None, "private", True),
+        ("happywan", GenerationType.video, None, "group", False),
+        ("music", GenerationType.music, None, "private", False),
+    ],
+)
+async def test_publish_success_uses_channel_share_not_repeat_settings(
+    model, gen_type, source, chat_type, expect_share
+) -> None:
+    call = SimpleNamespace(
+        data="gen:share:ok:99",
+        answer=AsyncMock(),
+        message=SimpleNamespace(answer=AsyncMock(), chat=SimpleNamespace(type=chat_type)),
+    )
+    existing = SimpleNamespace(id=99, user_id=42, source_feed_gen_id=source, model=model,
+                               gen_type=gen_type, is_public_feed=False)
+    published = SimpleNamespace(id=99, model=model, gen_type=gen_type, source_feed_gen_id=source)
+    repo_stub = SimpleNamespace(
+        get_generation_by_id=AsyncMock(return_value=existing),
+        share_to_feed=AsyncMock(return_value=published),
+    )
+    bot = AsyncMock()
+    bot.get_me = AsyncMock(return_value=SimpleNamespace(username="TestBot"))
+    session = AsyncMock()
+    with patch("bot.handlers.image_gen.repo", new=repo_stub):
+        await image_gen.cb_gen_share(call, session, SimpleNamespace(id=42, referral_code="REF"), bot)
+    repo_stub.share_to_feed.assert_awaited_once_with(session, 99, 42)
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert all(button.text != "Настроить повторы HappyWan" for button in buttons)
+    assert any(button.callback_data == "cs:begin:99" for button in buttons) is expect_share
+    assert "start=ref_REF__feed_99" in call.message.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_happywan_publish_confirmation_is_still_required() -> None:
+    call = SimpleNamespace(
+        data="gen:share:99",
+        answer=AsyncMock(),
+        message=SimpleNamespace(answer=AsyncMock(), chat=SimpleNamespace(type="private")),
+    )
+    existing = SimpleNamespace(id=99, user_id=42, source_feed_gen_id=None, model="happywan",
+                               gen_type=GenerationType.video, is_public_feed=False)
+    repo_stub = SimpleNamespace(
+        get_generation_by_id=AsyncMock(return_value=existing),
+        share_to_feed=AsyncMock(),
+    )
+    with patch("bot.handlers.image_gen.repo", new=repo_stub):
+        await image_gen.cb_gen_share(call, AsyncMock(), SimpleNamespace(id=42), AsyncMock())
+    repo_stub.share_to_feed.assert_not_awaited()
+    markup = call.message.answer.await_args.kwargs["reply_markup"]
+    assert markup.inline_keyboard[0][0].callback_data == "gen:share:ok:99"
 
 
 @pytest.mark.asyncio
