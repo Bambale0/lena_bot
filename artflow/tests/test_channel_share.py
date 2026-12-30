@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -17,9 +18,13 @@ def test_channel_repeat_markup_is_real_url():
     from bot.handlers.channel_share import repeat_markup
 
     button = repeat_markup("TestBot", 123, "Abc").inline_keyboard[0][0]
-    assert button.url == "https://t.me/TestBot?startapp=remix_123__ref_Abc"
+    assert button.url == "https://t.me/TestBot?start=ref_Abc__feed_123"
     assert button.web_app is None
     assert button.style == "danger"
+    payload = parse_qs(urlsplit(button.url).query)["start"][0]
+    assert len(payload) <= 64
+    target = parse_start_payload(payload)
+    assert (target.ref_code, target.target_kind, target.target_id) == ("Abc", "feed", 123)
 
 
 @pytest.mark.asyncio
@@ -45,7 +50,7 @@ async def test_confirm_never_sends_twice_and_uses_video_geometry(monkeypatch):
     assert bot.send_video.await_count == 1
     kwargs = bot.send_video.await_args.kwargs
     assert kwargs["video"] == "telegram-file" and kwargs["width"] == 720 and kwargs["height"] == 1280
-    assert kwargs["reply_markup"].inline_keyboard[0][0].url.startswith("https://t.me/TestBot?startapp=")
+    assert kwargs["reply_markup"].inline_keyboard[0][0].url.startswith("https://t.me/TestBot?start=")
     assert bot.send_photo.await_count == 0
 
 
@@ -142,5 +147,64 @@ async def test_selected_channel_creates_private_preview_not_channel_post(monkeyp
     assert bot.send_photo.await_args.kwargs["chat_id"] == 77
     assert store.await_args.args[-1]["channel_id"] == -10012
     markup = result.edit_reply_markup.await_args.kwargs["reply_markup"]
-    assert markup.inline_keyboard[0][0].url == "https://t.me/TestBot?startapp=remix_123__ref_Abc"
+    assert markup.inline_keyboard[0][0].url == "https://t.me/TestBot?start=ref_Abc__feed_123"
     assert markup.inline_keyboard[-1][0].callback_data.startswith("cs:send:")
+
+
+@pytest.mark.parametrize("ref", [None, "", "invalid/ref"])
+def test_channel_repeat_markup_preserves_target_without_referral(ref):
+    from bot.handlers.channel_share import repeat_markup
+
+    button = repeat_markup("@TestBot", 123, ref).inline_keyboard[0][0]
+    assert button.url == "https://t.me/TestBot?start=feed_123"
+
+
+@pytest.mark.asyncio
+async def test_channel_repeat_url_routes_to_the_exact_feed_card(monkeypatch):
+    from bot.handlers import feed, start
+    from bot.handlers.channel_share import repeat_markup
+
+    url = repeat_markup("TestBot", 123, "Abc").inline_keyboard[0][0].url
+    payload = parse_qs(urlsplit(url).query)["start"][0]
+    message = SimpleNamespace(text=f"/start {payload}", answer=AsyncMock())
+    session = AsyncMock()
+    state = AsyncMock()
+    db_user = SimpleNamespace(id=77)
+    generation = SimpleNamespace(id=123)
+    monkeypatch.setattr(start.repo, "get_generation_by_id", AsyncMock(return_value=generation))
+    monkeypatch.setattr(start, "repair_generation_primary_result_url", AsyncMock())
+    show = AsyncMock()
+    monkeypatch.setattr(feed, "show_feed_card_by_id", show)
+    await start.cmd_start(message, db_user, state, session)
+    show.assert_awaited_once_with(message=message, session=session, gen_id=123)
+    state.clear.assert_awaited_once()
+    message.answer.assert_not_awaited()
+
+def test_channel_repeat_link_is_within_telegram_payload_limit():
+    from bot.handlers.channel_share import repeat_markup
+
+    ref = "A" * 32
+    generation_id = 10**18 - 1
+    url = repeat_markup("TestBot", generation_id, ref).inline_keyboard[0][0].url
+    payload = parse_qs(urlsplit(url).query)["start"][0]
+    assert len(payload) <= 64
+    target = parse_start_payload(payload)
+    assert (target.ref_code, target.target_kind, target.target_id) == (ref, "feed", generation_id)
+
+
+def test_opened_feed_card_has_repeat_actions_for_the_exact_work():
+    from bot.keyboards.feed import feed_card_kb
+
+    markup = feed_card_kb(123, index=0, has_next=False)
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert any(button.web_app and button.web_app.url.endswith("/app?remix=123") for button in buttons)
+    assert any(button.callback_data == "feed:use:123" for button in buttons)
+
+@pytest.mark.parametrize("ref", ["A__Bc", "A__feed_2", "A__ref_B"])
+def test_channel_repeat_link_keeps_urlsafe_referral_tokens(ref):
+    from bot.handlers.channel_share import repeat_markup
+
+    url = repeat_markup("TestBot", 123, ref).inline_keyboard[0][0].url
+    payload = parse_qs(urlsplit(url).query)["start"][0]
+    target = parse_start_payload(payload)
+    assert (target.ref_code, target.target_kind, target.target_id) == (ref, "feed", 123)

@@ -36,6 +36,7 @@ from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.public_files import local_upload_path_from_url
+from bot.utils.deep_links import build_start_payload
 from bot.utils.feed_media import canonical_generation_result_url
 from bot.utils.telegram_media import local_media_path
 from db import repository as repo
@@ -56,11 +57,16 @@ def repeat_markup(username: str, generation_id: int, referral_code: str | None) 
     if not re.fullmatch(r"[A-Za-z0-9_]{3,32}", name) or not 0 < generation_id < 10**18:
         raise ValueError("Invalid repeat target")
     ref = str(referral_code or "")
-    payload = f"remix_{generation_id}"
-    if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", ref):
-        payload += f"__ref_{ref}"
+    # A bare startapp link only works when Telegram has a Main Mini App
+    # configured. A bot start link reliably routes to the exact public feed
+    # card, whose repeat actions support both the Mini App and the chat.
+    payload = build_start_payload(
+        ref_code=ref if re.fullmatch(r"[A-Za-z0-9_-]{1,32}", ref) else None,
+        target_kind="feed",
+        target_id=generation_id,
+    )
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(text="💫 Повторить ↗", url=f"https://t.me/{name}?startapp={payload}", style="danger"),
+        InlineKeyboardButton(text="💫 Повторить ↗", url=f"https://t.me/{name}?start={payload}", style="danger"),
     ]])
 
 

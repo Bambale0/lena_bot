@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 
@@ -18,6 +19,13 @@ def parse_start_payload(raw: str | None) -> StartPayload:
     payload = (raw or "").strip()
     if not payload:
         return StartPayload(raw="")
+
+    # Referral codes are generated with token_urlsafe, so "__" may be
+    # inside a legitimate code. Parse the canonical compound feed link as
+    # one value before the legacy separator-based parser.
+    feed_link = re.fullmatch(r"ref_([A-Za-z0-9_-]{1,32})__feed_([0-9]{1,18})", payload)
+    if feed_link:
+        return StartPayload(raw=payload, ref_code=feed_link[1], target_kind="feed", target_id=int(feed_link[2]))
 
     ref_code: str | None = None
     target_kind: str | None = None

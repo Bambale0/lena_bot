@@ -51,7 +51,8 @@
 3. Deep link:
    - ссылка вида `https://t.me/<bot>?start=ref_<code>__feed_<generation_id>`;
    - парсится в `parse_start_payload` (`bot/utils/deep_links.py:17`);
-   - `/start` открывает конкретный feed card через `show_feed_card_by_id` (`bot/handlers/start.py:133`).
+   - `/start` открывает конкретный feed card через `show_feed_card_by_id` (`bot/handlers/start.py:133`);
+   - кнопка «Повторить» под публикацией в канале использует тот же `start` deep link: для него не требуется Main Mini App. Из карточки доступен повтор в приложении или текстовом боте. Уже отправленные посты со старым `startapp` URL не обновляются автоматически.
 
 4. После генерации:
    - текущий активный путь использует `image_session_kb` / `after_generation_kb` с callback `gen:share:<id>` и `gen:library:<id>`;
