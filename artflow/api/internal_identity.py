@@ -39,7 +39,8 @@ from db.session import get_session
 router = APIRouter(prefix="/internal/v1", include_in_schema=False)
 SCOPES = {"link": ("/internal/v1/links/challenges",),
           "me:read": ("/internal/v1/me",),
-          "feed:read": ("/internal/v1/feed",)}
+          "feed:read": ("/internal/v1/feed",),
+          "generation:read": ("/internal/v1/generations",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -151,19 +152,29 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(403, "unavailable")
     if any(c in target for c in "\r\n"):
         raise _error(401, "unauthorized")
+    canonical_write = request.method == "POST" and raw in (
+        "/internal/v1/generations/quote", "/internal/v1/generations/admit"
+    )
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > 1024:
+        if len(body) > (65536 if canonical_write else 1024):
             raise _error(413, "body_too_large")
     expected = hmac.new(secret, signing_bytes(request.method, target, key_id, actor, ts, nonce, body), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
         raise _error(401, "unauthorized")
-    if body not in (b"", b"{}"):
+    if raw.startswith("/internal/v1/generations/") and (
+        not settings.APIX_CANONICAL_GENERATION_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if not canonical_write and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
+    if canonical_write:
+        request.state.canonical_body = body
     return int(actor), secret
 
 

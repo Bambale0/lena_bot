@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     ENV: str = "development"
     APIX_WEB_DEV_AUTH: bool = False
     APIX_INTERNAL_LINK_ENABLED: bool = False
+    APIX_CANONICAL_GENERATION_ENABLED: bool = False
+    APIX_CANONICAL_GENERATION_WORKER_ENABLED: bool = False
+    APIX_CANONICAL_GENERATION_MAX_SUBJECTS: list[int] = []  # explicit pilot subjects
     APIX_INTERNAL_MAX_KEYS: dict[str, SecretStr] = {}  # dedicated server HMAC credentials, never bot tokens
     WEB_PUBLIC_URL: str = "https://apixbotai.com"
 
