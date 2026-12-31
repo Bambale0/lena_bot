@@ -7,6 +7,7 @@ fetch media, reserve credits, submit jobs or expose source prompt/references.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, delete, select
@@ -138,8 +139,13 @@ async def set_publication(
     generation_id: int,
     published: bool,
     expected_revision: int,
+    approved_media: Callable[[Generation], bool],
 ) -> PublicationState:
-    """Set feed-only visibility. Preserve both result media and library state."""
+    """Set feed-only visibility; validate approved media on locked owner row.
+
+    The adapter supplies the same local media validator as the works card.
+    Unpublication is permitted even if the media no longer exists.
+    """
     _check_bool(published)
     _check_revision(expected_revision)
     await _require_actor(session, actor_id)
@@ -148,6 +154,8 @@ async def set_publication(
         raise FeedNotFound()
     if published:
         _require_publishable(generation)
+        if not approved_media(generation):
+            raise FeedForbidden()
     revision = await _revision(session, generation.id)
     if generation.is_public_feed is published:
         return PublicationState(generation.id, published, revision)

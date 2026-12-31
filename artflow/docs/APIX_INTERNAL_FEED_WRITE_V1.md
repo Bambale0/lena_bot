@@ -22,7 +22,11 @@ Actor subject is resolved to the linked canonical account in the transaction.
 IDs are canonical generations.id. Errors return detail.code: not_found,
 forbidden, invalid_body, feed_revision_conflict or standard identity auth/rate
 codes. Retransmission needs a fresh HMAC nonce; desired state is idempotent.
-A stale opposite publication state returns conflict. Existing publications'
+A stale opposite publication state returns conflict if the desired publication
+also passes eligibility. Publication true additionally re-validates local result
+media under the locked owner row with the same approved media validator as the
+works card. External, missing, or invalid local media returns forbidden and
+does not change revision; withdrawing is permitted even if media disappeared. Existing publications'
 initial revision is 0; a real visibility change advances it by 1. Unpublishing
 revokes future common revision validation and existing native HappyWan repeat
 grant; media retained; no cancellation or monetary write. Like requires public
