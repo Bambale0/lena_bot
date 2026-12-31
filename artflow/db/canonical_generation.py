@@ -190,7 +190,8 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
 
 
 async def admit_in(
-    session, *, subject: int, quote_id: str, request_key: str, enabled: bool = False
+    session, *, subject: int, quote_id: str, request_key: str, enabled: bool = False,
+    repeat_source_id: int | None = None,
 ):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
@@ -208,6 +209,12 @@ async def admit_in(
         .with_for_update()
     )
     if quote is None or quote.payload_hash != _hash(quote.payload):
+        raise AdmissionError("Quote unavailable")
+    repeat = quote.payload.get("repeat")
+    if "repeat" in quote.payload:
+        if not isinstance(repeat, dict) or type(repeat_source_id) is not int or repeat.get("source_id") != repeat_source_id:
+            raise AdmissionError("Quote unavailable")
+    elif repeat_source_id is not None:
         raise AdmissionError("Quote unavailable")
     fingerprint = _hash(
         {
@@ -233,6 +240,10 @@ async def admit_in(
         raise AdmissionError("Quote already admitted")
     if quote.expires_at <= datetime.now(timezone.utc) or quote.payload.get("revision") != REVISION:
         raise AdmissionError("Quote expired")
+    if repeat is not None:
+        from db.canonical_repeat import validate_repeat_quote
+
+        await validate_repeat_quote(session, quote, repeat)
     cost_id, cost = await _price(session, user.id)
     if cost_id != quote.cost_id or cost != quote.credits:
         raise AdmissionError("Tariff changed; requote")
@@ -247,8 +258,8 @@ async def admit_in(
         aspect_ratio="1:1",
         quality="1K",
         count=1,
-        base_prompt=prompt,
-        prompt_provenance="user_supplied",
+        base_prompt=prompt if repeat is None else None,
+        prompt_provenance="user_supplied" if repeat is None else None,
     )
     session.add(image)
     await session.flush()
@@ -263,7 +274,11 @@ async def admit_in(
         status=GenerationStatus.pending,
         image_session_id=image.id,
         action_type=ImageGenerationAction.initial,
-        input_params=json.dumps({"canonical_surface": "max", "revision": REVISION}),
+        source_feed_gen_id=repeat["source_id"] if repeat is not None else None,
+        input_params=json.dumps({
+            "canonical_surface": "max", "revision": REVISION,
+            **({"hidden_prompt": True, "canonical_repeat": True} if repeat is not None else {}),
+        }),
     )
     session.add(gen)
     await session.flush()
@@ -321,9 +336,32 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
     if not Decimal(str(gen.credits_spent or 0)).is_finite() or gen.credits_spent <= 0:
         return Decimal("0")
     source = await session.get(Generation, gen.source_feed_gen_id)
-    if not source or source.user_id == gen.user_id:
+    if not source:
         return Decimal("0")
-    reward = Decimal(str(settings.FEED_REMIX_REWARD_RUB or 0))
+    canonical = await session.scalar(
+        select(CanonicalQuote)
+        .join(CanonicalAdmission, CanonicalAdmission.quote_id == CanonicalQuote.id)
+        .where(CanonicalAdmission.generation_id == gen.id)
+    )
+    if canonical is not None:
+        repeat = canonical.payload.get("repeat")
+        if (canonical.payload_hash != _hash(canonical.payload) or not isinstance(repeat, dict)
+                or repeat.get("source_id") != source.id
+                or type(repeat.get("source_owner_id")) is not int or repeat["source_owner_id"] <= 0):
+            raise AdmissionError("Canonical repeat attribution changed")
+        source_owner_id = repeat["source_owner_id"]
+        try:
+            reward = Decimal(repeat["reward_rub"])
+            if (not reward.is_finite() or reward < 0 or reward >= Decimal("1000000000000")
+                    or reward != reward.quantize(Decimal(".01"))):
+                raise ValueError
+        except (KeyError, InvalidOperation, ValueError, TypeError):
+            raise AdmissionError("Canonical repeat reward changed") from None
+    else:
+        source_owner_id = source.user_id
+        reward = Decimal(str(settings.FEED_REMIX_REWARD_RUB or 0))
+    if source_owner_id == gen.user_id:
+        return Decimal("0")
     if not reward.is_finite() or reward <= 0:
         return Decimal("0")
     from decimal import ROUND_HALF_UP
@@ -336,7 +374,7 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
         .values(
             generation_id=gen.id,
             source_generation_id=source.id,
-            source_user_id=source.user_id,
+            source_user_id=source_owner_id,
             remixer_user_id=gen.user_id,
             credits_spent=gen.credits_spent,
             amount_rub=float(reward),
@@ -347,7 +385,7 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
     if winner is None:
         return Decimal("0")
     await adjust_balance_in(
-        session, user_id=source.user_id, column=User.referral_balance, delta=reward
+        session, user_id=source_owner_id, column=User.referral_balance, delta=reward
     )
     await session.flush()
     return reward
