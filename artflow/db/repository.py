@@ -2942,6 +2942,7 @@ async def share_to_feed(session: AsyncSession, gen_id: int, user_id: int) -> Gen
             Generation.user_id == user_id,
             Generation.status == GenerationStatus.done,
             Generation.result_url.is_not(None),
+            or_(Generation.input_params.is_(None), ~Generation.input_params.contains('"canonical_private_video_ref": true')),
             or_(
                 Generation.gen_type == GenerationType.video,
                 _own_or_empty_feed_source_clause(user_id),
@@ -3014,6 +3015,7 @@ async def share_to_library(session: AsyncSession, gen_id: int, user_id: int) -> 
             Generation.user_id == user_id,
             Generation.status == GenerationStatus.done,
             Generation.result_url.is_not(None),
+            or_(Generation.input_params.is_(None), ~Generation.input_params.contains('"canonical_private_video_ref": true')),
             _own_or_empty_feed_source_clause(user_id),
         )
         .values(is_prompt_library=True)

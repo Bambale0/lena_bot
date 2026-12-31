@@ -1,4 +1,4 @@
-"""Strict response parser for trusted adapter transport. No network/client implementation.
+"""Strict response parser for trusted adapter transport.
 
 The audited MAX contract and official endpoint docs identify the expected fields.
 The bank fiscal/merchant response contract still requires release verification.
@@ -14,12 +14,16 @@ from db.canonical_payments import (
 )
 
 
+def _rub(value: object) -> bool:
+    return type(value) is str and value in ("RUB", "643") or type(value) is int and value == 643
+
+
 def parse_read(order: Order, data: object) -> BankRead:
     if (not isinstance(data, dict) or data.get("Success") is not True
             or str(data.get("ErrorCode")) != "0" or not isinstance(data.get("TerminalKey"), str)
             or _digest(data["TerminalKey"]) != order.merchant.terminal_hash
             or data.get("OrderId") != order.order_id
-            or data.get("Currency", "RUB") not in ("RUB", "643", 643)
+            or not _rub(data.get("Currency", "RUB"))
             or type(data.get("Amount")) is not int or not isinstance(data.get("Status"), str)):
         raise PaymentConflict("Unverified bank response")
     payment = data.get("PaymentId")
@@ -45,7 +49,7 @@ def parse_recovery(order: Order, data: object) -> BankRead:
     if (not isinstance(data, dict) or data.get("Success") is not True
             or str(data.get("ErrorCode")) != "0" or not isinstance(data.get("TerminalKey"), str)
             or _digest(data["TerminalKey"]) != order.merchant.terminal_hash
-            or data.get("OrderId") != order.order_id):
+            or data.get("OrderId") != order.order_id or not _rub(data.get("Currency", "RUB"))):
         raise PaymentConflict("Unverified bank order")
     payments = data.get("Payments")
     if not isinstance(payments, list) or len(payments) != 1 or not isinstance(payments[0], dict):

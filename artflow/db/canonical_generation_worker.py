@@ -238,6 +238,7 @@ async def _claim(factory, provider, *, reconcile=False):
         query = select(CanonicalSubmissionOutbox).where(
             CanonicalSubmissionOutbox.state.in_(states),
             CanonicalSubmissionOutbox.payload["private_edit"].as_string().is_(None),
+            CanonicalSubmissionOutbox.payload["private_video_ref"].as_string().is_(None),
         )
         if reconcile:
             query = query.where(CanonicalSubmissionOutbox.next_reconcile_at <= now).order_by(
@@ -257,7 +258,7 @@ async def _claim(factory, provider, *, reconcile=False):
             or gen.task_id != "web:canonical-held:" + row.provider_request_id
         ):
             raise AdmissionError("Canonical job ownership lost")
-        if _hash(out.payload) != out.payload_hash or "private_edit" in out.payload:
+        if _hash(out.payload) != out.payload_hash or "private_edit" in out.payload or "private_video_ref" in out.payload:
             raise AdmissionError("Outbox payload changed")
         payload = out.payload["payload"]
         if payload.get("model") != gen.model:

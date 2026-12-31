@@ -752,6 +752,11 @@ async def cb_publish_generation(call: CallbackQuery, session: AsyncSession, db_u
         await call.answer("Этот результат нельзя добавить в библиотеку", show_alert=True)
         return
 
+    from core.canonical_private_edit import generation_has_private_refs
+    if getattr(gen, "gen_type", None) == GenerationType.video and generation_has_private_refs(gen):
+        await call.answer("Этот результат нельзя добавить в библиотеку", show_alert=True)
+        return
+
     # Mirror external URLs to local storage before publishing to feed
     current_result_url = getattr(gen, "result_url", None)
     current_result_urls = getattr(gen, "result_urls", None)
