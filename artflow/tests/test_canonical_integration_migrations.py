@@ -103,6 +103,7 @@ def test_integrated_defaults_and_route_inventory():
     from fastapi import FastAPI
 
     from api.internal_catalog import router as catalog
+    from api.internal_feed_repeat import router as repeat
     from api.internal_feed_write import router as feed_write
     from api.internal_generation_read import router as generation
     from api.internal_identity import SCOPES
@@ -114,7 +115,7 @@ def test_integrated_defaults_and_route_inventory():
     from core.config import settings
 
     app = FastAPI()
-    for router in (identity, generation, feed_write, works, catalog, trends, payment):
+    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat):
         app.include_router(router)
     routes = [(method, route.path) for route in app.routes for method in getattr(route, "methods", [])]
     assert len(routes) == len(set(routes))
@@ -123,6 +124,9 @@ def test_integrated_defaults_and_route_inventory():
         ("GET", "/internal/v1/feed"),
         ("PUT", "/internal/v1/feed/{generation_id}/publication"),
         ("GET", "/internal/v1/feed/{generation_id}/like"),
+        ("GET", "/internal/v1/feed/{source_id}/repeat/availability"),
+        ("POST", "/internal/v1/feed/{source_id}/repeat/quote"),
+        ("POST", "/internal/v1/feed/{source_id}/repeat/admit"),
         ("POST", "/internal/v1/generations/quote"),
         ("POST", "/internal/v1/generations/admit"),
         ("GET", "/internal/v1/works"),
@@ -144,7 +148,7 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_FEED_WRITE_ENABLED", "APIX_CANONICAL_TRENDS_READ_ENABLED",
         "APIX_CANONICAL_PAYMENT_ENABLED", "APIX_CANONICAL_GENERATION_ENABLED",
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
-        "APIX_CANONICAL_WORKS_ENABLED",
+        "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED",
     }
     for name in flags | {"APIX_INTERNAL_LINK_ENABLED"}:
         assert fields[name].default is False and example[name] == "false"
@@ -154,6 +158,8 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
+    assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
+    assert example["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"] == "{}"
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert get_payment_runtime() is None
     from main import app as production_app

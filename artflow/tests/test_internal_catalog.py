@@ -33,6 +33,9 @@ async def test_catalog_active_exact_variant_and_signed_quote_limits(pg, monkeypa
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_WORKER_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101])
+    monkeypatch.setattr(
+        settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {"nano-banana-2": [101, 102]}
+    )
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_KEYS", [])
     app = FastAPI()
     app.include_router(internal_catalog.router)

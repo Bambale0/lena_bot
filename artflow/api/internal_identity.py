@@ -159,6 +159,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     feed_write = request.method == "PUT" and re.fullmatch(
         r"/internal/v1/feed/[1-9][0-9]{0,9}/(?:publication|like)", raw
     ) is not None
+    repeat_write = request.method == "POST" and re.fullmatch(
+        r"/internal/v1/feed/[1-9][0-9]{0,9}/repeat/(?:quote|admit)", raw
+    ) is not None
+    repeat_read = request.method == "GET" and re.fullmatch(
+        r"/internal/v1/feed/[1-9][0-9]{0,9}/repeat/availability", raw
+    ) is not None
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
@@ -202,14 +208,23 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if payment_scope and query:
         raise _error(422, "invalid_body")
+    if (repeat_write or repeat_read) and (
+        not settings.APIX_CANONICAL_REPEAT_ENABLED
+        or not settings.APIX_CANONICAL_GENERATION_ENABLED
+        or not settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
+        or "nano-banana-2" not in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MODEL_SUBJECTS.get("nano-banana-2", ())
+    ):
+        raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
         raise _error(404, "not_found")
-    if not (canonical_write or feed_write or payment_write) and body not in (b"", b"{}"):
+    if not (canonical_write or feed_write or payment_write or repeat_write) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write or feed_write or payment_write:
+    if canonical_write or feed_write or payment_write or repeat_write:
         request.state.canonical_body = body
     return int(actor), secret
 

@@ -278,7 +278,7 @@ async def _generate_images(
     logger.info("Neironych image completed model=%s request_id=%s", payload["model"], request_id)
     return saved_urls
 
-async def fetch_nano_banana21_status(request_id: str, *, expected_model: str | None = None) -> dict[str, Any]:
+async def fetch_nano_banana21_status(request_id: str, *, expected_model: str | None = None, require_exact_receipt: bool = False) -> dict[str, Any]:
     """Read persisted provider status by correlation UUID. A missing record is not a failure."""
     rid = str(uuid.UUID(request_id))
     base = _https_base_url()
@@ -306,6 +306,13 @@ async def fetch_nano_banana21_status(request_id: str, *, expected_model: str | N
             raise ValueError("status response must be an object")
         if body.get("model_slug") not in ({expected_model} if expected_model else {MODEL_NAME, "seedream-5.0-pro", "nano-banana-2", "nano-banana-pro", "gpt-image-2", "gpt-image-2.5-sunburst"}):
             raise ValueError("reconciled generation model mismatch")
+        if require_exact_receipt and (
+            body.get("client_request_id") != rid or body.get("idempotency_key") != rid
+            or body.get("mode") != "images/generations"
+            or str(body.get("resolution") or "").upper() != "1K"
+            or body.get("aspect_ratio") not in (None,"1:1")
+        ):
+            raise ValueError("Original receipt identity/variant mismatch")
         state = str(body.get("status") or "").lower()
         if state not in {
             "completed", "failed", "cancelled", "timeout", "queued",

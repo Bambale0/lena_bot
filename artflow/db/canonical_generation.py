@@ -18,15 +18,15 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from api.image_prompt_limits import validate_image_prompt
-from api.neironych_nano2 import MODEL, build_payload
+from api.neironych_nano2 import MODEL
 from core.config import settings
 from core.model_pricing import image_pricing_keys
-from core.provider_routing import get_nano2_route
 from db.canonical_generation_models import (
     CanonicalAdmission,
     CanonicalQuote,
     CanonicalSubmissionOutbox,
 )
+from db.canonical_photo_registry import CONTRACTS, MAX_PROMPT_BYTES
 from db.models import (
     CreditLedgerEntry,
     FeedRemixPayout,
@@ -41,8 +41,7 @@ from db.models import (
 )
 from db.repository import has_unlimited_image_model
 
-REVISION = "canonical-nb2-text-1k-1to1-v1"
-MAX_PROMPT_BYTES = 16000
+REVISION = CONTRACTS[MODEL].revision
 QUOTE_TTL = timedelta(minutes=5)
 
 
@@ -132,8 +131,11 @@ async def _linked_owner(session, subject):
     return str(row.id), user
 
 
-async def _price(session, user_id, *, lock=True):
-    keys = image_pricing_keys(MODEL, "1K")
+async def _price(session, user_id, *, model=MODEL, lock=True):
+    contract = CONTRACTS.get(model)
+    if contract is None:
+        raise AdmissionError("Unsupported model contract")
+    keys = image_pricing_keys(model, "1K")
     if not keys:
         raise AdmissionError("Unsupported tariff contract")
     # Same ordered active variant→base semantics as TG resolve_image_model_cost.
@@ -151,15 +153,15 @@ async def _price(session, user_id, *, lock=True):
     rows = (await session.scalars(stmt)).all()
     by_key = {row.model_key: row for row in rows}
     cost = next((by_key[key] for key in keys if key in by_key), None)
-    if cost is None or (await get_nano2_route(session)).primary_provider != "neironych":
+    if cost is None or (await contract.route(session)).primary_provider != "neironych":
         raise AdmissionError("Canonical Neironych model unavailable")
     # Pilot is paid only. Never charge someone entitled to free/unlimited use.
-    if await has_unlimited_image_model(session, user_id, MODEL):
+    if await has_unlimited_image_model(session, user_id, model):
         raise AdmissionError("Unlimited image entitlement not supported by pilot")
     return cost.id, _money(cost.credits)
 
 
-async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False):
+async def quote_in(session, *, subject: int, prompt: str, model=MODEL, enabled: bool = False):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
     if not isinstance(prompt, str):
@@ -170,10 +172,18 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
     except UnicodeError:
         raise AdmissionError("Invalid prompt encoding") from None
     prompt = prompt.strip()
-    validate_image_prompt(MODEL, prompt)
-    payload = build_payload(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
-    frozen = {"revision": REVISION, "provider": "neironych", "refs": [], "payload": payload}
-    cost_id, credits = await _price(session, user.id)
+    contract = CONTRACTS.get(model)
+    if contract is None:
+        raise AdmissionError("Unsupported model contract")
+    validate_image_prompt(model, prompt)
+    payload = contract.payload(prompt)
+    frozen = {
+        "revision": contract.revision,
+        "provider": "neironych",
+        "refs": [],
+        "payload": payload,
+    }
+    cost_id, credits = await _price(session, user.id, model=model)
     quote = CanonicalQuote(
         id=str(uuid.uuid4()),
         user_id=user.id,
@@ -190,7 +200,14 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
 
 
 async def admit_in(
-    session, *, subject: int, quote_id: str, request_key: str, enabled: bool = False
+    session,
+    *,
+    subject: int,
+    quote_id: str,
+    request_key: str,
+    permitted_models=None,
+    enabled: bool = False,
+    repeat_source_id: int | None = None,
 ):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
@@ -208,6 +225,14 @@ async def admit_in(
         .with_for_update()
     )
     if quote is None or quote.payload_hash != _hash(quote.payload):
+        raise AdmissionError("Quote unavailable")
+    repeat = quote.payload.get("repeat")
+    if "repeat" in quote.payload:
+        if (not isinstance(repeat, dict) or type(repeat_source_id) is not int
+                or repeat.get("source_id") != repeat_source_id
+                or quote.payload.get("payload", {}).get("model") != MODEL):
+            raise AdmissionError("Quote unavailable")
+    elif repeat_source_id is not None:
         raise AdmissionError("Quote unavailable")
     fingerprint = _hash(
         {
@@ -231,9 +256,25 @@ async def admit_in(
         select(CanonicalAdmission.id).where(CanonicalAdmission.quote_id == quote.id)
     ):
         raise AdmissionError("Quote already admitted")
-    if quote.expires_at <= datetime.now(timezone.utc) or quote.payload.get("revision") != REVISION:
+    model = quote.payload["payload"]["model"]
+    contract = CONTRACTS.get(model)
+    if contract is None or (permitted_models is not None and model not in permitted_models):
+        raise AdmissionError("Model not allowed")
+    if (
+        quote.expires_at <= datetime.now(timezone.utc)
+        or quote.payload.get("revision") != contract.revision
+    ):
         raise AdmissionError("Quote expired")
-    cost_id, cost = await _price(session, user.id)
+    if (
+        quote.payload["payload"] != contract.payload(quote.payload["payload"]["prompt"])
+        or quote.payload.get("refs") != []
+    ):
+        raise AdmissionError("Quote contract changed")
+    if repeat is not None:
+        from db.canonical_repeat import validate_repeat_quote
+
+        await validate_repeat_quote(session, quote, repeat)
+    cost_id, cost = await _price(session, user.id, model=model)
     if cost_id != quote.cost_id or cost != quote.credits:
         raise AdmissionError("Tariff changed; requote")
     balance = await adjust_balance_in(
@@ -242,13 +283,13 @@ async def admit_in(
     prompt = quote.payload["payload"]["prompt"]
     image = ImageSession(
         user_id=user.id,
-        model=MODEL,
+        model=model,
         mode="text",
         aspect_ratio="1:1",
         quality="1K",
         count=1,
-        base_prompt=prompt,
-        prompt_provenance="user_supplied",
+        base_prompt=prompt if repeat is None else None,
+        prompt_provenance="user_supplied" if repeat is None else None,
     )
     session.add(image)
     await session.flush()
@@ -256,14 +297,18 @@ async def admit_in(
     # separate future worker owns this marker; no endpoint calls admission yet.
     gen = Generation(
         user_id=user.id,
-        model=MODEL,
+        model=model,
         gen_type=GenerationType.image,
         prompt=prompt,
         credits_spent=float(cost),
         status=GenerationStatus.pending,
         image_session_id=image.id,
         action_type=ImageGenerationAction.initial,
-        input_params=json.dumps({"canonical_surface": "max", "revision": REVISION}),
+        source_feed_gen_id=repeat["source_id"] if repeat is not None else None,
+        input_params=json.dumps({
+            "canonical_surface": "max", "revision": contract.revision,
+            **({"hidden_prompt": True, "canonical_repeat": True} if repeat is not None else {}),
+        }),
     )
     session.add(gen)
     await session.flush()
@@ -321,9 +366,32 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
     if not Decimal(str(gen.credits_spent or 0)).is_finite() or gen.credits_spent <= 0:
         return Decimal("0")
     source = await session.get(Generation, gen.source_feed_gen_id)
-    if not source or source.user_id == gen.user_id:
+    if not source:
         return Decimal("0")
-    reward = Decimal(str(settings.FEED_REMIX_REWARD_RUB or 0))
+    canonical = await session.scalar(
+        select(CanonicalQuote)
+        .join(CanonicalAdmission, CanonicalAdmission.quote_id == CanonicalQuote.id)
+        .where(CanonicalAdmission.generation_id == gen.id)
+    )
+    if canonical is not None:
+        repeat = canonical.payload.get("repeat")
+        if (canonical.payload_hash != _hash(canonical.payload) or not isinstance(repeat, dict)
+                or repeat.get("source_id") != source.id
+                or type(repeat.get("source_owner_id")) is not int or repeat["source_owner_id"] <= 0):
+            raise AdmissionError("Canonical repeat attribution changed")
+        source_owner_id = repeat["source_owner_id"]
+        try:
+            reward = Decimal(repeat["reward_rub"])
+            if (not reward.is_finite() or reward < 0 or reward >= Decimal("1000000000000")
+                    or reward != reward.quantize(Decimal(".01"))):
+                raise ValueError
+        except (KeyError, InvalidOperation, ValueError, TypeError):
+            raise AdmissionError("Canonical repeat reward changed") from None
+    else:
+        source_owner_id = source.user_id
+        reward = Decimal(str(settings.FEED_REMIX_REWARD_RUB or 0))
+    if source_owner_id == gen.user_id:
+        return Decimal("0")
     if not reward.is_finite() or reward <= 0:
         return Decimal("0")
     from decimal import ROUND_HALF_UP
@@ -336,7 +404,7 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
         .values(
             generation_id=gen.id,
             source_generation_id=source.id,
-            source_user_id=source.user_id,
+            source_user_id=source_owner_id,
             remixer_user_id=gen.user_id,
             credits_spent=gen.credits_spent,
             amount_rub=float(reward),
@@ -347,7 +415,7 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
     if winner is None:
         return Decimal("0")
     await adjust_balance_in(
-        session, user_id=source.user_id, column=User.referral_balance, delta=reward
+        session, user_id=source_owner_id, column=User.referral_balance, delta=reward
     )
     await session.flush()
     return reward

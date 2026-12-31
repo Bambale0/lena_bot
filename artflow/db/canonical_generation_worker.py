@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import hmac
+import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
@@ -11,9 +13,13 @@ from sqlalchemy import select
 
 from api import neironych_image_adapter as transport
 from api import neironych_nano2 as nb2
+from api import neironych_nano3 as nb3
+from api import neironych_nano_pro_runtime as pro
 from api.public_files import local_upload_path_from_url
+from core.config import settings
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
+from db.canonical_photo_registry import CONTRACTS
 from db.models import CreditLedgerEntry, Generation, GenerationStatus, ImageSession, User
 
 
@@ -37,11 +43,37 @@ class Provider(Protocol):
     async def observe(self, claim: Claim) -> Outcome: ...
 
 
-class NeironychNB2:
-    """Existing adapter, explicitly no Nexus/KIE fallback."""
+class NeironychPhotos:
+    """Reviewed direct adapters only. NB2.1 has read-only durable receipt
+    recovery, never a cached-response POST replay."""
 
     def prepare(self, payload, request_id):
-        return nb2.snapshot(payload, request_id)
+        model = payload.get("model")
+        contract = CONTRACTS.get(model)
+        if contract is None or payload != contract.payload(payload.get("prompt")):
+            raise AdmissionError("Unknown or changed canonical photo payload")
+        if model == nb2.MODEL:
+            return nb2.snapshot(payload, request_id)
+        if model == nb3.MODEL:
+            return nb3.snapshot(payload, request_id)
+        if model == pro.MODEL:
+            return pro.snapshot(payload, request_id, model_key=model)
+        if model != transport.MODEL_NAME:
+            raise AdmissionError("Unsupported direct photo adapter")
+        body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        scope = hashlib.sha256(
+            (transport._https_base_url() + "\0" + settings.NEIRONYCH_API_KEY).encode()
+        ).hexdigest()
+        return {
+            "version": 1,
+            "request_id": request_id,
+            "model_key": model,
+            "endpoint": "generations",
+            "body_json": body,
+            "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
+            "credential_scope": scope,
+            "submitted_at": datetime.now(timezone.utc).isoformat(),
+        }
 
     @staticmethod
     def _durable(url):
@@ -50,39 +82,10 @@ class NeironychNB2:
             raise AdmissionError("Canonical result not durably stored")
         return url
 
-    async def submit(self, claim):
-        async def verify_snapshot(request_id, snapshot):
-            if request_id != claim.request_id or any(
-                snapshot[k] != claim.snapshot.get(k)
-                for k in (
-                    "version",
-                    "request_id",
-                    "model_key",
-                    "endpoint",
-                    "body_json",
-                    "body_sha256",
-                    "credential_scope",
-                )
-            ):
-                raise AdmissionError("Provider snapshot changed")
-
-        try:
-            url = await nb2.generate(
-                prompt=claim.payload["prompt"],
-                image_urls=[],
-                aspect_ratio="1:1",
-                quality="1K",
-                request_id=claim.request_id,
-                before_submit=verify_snapshot,
-            )
-            return Outcome("done", self._durable(url))
-        except transport.NeironychImageRejected:
-            return Outcome("failed")
-
-    async def observe(self, claim):
-        expected = nb2.snapshot(claim.payload, claim.request_id)
-        if any(
-            expected[k] != claim.snapshot.get(k)
+    @staticmethod
+    def _matches(expected, saved):
+        return all(
+            expected[k] == saved.get(k)
             for k in (
                 "version",
                 "request_id",
@@ -91,12 +94,75 @@ class NeironychNB2:
                 "body_json",
                 "body_sha256",
             )
-        ) or not hmac.compare_digest(
-            str(claim.snapshot.get("credential_scope", "")), expected["credential_scope"]
-        ):
+        ) and hmac.compare_digest(
+            str(saved.get("credential_scope", "")), expected["credential_scope"]
+        )
+
+    async def submit(self, claim):
+        if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
+            raise AdmissionError("Provider snapshot changed")
+
+        async def verify_snapshot(request_id, snapshot):
+            if request_id != claim.request_id or not self._matches(snapshot, claim.snapshot):
+                raise AdmissionError("Provider snapshot changed")
+
+        try:
+            if claim.payload["model"] == nb2.MODEL:
+                url = await nb2.generate(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    request_id=claim.request_id,
+                    before_submit=verify_snapshot,
+                )
+            elif claim.payload["model"] == nb3.MODEL:
+                urls = await nb3.generate(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    n=1,
+                    request_id=claim.request_id,
+                    before_submit=verify_snapshot,
+                    model_key=nb3.MODEL,
+                )
+                if len(urls) != 1:
+                    raise AdmissionError("Canonical NB3 result count mismatch")
+                url = urls[0]
+            elif claim.payload["model"] == pro.MODEL:
+                url = await pro.generate(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    request_id=claim.request_id,
+                    before_submit=verify_snapshot,
+                    model_key=pro.MODEL,
+                )
+            elif claim.payload["model"] == transport.MODEL_NAME:
+                # The exact request was persisted by the committed claim;
+                # legacy NB2.1 direct adapter has no before_submit hook.
+                url = await transport.generate_nano_banana21_image(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    request_id=claim.request_id,
+                )
+            else:
+                raise AdmissionError("Unsupported direct photo adapter")
+            return Outcome("done", self._durable(url))
+        except transport.NeironychImageRejected:
+            return Outcome("failed")
+
+    async def observe(self, claim):
+        if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             return Outcome("unknown")
+        model = claim.payload["model"]
+        strict = {"require_exact_receipt": True} if model in (nb3.MODEL, pro.MODEL) else {}
         state = await transport.fetch_nano_banana21_status(
-            claim.request_id, expected_model=nb2.MODEL
+            claim.request_id, expected_model=model, **strict
         )
         if state["status"] in {"failed", "cancelled", "timeout"}:
             return Outcome("failed")
@@ -104,11 +170,26 @@ class NeironychNB2:
             return Outcome("unknown")
         if state.get("result_url"):
             url = await transport.mirror_verified_nano_banana21_result(state["result_url"])
-        else:
-            # Exact cached-response recovery only after authenticated completed
-            # receipt, never when submission acceptance remains ambiguous.
+        elif model == nb2.MODEL:
+            # Existing NB2 explicit cached-response recovery only after
+            # authenticated completed receipt.
             url = await nb2.recover_completed(claim.snapshot, claim.request_id)
+        elif model == nb3.MODEL:
+            urls = await nb3.recover_completed(claim.snapshot, claim.request_id, model_key=model)
+            if len(urls) != 1:
+                return Outcome("unknown")
+            url = urls[0]
+        elif model == pro.MODEL:
+            url = await pro.recover_completed(claim.snapshot, claim.request_id, model_key=model)
+        else:
+            # NB2.1's verified supplier receipt exposes durable media by GET.
+            # Missing media is not permission to re-POST.
+            return Outcome("unknown")
         return Outcome("done", self._durable(url))
+
+
+# Preserve the existing internal one-shot test/import seam.
+NeironychNB2 = NeironychPhotos
 
 
 async def _claim(factory, provider, *, reconcile=False):
@@ -137,6 +218,8 @@ async def _claim(factory, provider, *, reconcile=False):
         if _hash(out.payload) != out.payload_hash:
             raise AdmissionError("Outbox payload changed")
         payload = out.payload["payload"]
+        if payload.get("model") != gen.model:
+            raise AdmissionError("Canonical generation model mismatch")
         if not reconcile:
             out.provider_snapshot = provider.prepare(payload, row.provider_request_id)
             out.state = "submitting"
@@ -164,8 +247,6 @@ async def _settle(factory, claim, outcome):
         if outcome.status == "done" and outcome.durable_url:
             gen.status = GenerationStatus.done
             gen.result_url = outcome.durable_url
-            import json
-
             gen.result_urls = json.dumps([outcome.durable_url])
             gen.finished_at = datetime.now(timezone.utc)
             image = await s.get(ImageSession, gen.image_session_id, with_for_update=True)
@@ -218,11 +299,10 @@ async def run_scheduler(stop):
     import asyncio
     import logging
 
-    from core.config import settings
     from db.session import AsyncSessionLocal
 
     log = logging.getLogger(__name__)
-    provider = NeironychNB2()
+    provider = NeironychPhotos()
     while not stop.is_set():
         if not (
             settings.APIX_INTERNAL_LINK_ENABLED
