@@ -348,6 +348,16 @@ async def test_signed_payment_api_end_to_end(sessions, monkeypatch):
         assert await run_read_once(sessions, invoice, adapter) == "paid"
         view = (await api("GET", path)).json()
         assert view["state"] == "paid" and view["checkout_url"] is None
+        # A later active invoice must not hide an older unresolved refund.
+        second_req = {**req, "request_key": "later-fixture-checkout"}
+        second = await api("POST", admit_path, second_req)
+        assert second.status_code == 202
+        adapter.state, adapter.amount = "REFUND_REVIEW", 500
+        assert await run_read_once(sessions, invoice, adapter) == "review"
+        assert (await api("GET", path)).json()["state"] == "review"
+        assert (await api("POST", admit_path, req)).json()["state"] == "review"
+        assert (await api("GET", "/internal/v1/payments/by-request/fixture-checkout")).json()["state"] == "review"
+        assert (await api("GET", "/internal/v1/payments/"+second.json()["invoice_id"])).json()["state"] == "pending"
         monkeypatch.setattr(settings, "APIX_CANONICAL_PAYMENT_ENABLED", False)
         assert (await api("GET", path)).status_code == 404
 
@@ -372,3 +382,109 @@ def test_pure_tbank_parser_no_untrusted_checkout_or_ambiguous_recovery():
             parse_init(order, {**valid, "PaymentURL": url}, checkout_hosts=hosts)
     with pytest.raises(PaymentConflict):
         parse_recovery(order, {**envelope, "Payments": [pay, pay]})
+
+
+@pytest.mark.asyncio
+async def test_payment_preserves_legacy_wallet_precision(sessions):
+    async with sessions.begin() as s:
+        (await s.get(User, 1)).credits = 1.250000001
+    invoice = await _admit(sessions)
+    bank = Fake()
+    await run_init_once(sessions, invoice, bank)
+    assert await run_read_once(sessions, invoice, bank) == "paid"
+    async with sessions() as s:
+        assert Decimal(str((await s.get(User, 1)).credits)) == Decimal("4.583333001")
+    bank.state, bank.amount = "REFUNDED", 0
+    assert await run_read_once(sessions, invoice, bank) == "refunded"
+    async with sessions() as s:
+        assert Decimal(str((await s.get(User, 1)).credits)) == Decimal("1.250000001")
+
+
+@pytest.mark.asyncio
+async def test_referred_capture_and_refund_report_hold_without_ledger(sessions):
+    invoice = await _admit(sessions)
+    bank = Fake()
+    assert await run_init_once(sessions, invoice, bank) == "awaiting"
+    async with sessions.begin() as s:
+        (await s.get(User, 1)).referrer_id = 2
+    assert await run_read_once(sessions, invoice, bank) == "review"
+    bank.state, bank.amount = "REFUND_REVIEW", 500
+    assert await run_read_once(sessions, invoice, bank) == "review"
+    async with sessions() as s:
+        row = await s.get(CanonicalPayment, invoice)
+        assert row.external_id == "42" and row.transaction_id is None and row.refunded_minor == 0
+        assert (await s.scalars(select(CreditLedgerEntry))).all() == []
+        assert (await s.get(User, 1)).credits == 1.25
+    with pytest.raises(PaymentConflict):
+        await _admit(sessions, key="another")
+
+
+@pytest.mark.asyncio
+async def test_old_paid_refund_review_preserves_later_active_invoice(sessions):
+    first = await _admit(sessions)
+    bank = Fake()
+    await run_init_once(sessions, first, bank)
+    assert await run_read_once(sessions, first, bank) == "paid"
+    second = await _admit(sessions, key="second")
+    bank.state, bank.amount = "REFUND_REVIEW", 500
+    assert await asyncio.gather(*[run_read_once(sessions, first, bank) for _ in range(2)]) == ["review", "review"]
+    async with sessions() as s:
+        rows = (await s.scalars(select(CanonicalPaymentNotice).where(
+            CanonicalPaymentNotice.invoice_id == first))).all()
+        assert len(rows) == 1 and rows[0].state == "REFUND_REVIEW" and rows[0].amount_minor == 500
+        assert (await s.get(CanonicalPayment, first)).state == "paid"
+        assert (await s.get(CanonicalPayment, second)).state == "pending"
+        assert len((await s.scalars(select(CreditLedgerEntry))).all()) == 1
+        assert (await s.get(User, 1)).credits == 4.583333
+    with pytest.raises(PaymentConflict, match="review required"):
+        await _admit(sessions, key="third")
+    assert await run_init_once(sessions, second, bank) == "not_claimed"
+    assert bank.init_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_demo_adapter_lost_init_reconciles_original_without_duplicate(sessions):
+    import httpx
+
+    from payments.canonical_tbank_demo import DemoTBankAdapter, ReviewedDemoConfig
+
+    merchant = Merchant("demo-fixture", sha256(b"fixtureDEMO").hexdigest())
+    config = ReviewedDemoConfig(merchant, "fixtureDEMO", "fixture-password",
+                                "https://fixture.invalid/webhook/canonical-tbank",
+                                "usn_income", "none", "service", "Fixture credits",
+                                operator_reviewed=True)
+    async with sessions.begin() as s:
+        row = await admit(s, actor=1001, merchant=merchant, plan_key="fixture",
+                          request_key="lost-fixture", expected_price_minor=1000,
+                          expected_credits=Decimal("3.333333"), receipt_email="fixture@example.test")
+        invoice = row.id
+    calls = []
+
+    async def transport(request):
+        body = json.loads(request.content)
+        assert body["Token"] == make_token(body, config.password)
+        method = request.url.path
+        calls.append(method)
+        envelope = {"Success": True, "ErrorCode": "0", "TerminalKey": config.terminal,
+                    "OrderId": invoice.replace("-", "")}
+        payment = {"PaymentId": "42", "Amount": 1000, "Status": "CONFIRMED"}
+        if method == "/v2/Init":
+            # A separate DB session sees the claim committed before transport.
+            async with sessions() as s:
+                claimed = await s.get(CanonicalPayment, invoice)
+                assert claimed.state == "creating" and claimed.receipt_email is None
+            raise httpx.ReadTimeout("Lost fixture response")
+        if method == "/v2/CheckOrder":
+            return httpx.Response(200, json={**envelope, "Payments": [payment]})
+        assert method == "/v2/GetState" and body["PaymentId"] == "42"
+        return httpx.Response(200, json={**envelope, **payment})
+
+    bank = DemoTBankAdapter(config, transport=httpx.MockTransport(transport))
+    assert await run_init_once(sessions, invoice, bank) == "unknown"
+    assert await run_init_once(sessions, invoice, bank) == "not_claimed"
+    assert await run_read_once(sessions, invoice, bank) == "paid"
+    assert await run_read_once(sessions, invoice, bank) == "paid"
+    assert calls == ["/v2/Init", "/v2/CheckOrder", "/v2/GetState", "/v2/GetState"]
+    async with sessions() as s:
+        assert len((await s.scalars(select(CreditLedgerEntry))).all()) == 1
+        assert (await s.get(User, 1)).credits == 4.583333
