@@ -11,7 +11,7 @@ import binascii
 import io
 import logging
 import uuid
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import urlparse
 
 import httpx
@@ -195,6 +195,7 @@ async def _generate_image(payload: dict[str, Any], *, request_id: str | None, su
 async def _generate_images(
     payload: dict[str, Any], *, request_id: str | None, subdir: str,
     timeout_seconds: float | None = None, strict_count: bool = True,
+    persist_image: Callable[[bytes], str] | None = None,
 ) -> list[str]:
     request_id = str(uuid.UUID(request_id)) if request_id else str(uuid.uuid4())
     base_url = _https_base_url()  # Fail closed before constructing bearer headers.
@@ -268,7 +269,7 @@ async def _generate_images(
             await asyncio.to_thread(_verified_image_bytes, image)
             images.append(image)
         # Validate the entire response before persisting any of its images.
-        saved_urls = [save_public_file(image, subdir=f"generated/{subdir}") for image in images]
+        saved_urls = [persist_image(image) if persist_image else save_public_file(image, subdir=f"generated/{subdir}") for image in images]
     except (ValueError, KeyError, TypeError, IndexError, binascii.Error, OSError) as exc:
         logger.exception("Neironych image response/persistence error request_id=%s", request_id)
         raise NeironychImageError(

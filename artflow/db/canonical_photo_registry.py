@@ -6,15 +6,19 @@ from api import neironych_image_adapter as transport
 from api import neironych_nano2 as nb2
 from api import neironych_nano3 as nb3
 from api import neironych_nano_pro_runtime as pro
+from core.canonical_gpt_storage import available as gpt_storage_available
 from core.config import settings
 from core.neironych_nano3_contract import MULTI_IMAGE_MODELS, MUSE_MODEL
 from core.provider_routing import (
     ProviderRoute,
+    get_gpt2_route,
+    get_gpt25_route,
     get_nano2_route,
     get_nano21_route,
     get_nano_pro_route,
     get_seedream5_route,
 )
+from db import canonical_gpt_adapter as gpt
 from db import canonical_seedream5_adapter as seedream5
 from db import canonical_video_adapter as video
 from db.models import ProviderRoutingSetting
@@ -37,6 +41,8 @@ class Contract:
             return video.VIDEO_ADAPTERS[self.model]().canonical_payload(prompt)
         if self.model == seedream5.MODEL:
             return seedream5.canonical_payload(prompt)
+        if self.model in gpt.MODELS:
+            return gpt.canonical_payload(self.model, prompt)
         params = dict(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
         if self.model == nb2.MODEL:
             return nb2.build_payload(**params)
@@ -49,6 +55,14 @@ class Contract:
         raise ValueError("Unsupported canonical photo contract")
 
     async def route(self, session):
+        if self.model in gpt.MODELS:
+            try:
+                route = await (get_gpt2_route(session) if self.model == gpt.GPT2 else get_gpt25_route(session))
+            except ValueError:
+                return ProviderRoute(self.model, "unavailable", "database")
+            if not settings.NEIRONYCH_API_KEY.strip() or not gpt_storage_available():
+                return ProviderRoute(self.model, "unavailable", route.source)
+            return route
         if self.model == seedream5.MODEL:
             route = await get_seedream5_route(session)
             if not settings.NEIRONYCH_API_KEY.strip():
@@ -106,6 +120,8 @@ CONTRACTS = {
     nb3.MODEL: Contract(nb3.MODEL, "canonical-nb3-text-1k-1to1-v1"),
     MUSE_MODEL: Contract(MUSE_MODEL, "canonical-muse2-text-1k-1to1-v1"),
     seedream5.MODEL: Contract(seedream5.MODEL, seedream5.REVISION, provider_model=seedream5.PROVIDER_MODEL, max_prompt_bytes=20000, max_prompt_chars=5000, quality=seedream5.QUALITY),
+    gpt.GPT2: Contract(gpt.GPT2, gpt.REVISIONS[gpt.GPT2], provider_model=gpt.MODELS[gpt.GPT2], quality=gpt.QUALITY),
+    gpt.SUNBURST: Contract(gpt.SUNBURST, gpt.REVISIONS[gpt.SUNBURST], provider_model=gpt.MODELS[gpt.SUNBURST], quality=gpt.QUALITY),
     pro.MODEL: Contract(pro.MODEL, "canonical-nbpro-text-1k-1to1-v1"),
 }
 
