@@ -33,9 +33,16 @@ class Settings(BaseSettings):
     APIX_INTERNAL_LINK_ENABLED: bool = False
     APIX_CANONICAL_FEED_WRITE_ENABLED: bool = False
     APIX_CANONICAL_TRENDS_READ_ENABLED: bool = False
+    APIX_CANONICAL_PAYMENT_ENABLED: bool = False
+    APIX_CANONICAL_PAYMENT_MAX_SUBJECTS: list[int] = []
     APIX_CANONICAL_GENERATION_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_WORKER_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_MAX_SUBJECTS: list[int] = []  # explicit pilot subjects
+    APIX_CANONICAL_GENERATION_MODEL_KEYS: list[str] = []  # explicit reviewed write models
+    APIX_CANONICAL_CATALOG_ENABLED: bool = False
+    APIX_CANONICAL_CATALOG_MAX_SUBJECTS: list[int] = []
+    APIX_CANONICAL_WORKS_ENABLED: bool = False
+    APIX_CANONICAL_WORKS_MAX_SUBJECTS: list[int] = []
     APIX_INTERNAL_MAX_KEYS: dict[str, SecretStr] = {}  # dedicated server HMAC credentials, never bot tokens
     WEB_PUBLIC_URL: str = "https://apixbotai.com"
 

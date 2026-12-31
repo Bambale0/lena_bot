@@ -1148,6 +1148,18 @@ if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_FEED_WRITE_EN
 if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_GENERATION_ENABLED:
     from api.internal_generation_read import router as canonical_generation_router
     app.include_router(canonical_generation_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_WORKS_ENABLED:
+    from api.internal_works import router as canonical_works_router
+
+    app.include_router(canonical_works_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_CATALOG_ENABLED:
+    from api.internal_catalog import router as canonical_catalog_router
+
+    app.include_router(canonical_catalog_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PAYMENT_ENABLED:
+    from api.internal_payment import router as canonical_payment_router
+
+    app.include_router(canonical_payment_router)
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
 app.include_router(happywan_trend_admin_router)

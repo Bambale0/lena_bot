@@ -88,6 +88,7 @@ def _write_gate():
         settings.APIX_INTERNAL_LINK_ENABLED
         and settings.APIX_CANONICAL_GENERATION_ENABLED
         and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
+        and "nano-banana-2" in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
     ):
         raise _error(503, "canonical_admission_unavailable")
 
@@ -198,6 +199,7 @@ def _job_view(receipt, out, gen):
     )
     return {
         "job_id": receipt.id,
+        "work_id": str(gen.id) if state == "done" and gen.status == GenerationStatus.done else None,
         "status": state,
         "model": gen.model,
         "credits": str(receipt.credits),

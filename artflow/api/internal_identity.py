@@ -41,7 +41,10 @@ SCOPES = {"link": ("/internal/v1/links/challenges",),
           "me:read": ("/internal/v1/me",),
           "feed:read": ("/internal/v1/feed",),
           "trends:read": ("/internal/v1/trends",),
-          "generation:read": ("/internal/v1/generations",)}
+          "generation:read": ("/internal/v1/generations",),
+          "works:read": ("/internal/v1/works",),
+          "catalog:read": ("/internal/v1/catalog",),
+          "payment:pilot": ("/internal/v1/payments",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -159,6 +162,16 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
+    payment_scope = raw.startswith("/internal/v1/payments/")
+    payment_write = request.method == "POST" and raw in (
+        "/internal/v1/payments/quote", "/internal/v1/payments/admit"
+    )
+    if payment_scope and not (
+        payment_write or request.method == "GET" and re.fullmatch(
+            r"/internal/v1/payments/(?:plans|[0-9a-f-]{36}|by-request/[a-zA-Z0-9_-]{1,128})", raw
+        )
+    ):
+        raise _error(403, "unavailable")
     body = b""
     async for chunk in request.stream():
         body += chunk
@@ -172,14 +185,31 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
+    if raw == "/internal/v1/catalog" and (
+        not settings.APIX_CANONICAL_CATALOG_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_CATALOG_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if (raw == "/internal/v1/works" or raw.startswith("/internal/v1/works/")) and (
+        not settings.APIX_CANONICAL_WORKS_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_WORKS_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if payment_scope and (
+        not settings.APIX_CANONICAL_PAYMENT_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_PAYMENT_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if payment_scope and query:
+        raise _error(422, "invalid_body")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
         raise _error(404, "not_found")
-    if not (canonical_write or feed_write) and body not in (b"", b"{}"):
+    if not (canonical_write or feed_write or payment_write) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write or feed_write:
+    if canonical_write or feed_write or payment_write:
         request.state.canonical_body = body
     return int(actor), secret
 
