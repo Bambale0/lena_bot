@@ -70,6 +70,19 @@ def _money(value) -> Decimal:
         raise AdmissionError("Invalid canonical tariff") from None
 
 
+def _receipt_credits(amount, model):
+    # Widening SQL scale must not change existing photo idempotency fingerprints.
+    return format(amount, ".6f" if model == "happywan" else ".3f")
+
+
+def _video_billing(cost_id, credits):
+    from core.happywan_billing import calculate_reserve
+    reserve = calculate_reserve(rate=credits / 4, output_seconds=4)
+    if reserve.credits != credits:
+        raise AdmissionError("Video reserve mismatch")
+    return {"cost_id": cost_id, "rate": str(reserve.rate), "reserved_seconds": str(reserve.billed_seconds), "reserved_credits": str(reserve.credits), "settled": False}
+
+
 def _gate(session, enabled):
     if not enabled or session.get_bind().dialect.name != "postgresql":
         raise AdmissionError("Canonical admission disabled")
@@ -135,6 +148,24 @@ async def _price(session, user_id, *, model=MODEL, lock=True):
     contract = CONTRACTS.get(model)
     if contract is None:
         raise AdmissionError("Unsupported model contract")
+    if contract.kind == "video":
+        from api.happywan_launch import HAPPYWAN_TARIFF_KEYS, validate_happywan_tariffs
+        from core.happywan_billing import calculate_reserve
+        from core.model_pricing import pricing_variant_key
+        stmt = select(ModelCost).where(ModelCost.model_key.in_(HAPPYWAN_TARIFF_KEYS)).order_by(ModelCost.model_key)
+        if lock:
+            stmt = stmt.with_for_update()
+        try:
+            rows = validate_happywan_tariffs(list(await session.scalars(stmt)))
+            if not settings.NEIRONYCH_API_KEY.strip() or (await contract.route(session)).primary_provider != "neironych":
+                raise ValueError("Direct video unavailable")
+            row = rows[pricing_variant_key(model, resolution="480p")]
+            reserve = calculate_reserve(rate=row.credits, output_seconds=4)
+            if reserve.credits >= Decimal("1000000000000") or Decimal(str(float(reserve.credits))) != reserve.credits:
+                raise ValueError("Video tariff too large")
+        except ValueError as exc:
+            raise AdmissionError("Canonical Neironych model unavailable") from exc
+        return row.id, reserve.credits
     keys = image_pricing_keys(model, "1K")
     if not keys:
         raise AdmissionError("Unsupported tariff contract")
@@ -167,7 +198,7 @@ async def quote_in(session, *, subject: int, prompt: str, model=MODEL, enabled: 
     if not isinstance(prompt, str):
         raise AdmissionError("Invalid prompt")
     try:
-        if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
+        if len(prompt.encode("utf-8")) > (60000 if model == "happywan" else MAX_PROMPT_BYTES):
             raise AdmissionError("Canonical prompt too long")
     except UnicodeError:
         raise AdmissionError("Invalid prompt encoding") from None
@@ -175,7 +206,8 @@ async def quote_in(session, *, subject: int, prompt: str, model=MODEL, enabled: 
     contract = CONTRACTS.get(model)
     if contract is None:
         raise AdmissionError("Unsupported model contract")
-    validate_image_prompt(model, prompt)
+    if contract.kind == "image":
+        validate_image_prompt(model, prompt)
     payload = contract.payload(prompt)
     frozen = {
         "revision": contract.revision,
@@ -184,6 +216,8 @@ async def quote_in(session, *, subject: int, prompt: str, model=MODEL, enabled: 
         "payload": payload,
     }
     cost_id, credits = await _price(session, user.id, model=model)
+    if contract.kind == "video":
+        frozen["billing"] = _video_billing(cost_id, credits)
     quote = CanonicalQuote(
         id=str(uuid.uuid4()),
         user_id=user.id,
@@ -238,7 +272,7 @@ async def admit_in(
         {
             "quote_id": quote.id,
             "payload_hash": quote.payload_hash,
-            "credits": str(quote.credits),
+            "credits": _receipt_credits(quote.credits, quote.payload["payload"]["model"]),
             "identity": identity,
         }
     )
@@ -275,38 +309,43 @@ async def admit_in(
 
         await validate_repeat_quote(session, quote, repeat)
     cost_id, cost = await _price(session, user.id, model=model)
+    if contract.kind == "video" and (repeat is not None or quote.payload.get("billing") != _video_billing(cost_id, cost)):
+        raise AdmissionError("Tariff changed; requote")
     if cost_id != quote.cost_id or cost != quote.credits:
         raise AdmissionError("Tariff changed; requote")
     balance = await adjust_balance_in(
         session, user_id=user.id, column=User.credits, delta=-cost, require_nonnegative=True
     )
     prompt = quote.payload["payload"]["prompt"]
-    image = ImageSession(
-        user_id=user.id,
-        model=model,
-        mode="text",
-        aspect_ratio="1:1",
-        quality="1K",
-        count=1,
-        base_prompt=prompt if repeat is None else None,
-        prompt_provenance="user_supplied" if repeat is None else None,
-    )
-    session.add(image)
-    await session.flush()
+    image = None
+    if contract.kind == "image":
+        image = ImageSession(
+            user_id=user.id,
+            model=model,
+            mode="text",
+            aspect_ratio="1:1",
+            quality="1K",
+            count=1,
+            base_prompt=prompt if repeat is None else None,
+            prompt_provenance="user_supplied" if repeat is None else None,
+        )
+        session.add(image)
+        await session.flush()
     # Dedicated marker prevents any accidental legacy provider dispatch. A
     # separate future worker owns this marker; no endpoint calls admission yet.
     gen = Generation(
         user_id=user.id,
         model=model,
-        gen_type=GenerationType.image,
+        gen_type=GenerationType.video if contract.kind == "video" else GenerationType.image,
         prompt=prompt,
         credits_spent=float(cost),
         status=GenerationStatus.pending,
-        image_session_id=image.id,
-        action_type=ImageGenerationAction.initial,
+        image_session_id=image.id if image else None,
+        action_type=ImageGenerationAction.initial if image else None,
         source_feed_gen_id=repeat["source_id"] if repeat is not None else None,
         input_params=json.dumps({
             "canonical_surface": "max", "revision": contract.revision,
+            **({"happywan_billing": quote.payload["billing"], "happywan_recipe": {"model": model, "scenario": "text", "prompt": prompt, "resolution": "480p", "duration": 4, "aspect_ratio": "9:16", "generate_audio": False, "n": 1}} if contract.kind == "video" else {}),
             **({"hidden_prompt": True, "canonical_repeat": True} if repeat is not None else {}),
         }),
     )

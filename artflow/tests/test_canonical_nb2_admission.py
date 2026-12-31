@@ -58,6 +58,7 @@ async def pg():
                 )
                 with Operations.context(MigrationContext.configure(sync_conn)):
                     migration.upgrade()
+                    importlib.import_module("db.migrations.versions.070_canonical_video_precision").upgrade()
 
             await conn.run_sync(install)
         factory = async_sessionmaker(engine, expire_on_commit=False)

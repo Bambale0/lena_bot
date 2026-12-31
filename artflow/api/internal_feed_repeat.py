@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from api.internal_generation_read import AdmitInput, _admission_error, _job_view, _owned, _parse
 from api.internal_identity import _error, authenticated_actor
 from core.config import settings
-from db.canonical_generation import AdmissionError, admit_in
+from db.canonical_generation import AdmissionError, _receipt_credits, admit_in
 from db.canonical_photo_registry import allowed_models
 from db.canonical_repeat import quote_repeat_in, repeat_availability_in
 from db.session import get_session
@@ -61,7 +61,7 @@ async def quote(
         async with session.begin():
             row = await quote_repeat_in(session, subject=principal[0], source_id=source_id,
                                         expected_revision=body.expected_revision, enabled=True)
-            result = {"quote_id": row.id, "model": "nano-banana-2", "credits": str(row.credits),
+            result = {"quote_id": row.id, "model": "nano-banana-2", "credits": _receipt_credits(row.credits, "nano-banana-2"),
                       "expires_at": row.expires_at.isoformat(), "source_id": source_id,
                       "source_revision": body.expected_revision}
         return result

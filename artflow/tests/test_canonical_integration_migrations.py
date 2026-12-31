@@ -22,6 +22,7 @@ REVISIONS = (
     "067_canonical_feed",
     "068_canonical_payments",
     "069_canonical_checkout",
+    "070_canonical_video_precision",
 )
 
 

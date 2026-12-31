@@ -13,6 +13,7 @@ from core.provider_routing import (
     get_nano21_route,
     get_nano_pro_route,
 )
+from db import canonical_video_adapter as video
 from db.models import ProviderRoutingSetting
 
 MAX_PROMPT_BYTES = 16000
@@ -22,8 +23,11 @@ MAX_PROMPT_BYTES = 16000
 class Contract:
     model: str
     revision: str
+    kind: str = "image"
 
     def payload(self, prompt):
+        if self.model == video.HAPPYWAN_MODEL:
+            return video.payload_for(prompt)
         params = dict(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
         if self.model == nb2.MODEL:
             return nb2.build_payload(**params)
@@ -36,6 +40,9 @@ class Contract:
         raise ValueError("Unsupported canonical photo contract")
 
     async def route(self, session):
+        if self.model == video.HAPPYWAN_MODEL:
+            row = await session.get(ProviderRoutingSetting, self.model)
+            return ProviderRoute(self.model, row.primary_provider if row else "neironych", "database" if row else "hardwired")
         if self.model == nb3.MODEL:
             # Existing TG image_service is hardwired to direct Neironych for
             # multi-image models; no alternate route. Refuse contradictory
@@ -57,20 +64,21 @@ class Contract:
         return {
             "model_key": self.model,
             "provider_model": self.model,
-            "kind": "image",
+            "kind": self.kind,
             "contract_revision": self.revision,
             "variants": [
                 {
                     "mode": "text",
-                    "settings": {"quality": "1K", "aspect_ratio": "1:1", "count": 1},
-                    "max_prompt_bytes": MAX_PROMPT_BYTES,
-                    "max_prompt_chars": None,
+                    "settings": dict(video.SETTINGS) if self.kind == "video" else {"quality": "1K", "aspect_ratio": "1:1", "count": 1},
+                    "max_prompt_bytes": 60000 if self.kind == "video" else MAX_PROMPT_BYTES,
+                    "max_prompt_chars": 20000 if self.kind == "video" else None,
                 }
             ],
         }
 
 
 CONTRACTS = {
+    video.HAPPYWAN_MODEL: Contract(video.HAPPYWAN_MODEL, video.REVISION, "video"),
     nb2.MODEL: Contract(nb2.MODEL, "canonical-nb2-text-1k-1to1-v1"),
     transport.MODEL_NAME: Contract(transport.MODEL_NAME, "canonical-nb21-text-1k-1to1-v1"),
     nb3.MODEL: Contract(nb3.MODEL, "canonical-nb3-text-1k-1to1-v1"),

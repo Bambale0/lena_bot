@@ -1,6 +1,7 @@
 """Signed canonical NB2 API. Dedicated feature/worker gates default OFF; no payment routes."""
 
 import json
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.internal_identity import _error, _identity, _media_path, authenticated_actor
 from core.config import settings
-from db.canonical_generation import AdmissionError, admit_in, quote_in
+from db.canonical_generation import AdmissionError, _receipt_credits, admit_in, quote_in
 from db.canonical_generation_models import (
     CanonicalAdmission,
     CanonicalQuote,
@@ -60,6 +61,17 @@ class QuoteInput(BaseModel):
     count: Literal[1]
 
 
+class VideoQuoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: Literal["happywan"]
+    prompt: str
+    resolution: Literal["480p"]
+    duration: Literal[4]
+    aspect_ratio: Literal["9:16"]
+    generate_audio: Literal[False]
+    count: Literal[1]
+
+
 class AdmitInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     quote_id: str
@@ -79,6 +91,10 @@ def _parse(request, schema):
             not isinstance(data, dict) or type(data.get("count")) is not int
         ):
             raise ValueError("Invalid count")
+        if schema is QuoteInput and data.get("model") == "happywan":
+            if type(data.get("duration")) is not int or type(data.get("generate_audio")) is not bool:
+                raise ValueError("Invalid video controls")
+            schema = VideoQuoteInput
         return schema.model_validate(data)
     except (ValueError, ValidationError, AttributeError):
         raise _error(422, "invalid_body") from None
@@ -131,7 +147,7 @@ async def quote(
             result = {
                 "quote_id": row.id,
                 "model": body.model,
-                "credits": str(row.credits),
+                "credits": _receipt_credits(row.credits, body.model),
                 "expires_at": row.expires_at.isoformat(),
             }
         return result
@@ -207,7 +223,8 @@ def _job_view(receipt, out, gen):
         "work_id": str(gen.id) if state == "done" and gen.status == GenerationStatus.done else None,
         "status": state,
         "model": gen.model,
-        "credits": str(receipt.credits),
+        "credits": _receipt_credits(receipt.credits, gen.model),
+        **({"actual_credits": _receipt_credits(Decimal(str(gen.credits_spent)) if state == "done" else Decimal(0), gen.model) if state in ("done", "failed") else None} if gen.gen_type == GenerationType.video else {}),
         "media_path": media,
         "recovery_required": out.state == "unknown",
     }
@@ -223,10 +240,10 @@ async def media(
     if (
         out.state != "done"
         or gen.status != GenerationStatus.done
-        or gen.gen_type != GenerationType.image
+        or gen.gen_type not in (GenerationType.image, GenerationType.video)
     ):
         raise _error(404, "not_found")
-    local = _media_path(gen.result_url, "image")
+    local = _media_path(gen.result_url, gen.gen_type.value)
     if not local:
         raise _error(404, "not_found")
     path, mime = local
