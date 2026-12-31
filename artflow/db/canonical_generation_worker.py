@@ -285,7 +285,7 @@ async def fail_generation_in(s, row, gen, out):
                             entry_type="generation_refund", source_type="generation", source_id=str(gen.id)))
 
 
-async def _settle(factory, claim, outcome):
+async def _settle(factory, claim, outcome, *, private_edit_promote=None):
     async with factory.begin() as s:
         out = await s.get(CanonicalSubmissionOutbox, claim.admission_id, with_for_update=True)
         row = await s.get(CanonicalAdmission, claim.admission_id)
@@ -299,6 +299,38 @@ async def _settle(factory, claim, outcome):
             raise AdmissionError("Canonical receipt changed")
         if gen.status not in (GenerationStatus.pending, GenerationStatus.processing):
             raise AdmissionError("Canonical generation already externally finalized")
+        if private_edit_promote is not None:
+            if out.payload.get("private_edit") is None:
+                raise AdmissionError("Missing private edit contract")
+            snapshot = dict(out.provider_snapshot)
+            initial = {key: value for key, value in snapshot.items() if key != "provider_generation_id"}
+            submitted = {key: value for key, value in claim.snapshot.items() if key != "provider_generation_id"}
+            if initial != submitted:
+                raise AdmissionError("Private edit receipt snapshot changed")
+            observed_id = getattr(outcome, "provider_generation_id", None)
+            if observed_id:
+                if snapshot.get("provider_generation_id") and snapshot["provider_generation_id"] != observed_id:
+                    out.state = "unknown"
+                    return out.state
+                snapshot["provider_generation_id"] = observed_id
+                out.provider_snapshot = snapshot
+            if outcome.status in ("done", "failed"):
+                proof = getattr(outcome, "proof", None)
+                if (not observed_id or not isinstance(proof, dict)
+                        or proof.get("generation_id") != observed_id
+                        or proof.get("request_fingerprint") != snapshot["request_hash"]
+                        or proof.get("status") != ("completed" if outcome.status == "done" else "failed")):
+                    out.state = "unknown"
+                    return out.state
+                if outcome.status == "done":
+                    try:
+                        result_url = private_edit_promote(claim, outcome)
+                    except (ValueError, OSError, TypeError, KeyError):
+                        out.state = "unknown"
+                        return out.state
+                    outcome = Outcome("done", result_url)
+                snapshot["receipt_proof"] = proof
+                out.provider_snapshot = snapshot
         if gen.gen_type == GenerationType.video:
             observed_id = getattr(outcome, "provider_id", None)
             if observed_id:

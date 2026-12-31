@@ -5,7 +5,7 @@ import hashlib
 import json
 
 PRIVATE_REFS_MARKER = "canonical_private_refs"
-EDIT_REVISION = "canonical-nb2-private-edit-1k-1to1-v1"
+EDIT_REVISION = "canonical-nb2-private-edit-1k-1to1-receipt-v1"
 MODEL = "nano-banana-2"
 MIME_EXTENSIONS = {
     "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp",
@@ -50,8 +50,8 @@ def exact_multipart_snapshot(payload, refs, request_id):
     body_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     digest = files_digest(refs)
     return {
-        "version": 1, "request_id": request_id, "model_key": MODEL, "endpoint": "edits",
+        "version": 2, "receipt_version": "v1", "request_id": request_id, "model_key": MODEL, "endpoint": "edits",
         "body_json": body_json, "files_digest": digest,
-        "request_hash": hashlib.sha256(("images/edits\n" + body_json + digest).encode()).hexdigest(),
+        "request_hash": hashlib.sha256(("images/edits\n" + body_json + digest + "\nprivate-edit-receipt:v1").encode()).hexdigest(),
         "refs": refs,
     }
