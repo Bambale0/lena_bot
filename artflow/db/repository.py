@@ -224,7 +224,11 @@ class PromoRedeemResult:
 
 # ─── User ────────────────────────────────────────────────────────────────────
 
-async def get_user_by_tg_id(session: AsyncSession, tg_id: int) -> User | None:
+async def get_user_by_tg_id(session: AsyncSession, tg_id: int | None) -> User | None:
+    # A missing platform identity is not an account lookup key. SQLAlchemy
+    # would interpret None as IS NULL once MAX-only accounts exist.
+    if tg_id is None:
+        return None
     result = await session.execute(select(User).where(User.tg_id == tg_id))
     return result.scalar_one_or_none()
 
@@ -300,6 +304,8 @@ async def create_user(
     referrer_l3: User | None = None,
     language: str = "ru",
 ) -> User:
+    if tg_id is None:
+        raise ValueError("Telegram identity is required")
     user = User(
         tg_id=tg_id,
         username=username,
@@ -554,11 +560,15 @@ async def bind_user_telegram(
     full_name: str | None = None,
     photo_url: str | None = None,
 ) -> User | None:
+    # This legacy web↔Telegram linker never creates/claims a future MAX-only
+    # canonical account. Such a conflict requires its own verified migration.
+    if tg_id is None:
+        return None
     tg_is_free = ~select(User.id).where(User.tg_id == tg_id, User.id != user_id).exists()
     try:
         result = await session.execute(
             update(User)
-            .where(User.id == user_id)
+            .where(User.id == user_id, User.tg_id.is_not(None))
             .where(or_(User.tg_id == tg_id, tg_is_free))
             .values(
                 tg_id=tg_id,
@@ -993,7 +1003,7 @@ async def count_users(session: AsyncSession) -> float:
 
 
 async def get_all_user_ids(session: AsyncSession) -> list[int]:
-    result = await session.execute(select(User.tg_id).where(User.is_banned.is_(False)))
+    result = await session.execute(select(User.tg_id).where(User.is_banned.is_(False), User.tg_id > 0))
     return list(result.scalars().all())
 
 
@@ -1159,7 +1169,9 @@ async def get_all_referral_bindings(
     ]
 
 
-async def ban_user(session: AsyncSession, tg_id: int) -> bool:
+async def ban_user(session: AsyncSession, tg_id: int | None) -> bool:
+    if tg_id is None:
+        return False
     result = await session.execute(
         update(User).where(User.tg_id == tg_id).values(is_banned=True).returning(User.id)
     )
@@ -1167,7 +1179,9 @@ async def ban_user(session: AsyncSession, tg_id: int) -> bool:
     return result.scalar_one_or_none() is not None
 
 
-async def unban_user(session: AsyncSession, tg_id: int) -> bool:
+async def unban_user(session: AsyncSession, tg_id: int | None) -> bool:
+    if tg_id is None:
+        return False
     result = await session.execute(
         update(User).where(User.tg_id == tg_id).values(is_banned=False).returning(User.id)
     )

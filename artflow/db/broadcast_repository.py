@@ -83,7 +83,7 @@ async def count_non_telegram_users(
     now = now or datetime.now(timezone.utc)
     statement = select(func.count()).select_from(User).where(
         User.is_banned.is_(False),
-        User.tg_id <= 0,
+        or_(User.tg_id <= 0, User.tg_id.is_(None)),
         *_segment_conditions(segment, now=now),
     )
     result = await session.execute(statement)
