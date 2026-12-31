@@ -40,6 +40,7 @@ router = APIRouter(prefix="/internal/v1", include_in_schema=False)
 SCOPES = {"link": ("/internal/v1/links/challenges",),
           "me:read": ("/internal/v1/me",),
           "feed:read": ("/internal/v1/feed",),
+          "trends:read": ("/internal/v1/trends",),
           "generation:read": ("/internal/v1/generations",)}
 ACTIVE = ("pending_tg", "pending_max")
 
