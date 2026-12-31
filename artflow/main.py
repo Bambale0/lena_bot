@@ -1137,6 +1137,10 @@ UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount(settings.STATIC_UPLOAD_URL_PATH, UploadStaticFiles(directory=str(UPLOAD_ROOT)), name="static_upload")
 logging.getLogger("uvicorn.access").addFilter(HideInternalIdentityAccessLog())
 app.include_router(internal_identity_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_TRENDS_READ_ENABLED:
+    from api.internal_trends_read import router as canonical_trends_router
+
+    app.include_router(canonical_trends_router)
 if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
     from api.internal_feed_write import router as canonical_feed_router
 

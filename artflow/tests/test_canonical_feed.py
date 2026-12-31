@@ -35,7 +35,9 @@ from db.models import (
     InternalRateBucket,
     InternalRequestNonce,
     PlatformIdentity,
+    TrendCategory,
     User,
+    UserPrompt,
 )
 
 
@@ -59,6 +61,7 @@ async def sessions():
                 User.__table__, ImageSession.__table__, Generation.__table__,
                 FeedEngagement.__table__, HappyWanFeedRevision.__table__,
                 PlatformIdentity.__table__, InternalRateBucket.__table__, InternalRequestNonce.__table__,
+                TrendCategory.__table__, UserPrompt.__table__,
             ]))
             migration = importlib.import_module("db.migrations.versions.067_canonical_feed")
             def upgrade(sync):
@@ -366,3 +369,102 @@ async def test_stale_legacy_publish_still_performs_real_visibility_transition(se
         assert await require_public_revision(s, actor_id=2, generation_id=10, expected_revision=3) == 3
         gen = await s.get(Generation, 10)
         assert gen.is_prompt_library is False
+
+
+@pytest.mark.asyncio
+async def test_signed_public_trends_visibility_and_revocable_preview(sessions, monkeypatch, tmp_path):
+    import base64
+    import hashlib
+    import hmac
+    import time
+
+    import httpx
+    from fastapi import FastAPI
+    from pydantic import SecretStr
+
+    from api.internal_identity import signing_bytes
+    from api.internal_trends_read import router
+    from core.config import settings
+    from db.models import PromptCategory, PromptStatus
+    from db.session import get_session
+
+    origin = "https://fixture.example"
+    preview_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII=")
+    (tmp_path / "preview.png").write_bytes(preview_bytes)
+    monkeypatch.setattr("api.public_files.UPLOAD_ROOT", tmp_path)
+    monkeypatch.setattr("api.internal_identity.UPLOAD_ROOT", tmp_path)
+    monkeypatch.setattr(settings, "WEB_PUBLIC_URL", origin)
+    monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_BASE_URL", origin)
+    monkeypatch.setattr(settings, "STATIC_UPLOAD_URL_PATH", "/static/upload")
+    monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_URL_PATH", "/static/upload")
+    async with sessions.begin() as s:
+        s.add_all([TrendCategory(id=1, key="visible", title="Visible", sort_order=1, is_visible=True),
+                   TrendCategory(id=2, key="hidden", title="Hidden", sort_order=2, is_visible=False)])
+        await s.flush()
+        common = dict(author_id=1, title="Public title", description="Public description",
+                      category=PromptCategory.other, prompt_text="PRIVATE PROMPT AND REFERENCE", model="private-provider",
+                      trend_user_fields=[{"private": "secret-reference"}], tags=["trend", "private-parameter"],
+                      status=PromptStatus.approved, is_public=True, trend_category_id=1)
+        s.add_all([
+            UserPrompt(id=100, **common, preview_url=origin+"/static/upload/preview.png"),
+            UserPrompt(id=101, **{**common, "trend_category_id": None, "tags": ["trend", "trend-category:visible"]},
+                       preview_url="https://provider.example/private-preview?token=secret"),
+            UserPrompt(id=102, **{**common, "trend_category_id": 2}),
+            UserPrompt(id=103, **{**common, "status": PromptStatus.pending}),
+            UserPrompt(id=104, **{**common, "is_public": False}),
+            UserPrompt(id=105, **{**common, "tags": ["not-a-trend"]}),
+            UserPrompt(id=106, **{**common, "trend_category_id": None,
+                                 "tags": ["trend", "trend-category:hidden", "trend-category:visible"]}),
+        ])
+
+    app = FastAPI()
+    app.include_router(router)
+
+    async def get_test_session():
+        async with sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = get_test_session
+    secret = b"fixture-trend-secret-only-not-production"
+    monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", True)
+    monkeypatch.setattr(settings, "APIX_CANONICAL_TRENDS_READ_ENABLED", False)
+    monkeypatch.setattr(settings, "APIX_INTERNAL_MAX_KEYS", {"fixture": SecretStr(secret.decode())})
+    prefix = "/internal/v1/trends"
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://fixture") as client:
+        async def send(path, actor=10004):
+            timestamp, nonce = str(int(time.time())), uuid4().hex
+            signature = hmac.new(secret, signing_bytes("GET", path, "fixture", str(actor), timestamp,
+                                                       nonce, b""), hashlib.sha256).hexdigest()
+            return await client.get(path, headers={
+                "x-apix-key-id": "fixture", "x-apix-actor": str(actor), "x-apix-timestamp": timestamp,
+                "x-apix-nonce": nonce, "x-apix-signature": signature,
+            })
+        assert (await send(prefix)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_TRENDS_READ_ENABLED", True)
+        assert (await client.get(prefix)).status_code == 401
+        assert (await send(prefix, actor=10003)).status_code == 403
+        first = await send(prefix+"?limit=1")
+        assert first.status_code == 200 and len(first.json()["items"]) == 1
+        cursor = first.json()["next_cursor"]
+        second = await send(prefix+"?limit=1&cursor="+cursor)
+        ids = {first.json()["items"][0]["id"], second.json()["items"][0]["id"]}
+        assert ids == {"100", "101"} and second.json()["next_cursor"] is None
+        assert (await send(prefix+"?cursor="+cursor+"x")).status_code == 422
+        for response in (first, second):
+            assert not any(x in response.text for x in ("PRIVATE", "secret", "private-provider", "provider.example", "prompt_text", "private-parameter"))
+        for prompt_id in (102, 103, 104, 105, 106):
+            assert (await send(prefix+f"/{prompt_id}")).status_code == 404
+            assert (await send(prefix+f"/{prompt_id}/preview")).status_code == 404
+        detail = await send(prefix+"/100", actor=10001)
+        assert detail.json()["preview"] == {"path": prefix+"/100/preview", "type": "image"}
+        assert detail.json()["can_run"] is False
+        assert (await send(prefix+"/101")).json()["preview"] is None
+        assert (await send(prefix+"/101/preview")).status_code == 404
+        media = await send(prefix+"/100/preview")
+        assert media.content == preview_bytes
+        assert media.headers["cache-control"] == "private, no-store"
+        async with sessions.begin() as s:
+            await s.execute(update(TrendCategory).where(TrendCategory.id == 1).values(is_visible=False))
+        assert (await send(prefix+"/100")).status_code == 404
+        assert (await send(prefix+"/100/preview")).status_code == 404
+        assert (await send(prefix)).json()["items"] == []

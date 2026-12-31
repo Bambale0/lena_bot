@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     APIX_WEB_DEV_AUTH: bool = False
     APIX_INTERNAL_LINK_ENABLED: bool = False
     APIX_CANONICAL_FEED_WRITE_ENABLED: bool = False
+    APIX_CANONICAL_TRENDS_READ_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_WORKER_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_MAX_SUBJECTS: list[int] = []  # explicit pilot subjects
