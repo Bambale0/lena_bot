@@ -1229,8 +1229,21 @@ async def _launch_session_generation(
     launching_text: str,
     queued_text: str,
 ) -> bool:
+    from core.canonical_private_edit import PRIVATE_REFS_MARKER, generation_has_private_refs
+
+    if getattr(image_session, "prompt_provenance", None) == PRIVATE_REFS_MARKER:
+        await source_message.answer("Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")
+        return False
     # Resolve permission from the authenticated actor and actual source row.
     requested_source = await repo.get_generation_by_id(session, source_feed_gen_id) if source_feed_gen_id else None
+    if requested_source is not None and getattr(requested_source, "user_id", None) == db_user.id and generation_has_private_refs(requested_source):
+        await source_message.answer("Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")
+        return False
+    if parent_generation_id and parent_generation_id != source_feed_gen_id:
+        previous_private = await repo.get_generation_by_id(session, parent_generation_id)
+        if previous_private is not None and getattr(previous_private, "user_id", None) == db_user.id and generation_has_private_refs(previous_private):
+            await source_message.answer("Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")
+            return False
     own_recipe = (
         requested_source is not None and getattr(requested_source, "id", None) == source_feed_gen_id
         and owned_generation_prompt_is_visible(requested_source, db_user.id)
