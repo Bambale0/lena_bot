@@ -1,4 +1,4 @@
-"""One owned image, fake-only receipt, no external HTTP or provider uploader."""
+"""One owned image preparation. Paid quote/admit remain synthetic only."""
 
 from __future__ import annotations
 
@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from api.happywan_contract import build_happywan_payload
 from core.config import settings
 from core.neironych_seedance_contract import build_seedance_payload
+from core.neironych_video_ref_prepare import NeironychImagePreparation, PreparationRejected
 from db.canonical_generation import (
     QUOTE_TTL,
     AdmissionError,
@@ -39,7 +40,7 @@ ANY_REFERENCE = re.compile(r"(?i)(?:@(?:image|video|audio)\b|(?:image|video|audi
 
 
 class PreparationAdapter(Protocol):
-    """Injected synthetic port; prepare once, observe receipt only after ambiguity."""
+    """Prepare once, observe receipt only after ambiguity."""
 
     async def prepare(self, preparation_id: str, descriptor: dict, model: str, file): ...
     async def observe(self, preparation_id: str, descriptor: dict, model: str): ...
@@ -54,6 +55,73 @@ class VideoRefStorage:
     def __post_init__(self):
         if self.ttl < ACTIVE_MINIMUM + QUOTE_TTL or self.ttl > timedelta(hours=24):
             raise ValueError("Invalid preparation TTL")
+        if self.real:
+            from api.public_files import UPLOAD_ROOT
+
+            root = self.adapter.vault.root.resolve()
+            for other in (UPLOAD_ROOT.resolve(), self.storage.media_runtime.storage.root.resolve()):
+                if root.is_relative_to(other) or other.is_relative_to(root):
+                    raise ValueError("Dedicated private read ticket root required")
+
+    @property
+    def real(self):
+        return isinstance(self.adapter, NeironychImagePreparation)
+
+    @property
+    def scope(self):
+        return self.adapter.scope if self.real else "fake-v1"
+
+
+SCOPE_FIELD = "_preparation_scope"
+OWNER_FIELD = "_owner_binding"
+
+
+def row_scope(row):
+    return row.descriptor.get(SCOPE_FIELD, "fake-v1")
+
+
+def media_descriptor(row):
+    return {k: v for k, v in row.descriptor.items() if k not in {SCOPE_FIELD, OWNER_FIELD}}
+
+
+def adapter_descriptor(row):
+    descriptor = media_descriptor(row)
+    if row_scope(row) != "fake-v1":
+        binding = _hash(
+            {"identity_id": row.identity_id, "user_id": row.user_id, "media_id": row.media_id}
+        )
+        if row.descriptor.get(OWNER_FIELD) != binding:
+            raise AdmissionError("Preparation unavailable")
+        descriptor["owner_binding"] = binding
+    return descriptor
+
+
+def require_scope(runtime, row):
+    if row_scope(row) != runtime.scope:
+        raise AdmissionError("Preparation unavailable")
+
+
+def real_scope_allowed(runtime, subject):
+    if not runtime.real:
+        return True
+    adapter = runtime.adapter
+    return (
+        settings.APIX_CANONICAL_VIDEO_REF_REAL_PREP_ENABLED
+        and subject in settings.APIX_CANONICAL_VIDEO_REF_REAL_PREP_MAX_SUBJECTS
+        and set(settings.APIX_CANONICAL_VIDEO_REF_STORAGE_HOSTS) == adapter.hosts
+        and settings.APIX_CANONICAL_VIDEO_REF_TICKET_DIR == str(adapter.vault.root)
+        and settings.APIX_CANONICAL_VIDEO_REF_MAX_BYTES == adapter.max_bytes
+        and settings.APIX_CANONICAL_VIDEO_REF_TTL_SECONDS == int(runtime.ttl.total_seconds())
+        and adapter.scope
+        == adapter.config_scope(
+            settings.NEIRONYCH_API_BASE_URL.rstrip("/"),
+            settings.NEIRONYCH_API_KEY,
+            settings.APIX_CANONICAL_VIDEO_REF_STORAGE_HOSTS,
+            settings.APIX_CANONICAL_VIDEO_REF_TICKET_DIR,
+            settings.APIX_CANONICAL_VIDEO_REF_MAX_BYTES,
+            adapter.vault.identity,
+        )
+    )
 
 
 def may_start(subject, model):
@@ -126,7 +194,19 @@ def checked_proof(row, proof):
     return proof
 
 
-def view(row):
+def verified_proof(runtime, row, proof):
+    require_scope(runtime, row)
+    if runtime.real:
+        try:
+            return runtime.adapter.verify_receipt(
+                row.id, adapter_descriptor(row), row.model, proof, row.created_at
+            )
+        except (PreparationRejected, OSError, ValueError):
+            raise AdmissionError("Preparation unavailable") from None
+    return checked_proof(row, proof)
+
+
+def view(row, runtime=None):
     state = row.state
     if row.expires_at <= now() + ACTIVE_MINIMUM and state in (
         "pending",
@@ -135,6 +215,13 @@ def view(row):
         "prepared",
     ):
         state = "expired"
+    if runtime is not None:
+        require_scope(runtime, row)
+        if runtime.real and state == "prepared":
+            try:
+                verified_proof(runtime, row, row.proof)
+            except AdmissionError:
+                row.state = state = "failed"
     return {
         "preparation_id": row.id,
         "model": row.model,
@@ -165,7 +252,11 @@ async def owned_in(session, *, subject, preparation_id=None, request_key=None):
 
 async def prepare_in(session, runtime, *, subject, model, media_id, request_key):
     identity, user = await _linked_owner(session, subject)
-    if model not in MODELS or not TOKEN.fullmatch(request_key):
+    if (
+        model not in MODELS
+        or not TOKEN.fullmatch(request_key)
+        or not real_scope_allowed(runtime, subject)
+    ):
         raise AdmissionError("Invalid preparation")
     prior = await session.scalar(
         select(VideoRefPreparation).where(
@@ -174,7 +265,12 @@ async def prepare_in(session, runtime, *, subject, model, media_id, request_key)
         )
     )
     if prior:
-        if prior.user_id != user.id or prior.model != model or prior.media_id != media_id:
+        if (
+            prior.user_id != user.id
+            or prior.model != model
+            or prior.media_id != media_id
+            or row_scope(prior) != runtime.scope
+        ):
             raise AdmissionError("Preparation conflict")
         return prior
     # A new key may not silently replace an ambiguous or prepared transfer.
@@ -196,6 +292,13 @@ async def prepare_in(session, runtime, *, subject, model, media_id, request_key)
     refs = await verify_refs_in(
         session, runtime.storage, subject=subject, user_id=user.id, media_ids=[media_id]
     )
+    descriptor = refs[0]
+    if runtime.real:
+        descriptor = {
+            **descriptor,
+            SCOPE_FIELD: runtime.scope,
+            OWNER_FIELD: _hash({"identity_id": identity, "user_id": user.id, "media_id": media_id}),
+        }
     row = VideoRefPreparation(
         id=str(uuid.uuid4()),
         identity_id=identity,
@@ -203,7 +306,7 @@ async def prepare_in(session, runtime, *, subject, model, media_id, request_key)
         model=model,
         media_id=media_id,
         request_key=request_key,
-        descriptor=refs[0],
+        descriptor=descriptor,
         state="pending",
         expires_at=now() + runtime.ttl,
     )
@@ -212,8 +315,10 @@ async def prepare_in(session, runtime, *, subject, model, media_id, request_key)
     return row
 
 
-async def cancel_in(session, *, subject, preparation_id):
+async def cancel_in(session, *, subject, preparation_id, runtime=None):
     row = await owned_in(session, subject=subject, preparation_id=preparation_id)
+    if runtime is not None:
+        require_scope(runtime, row)
     if row.used_quote_id is not None:
         raise AdmissionError("Preparation conflict")
     if row.state not in ("failed", "expired"):
@@ -226,9 +331,15 @@ async def _claim_preparation(factory, runtime, *, reconcile=False):
     # Lock identity then preparation, same order as API. Claim persists before I/O.
     async with factory.begin() as s:
         states = ("preparing", "held") if reconcile else ("pending",)
+        scope_column = VideoRefPreparation.descriptor[SCOPE_FIELD].as_string()
+        scope_filter = (
+            scope_column == runtime.scope
+            if runtime.real
+            else or_(scope_column.is_(None), scope_column == runtime.scope)
+        )
         candidate = await s.scalar(
             select(VideoRefPreparation)
-            .where(VideoRefPreparation.state.in_(states))
+            .where(VideoRefPreparation.state.in_(states), scope_filter)
             .order_by(VideoRefPreparation.created_at, VideoRefPreparation.id)
             .limit(1)
         )
@@ -244,7 +355,11 @@ async def _claim_preparation(factory, runtime, *, reconcile=False):
             await s.refresh(row)
         except AdmissionError:
             return None
-        if row.state not in states:
+        if (
+            row.state not in states
+            or row_scope(row) != runtime.scope
+            or not real_scope_allowed(runtime, identity.subject)
+        ):
             return None
         if not reconcile and not may_start(identity.subject, row.model):
             row.state = "failed"
@@ -260,13 +375,13 @@ async def _claim_preparation(factory, runtime, *, reconcile=False):
                 user_id=row.user_id,
                 media_ids=[row.media_id],
             )
-            if refs != [row.descriptor]:
+            if refs != [media_descriptor(row)]:
                 raise AdmissionError("Preparation unavailable")
         except AdmissionError:
             row.state = "failed"
             return None
         row.state = "held" if reconcile else "preparing"
-        return row.id, row.user_id, row.descriptor, row.model
+        return row.id, row.user_id, adapter_descriptor(row), row.model
 
 
 async def run_preparation_once(factory, runtime, *, enabled=False, reconcile=False):
@@ -277,6 +392,7 @@ async def run_preparation_once(factory, runtime, *, enabled=False, reconcile=Fal
         return "idle"
     prep_id, user_id, descriptor, model = claim
     proof = None
+    rejected = False
     try:
         if reconcile:
             proof = await runtime.adapter.observe(prep_id, descriptor, model)
@@ -289,20 +405,24 @@ async def run_preparation_once(factory, runtime, *, enabled=False, reconcile=Fal
             )
             with file:
                 proof = await runtime.adapter.prepare(prep_id, descriptor, model, file)
+    except PreparationRejected:
+        rejected = True
     except Exception:
         # No retry of prepare, not even after an uncertain ticket/PUT.
         pass
     async with factory.begin() as s:
         row = await s.get(VideoRefPreparation, prep_id, with_for_update=True)
-        if row.state not in ("preparing", "held"):
+        if row.state not in ("preparing", "held") or row_scope(row) != runtime.scope:
             return row.state
         if row.expires_at <= now() + ACTIVE_MINIMUM:
             row.state = "expired"
+        elif rejected:
+            row.state = "failed"
         elif proof is None:
             row.state = "held"
         else:
             try:
-                row.proof = checked_proof(row, proof)
+                row.proof = verified_proof(runtime, row, proof)
                 row.expires_at = min(
                     row.expires_at, datetime.fromisoformat(row.proof["expires_at"])
                 )
@@ -352,6 +472,9 @@ def wire_payload(model, prompt, url):
 
 
 async def _validate_prepared(session, runtime, *, subject, row, model, media_id, allow_used=None):
+    if runtime.real:
+        raise AdmissionError("Preparation unavailable")
+    require_scope(runtime, row)
     if row.model != model or row.media_id != media_id:
         raise AdmissionError("Preparation unavailable")
     if row.state == "expired" or row.expires_at <= now() + ACTIVE_MINIMUM:
@@ -373,6 +496,8 @@ async def quote_ref_in(
     session, runtime, *, subject, model, media_id, preparation_id, prompt, enabled=False
 ):
     _gate(session, enabled)
+    if runtime.real:
+        raise AdmissionError("Preparation unavailable")
     row = await owned_in(session, subject=subject, preparation_id=preparation_id)
     proof = await _validate_prepared(
         session, runtime, subject=subject, row=row, model=model, media_id=media_id
@@ -411,6 +536,8 @@ async def quote_ref_in(
 
 
 async def validate_ref_quote(session, runtime, quote, *, subject, user_id, worker=False):
+    if runtime.real:
+        raise AdmissionError("Preparation unavailable")
     marker = quote.payload.get(MARKER)
     if (
         not isinstance(marker, dict)

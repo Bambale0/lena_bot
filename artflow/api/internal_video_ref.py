@@ -1,4 +1,4 @@
-"""Signed narrow one-image reference API, explicitly synthetic runtime only."""
+"""Signed narrow one-image reference API; real runtime is preparation-only."""
 
 from typing import Annotated, Literal
 
@@ -12,7 +12,15 @@ from api.public_files import UPLOAD_ROOT
 from core.config import settings
 from db.canonical_generation import AdmissionError, admit_in
 from db.canonical_photo_registry import allowed_models
-from db.canonical_video_ref import MODELS, cancel_in, owned_in, prepare_in, quote_ref_in, view
+from db.canonical_video_ref import (
+    MODELS,
+    cancel_in,
+    owned_in,
+    prepare_in,
+    quote_ref_in,
+    real_scope_allowed,
+    view,
+)
 from db.canonical_video_ref_worker import VideoRefRuntime
 from db.session import get_session
 
@@ -48,7 +56,7 @@ class EmptyInput(BaseModel):
 
 
 def get_video_ref_runtime() -> VideoRefRuntime | None:
-    return None  # No constructor or worker schedule for real storage or provider.
+    return None  # No auto-wiring; explicit private prep-only factory is separate.
 
 
 def _runtime(runtime: VideoRefRuntime | None = Depends(get_video_ref_runtime)):
@@ -61,7 +69,7 @@ def _runtime(runtime: VideoRefRuntime | None = Depends(get_video_ref_runtime)):
     return runtime
 
 
-def _gate(actor, model=None):
+def _gate(actor, model=None, runtime=None):
     if not (
         settings.APIX_INTERNAL_LINK_ENABLED
         and settings.APIX_CANONICAL_VIDEO_REF_ENABLED
@@ -72,6 +80,7 @@ def _gate(actor, model=None):
         and actor in settings.APIX_CANONICAL_MEDIA_MAX_SUBJECTS
         and actor in settings.APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS
         and (model is None or model in allowed_models(actor))
+        and (runtime is None or real_scope_allowed(runtime.storage, actor))
     ):
         raise _error(404, "not_found")
 
@@ -94,7 +103,7 @@ async def prepare(
     session: AsyncSession = Depends(get_session),
 ):
     body = _parse(request, PrepareInput)
-    _gate(principal[0], body.model)
+    _gate(principal[0], body.model, runtime)
     try:
         async with session.begin():
             return view(
@@ -105,19 +114,20 @@ async def prepare(
                     model=body.model,
                     media_id=body.media_id,
                     request_key=body.request_key,
-                )
+                ),
+                runtime.storage,
             )
     except AdmissionError as exc:
         raise _safe_error(exc) from None
 
 
-async def _read(session, actor, **keys):
-    _gate(actor)
+async def _read(session, actor, runtime, **keys):
+    _gate(actor, runtime=runtime)
     try:
         async with session.begin():
             row = await owned_in(session, subject=actor, **keys)
-            _gate(actor, row.model)
-            return view(row)
+            _gate(actor, row.model, runtime)
+            return view(row, runtime.storage)
     except AdmissionError as exc:
         raise _safe_error(exc) from None
 
@@ -129,7 +139,7 @@ async def by_request(
     runtime=Depends(_runtime),
     session: AsyncSession = Depends(get_session),
 ):
-    return await _read(session, principal[0], request_key=request_key)
+    return await _read(session, principal[0], runtime, request_key=request_key)
 
 
 @router.get("/preparations/{preparation_id}")
@@ -139,7 +149,7 @@ async def get_preparation(
     runtime=Depends(_runtime),
     session: AsyncSession = Depends(get_session),
 ):
-    return await _read(session, principal[0], preparation_id=preparation_id)
+    return await _read(session, principal[0], runtime, preparation_id=preparation_id)
 
 
 @router.post("/preparations/{preparation_id}/cancel")
@@ -150,13 +160,18 @@ async def cancel(
     runtime=Depends(_runtime),
     session: AsyncSession = Depends(get_session),
 ):
-    _gate(principal[0])
+    _gate(principal[0], runtime=runtime)
     _parse(request, EmptyInput)
     try:
         async with session.begin():
-            row = await cancel_in(session, subject=principal[0], preparation_id=preparation_id)
-            _gate(principal[0], row.model)
-            return view(row)
+            row = await cancel_in(
+                session,
+                subject=principal[0],
+                preparation_id=preparation_id,
+                runtime=runtime.storage,
+            )
+            _gate(principal[0], row.model, runtime)
+            return view(row, runtime.storage)
     except AdmissionError as exc:
         raise _safe_error(exc) from None
 
@@ -169,7 +184,9 @@ async def quote(
     session: AsyncSession = Depends(get_session),
 ):
     body = _parse(request, RefQuoteInput)
-    _gate(principal[0], body.model)
+    _gate(principal[0], body.model, runtime)
+    if runtime.storage.real:
+        raise _error(503, "canonical_video_ref_unavailable")
     if body.generate_audio:
         raise _error(422, "invalid_body")
     try:
@@ -205,7 +222,9 @@ async def admit(
     runtime=Depends(_runtime),
     session: AsyncSession = Depends(get_session),
 ):
-    _gate(principal[0])
+    _gate(principal[0], runtime=runtime)
+    if runtime.storage.real:
+        raise _error(503, "canonical_video_ref_unavailable")
     body = _parse(request, AdmitInput)
     try:
         async with session.begin():

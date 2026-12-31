@@ -1016,8 +1016,17 @@ async def lifespan(app: FastAPI):
         from db.canonical_generation_worker import run_scheduler
         canonical_task = asyncio.create_task(run_scheduler(canonical_stop))
 
+    edit_task = None
+    edit_stop = asyncio.Event()
+    if settings.APIX_CANONICAL_PHOTO_EDIT_LIVE_RECEIPT_ENABLED:
+        from api.canonical_photo_edit_runtime import start_edit_scheduler
+        edit_task = start_edit_scheduler(edit_stop)
+
     yield
 
+    edit_stop.set()
+    if edit_task is not None:
+        await edit_task
     canonical_stop.set()
     if canonical_task is not None:
         await canonical_task

@@ -30,7 +30,7 @@ async def test_exact_multipart_plan_preserves_duplicate_slots():
         expected.update(len(descriptor).to_bytes(8, "big") + descriptor)
     assert snapshot["files_digest"] == expected.hexdigest()
     assert snapshot["request_hash"] == hashlib.sha256(
-        ("images/edits\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + expected.hexdigest()).encode()
+        ("images/edits\n" + json.dumps(body, sort_keys=True, separators=(",", ":")) + expected.hexdigest() + "\nprivate-edit-receipt:v1").encode()
     ).hexdigest()
     assert files_digest(list(reversed(refs))) != snapshot["files_digest"]
 

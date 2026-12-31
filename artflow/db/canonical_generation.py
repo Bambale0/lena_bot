@@ -267,6 +267,8 @@ async def admit_in(
     video_ref_runtime=None,
 ):
     _gate(session, enabled)
+    if video_ref_runtime is not None and video_ref_runtime.real:
+        raise AdmissionError("Preparation unavailable")
     identity, user = await _linked_owner(session, subject)
     if not isinstance(request_key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", request_key):
         raise AdmissionError("Invalid idempotency key")

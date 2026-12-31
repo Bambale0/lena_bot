@@ -181,7 +181,9 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
         "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
         "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED",
+        "APIX_CANONICAL_PHOTO_EDIT_LIVE_RECEIPT_ENABLED",
         "APIX_CANONICAL_VIDEO_REF_ENABLED", "APIX_CANONICAL_VIDEO_REF_WORKER_ENABLED",
+        "APIX_CANONICAL_VIDEO_REF_REAL_PREP_ENABLED",
         "APIX_CANONICAL_REGISTRATION_ENABLED", "APIX_CANONICAL_ACCOUNT_MODE_ENABLED",
         "APIX_CANONICAL_MEDIA_VIDEO_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED",
     }
@@ -192,7 +194,8 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS",
         "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS", "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS",
-        "APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS",
+        "APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS", "APIX_CANONICAL_VIDEO_REF_REAL_PREP_MAX_SUBJECTS",
+        "APIX_CANONICAL_VIDEO_REF_STORAGE_HOSTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
@@ -200,7 +203,7 @@ def test_integrated_defaults_and_route_inventory():
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert fields["APIX_CANONICAL_GPT_CANDIDATE_DIR"].default == ""
     assert example["APIX_CANONICAL_GPT_CANDIDATE_DIR"] == ""
-    for key in ("APIX_CANONICAL_MEDIA_PRIVATE_ROOT", "APIX_CANONICAL_MEDIA_LIMITS"):
+    for key in ("APIX_CANONICAL_MEDIA_PRIVATE_ROOT", "APIX_CANONICAL_MEDIA_LIMITS", "APIX_CANONICAL_PHOTO_EDIT_RECEIPT_VERSION", "APIX_CANONICAL_PHOTO_EDIT_MAX_TOTAL_REF_BYTES"):
         assert fields[key].default == "" and example[key] == ""
     for key in fields:
         if key.startswith("APIX_CANONICAL_PAYMENT_DEMO_") and key not in flags and key != "APIX_CANONICAL_PAYMENT_DEMO_PLAN_KEYS":
@@ -221,6 +224,7 @@ def test_integrated_defaults_and_route_inventory():
     assert get_media_runtime() is None
     assert get_edit_runtime() is None
     assert get_video_ref_runtime() is None
+    assert fields["APIX_CANONICAL_VIDEO_REF_TICKET_DIR"].default=="" and example["APIX_CANONICAL_VIDEO_REF_TICKET_DIR"]==""
     from main import app as production_app
 
     native_routes = [(method, route.path) for route in production_app.routes
