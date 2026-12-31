@@ -29,7 +29,7 @@ class CanonicalQuote(Base):
     )
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     payload_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    credits: Mapped[Decimal] = mapped_column(Numeric(16, 3), nullable=False)
+    credits: Mapped[Decimal] = mapped_column(Numeric(19, 6), nullable=False)
     cost_id: Mapped[int] = mapped_column(Integer, ForeignKey("model_costs.id"), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
@@ -53,7 +53,7 @@ class CanonicalAdmission(Base):
     generation_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("generations.id"), nullable=False, unique=True
     )
-    credits: Mapped[Decimal] = mapped_column(Numeric(16, 3), nullable=False)
+    credits: Mapped[Decimal] = mapped_column(Numeric(19, 6), nullable=False)
     provider_request_id: Mapped[str] = mapped_column(String(36), nullable=False, unique=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
