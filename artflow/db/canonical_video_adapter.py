@@ -1,4 +1,4 @@
-"""One direct HappyWan async POST, then authenticated exact-receipt GETs only."""
+"""Reviewed direct async video POST, then authenticated exact-receipt GETs only."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from api.neironych_seedance import (
 from api.wan30_neironych_transport import post_wan30_neironych
 from api.wan30_settlement import probe_wan30_output_seconds
 from core.config import settings
+from core.neironych_seedance_contract import build_seedance_payload
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,9 @@ class VideoOutcome:
 
 SETTINGS = {"resolution": "480p", "duration": 4, "aspect_ratio": "9:16", "generate_audio": False, "count": 1}
 REVISION = "canonical-happywan-text-480p-4s-9to16-silent-v1"
+SEEDANCE_MODEL = "bytedance/seedance-2-5"
+SEEDANCE_PROVIDER_MODEL = "seedance-2.5"
+SEEDANCE_REVISION = "canonical-seedance25-text-480p-4s-9to16-silent-v1"
 
 
 def payload_for(prompt: str) -> dict:
@@ -45,21 +49,53 @@ def payload_for(prompt: str) -> dict:
     })
 
 
+def seedance_payload_for(prompt: str) -> dict:
+    # Store canonical product key in outbox; only wire adapter swaps provider ID.
+    body = build_seedance_payload(model=SEEDANCE_PROVIDER_MODEL, mode="text", prompt=prompt, duration=4, resolution="480p", aspect_ratio="9:16", extra={"generate_audio": False})
+    return {**body, "model": SEEDANCE_MODEL}
+
+
 def _body(payload):
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 class NeironychHappyWan:
+    model_key = HAPPYWAN_MODEL
+    provider_model = HAPPYWAN_MODEL
+
+    def canonical_payload(self, prompt):
+        return payload_for(prompt)
+
+    def wire_payload(self, payload):
+        return payload
+
+    async def _post(self, client, http, claim, verify):
+        return await post_wan30_neironych(
+            client=http, api_key=settings.NEIRONYCH_API_KEY, payload=self.wire_payload(claim.payload),
+            idempotency_key=claim.request_id, client_request_id=claim.request_id, before_submit=verify,
+        )
+
+    def may_submit(self):
+        return True
+
+    def valid_usage(self, billed):
+        # HappyWan supplier persists exact decimal usage; integer is also permitted.
+        from core.happywan_billing import calculate_reserve, settle_reserve
+        if not isinstance(billed, (str, int)) or isinstance(billed, bool) or Decimal(str(billed)) < 2:
+            return False
+        settle_reserve(calculate_reserve(rate=1, output_seconds=4), provider_billed_seconds=billed)
+        return True
+
     def prepare(self, payload, request_id):
-        if payload != payload_for(payload.get("prompt")):
-            raise ValueError("Invalid canonical HappyWan payload")
+        if payload != self.canonical_payload(payload.get("prompt")):
+            raise ValueError("Invalid canonical video payload")
         base = settings.NEIRONYCH_API_BASE_URL.rstrip("/")
         key = settings.NEIRONYCH_API_KEY
         if not base.startswith("https://") or not key.strip():
-            raise ValueError("Canonical HappyWan credential unavailable")
-        body = _body(payload)
+            raise ValueError("Canonical video credential unavailable")
+        body = _body(self.wire_payload(payload))
         return {
-            "version": 1, "model_key": HAPPYWAN_MODEL, "request_id": request_id,
+            "version": 1, "model_key": self.model_key, "request_id": request_id,
             "endpoint": "videos/generations", "body_json": body,
             "body_sha256": hashlib.sha256(body.encode()).hexdigest(),
             "credential_scope": hashlib.sha256((base + "\0" + key).encode()).hexdigest(),
@@ -81,21 +117,20 @@ class NeironychHappyWan:
     async def submit(self, claim):
         if not self._matches(claim):
             return VideoOutcome("unknown")
+        if not self.may_submit():
+            return VideoOutcome("failed")
 
         async def verify(idem, digest):
-            if idem != claim.request_id or digest != claim.snapshot["body_sha256"] or not self._matches(claim):
+            if idem != claim.request_id or digest != claim.snapshot["body_sha256"] or not self._matches(claim) or not self.may_submit():
                 raise NeironychSubmissionUnknown(claim.request_id, claim.request_id)
 
         async with self._http() as http:
             client = NeironychSeedanceClient(settings.NEIRONYCH_API_KEY, settings.NEIRONYCH_API_BASE_URL, client=http)
-            if HAPPYWAN_MODEL not in await client.list_models():
+            if self.provider_model not in await client.list_models():
                 # No paid call happened on this invocation. Do not retry or use another model.
                 return VideoOutcome("failed")
             try:
-                provider_id = await post_wan30_neironych(
-                    client=http, api_key=settings.NEIRONYCH_API_KEY, payload=claim.payload,
-                    idempotency_key=claim.request_id, client_request_id=claim.request_id, before_submit=verify,
-                )
+                provider_id = await self._post(client, http, claim, verify)
             except NeironychSubmissionUnknown:
                 return VideoOutcome("unknown")
             except NeironychSeedanceError as exc:
@@ -123,7 +158,7 @@ class NeironychHappyWan:
                     or (claim.snapshot.get("provider_id") is not None and claim.snapshot["provider_id"] != provider_id)
                     or body.get("client_request_id") != claim.request_id
                     or body.get("idempotency_key") != claim.request_id
-                    or body.get("model_slug") != HAPPYWAN_MODEL
+                    or body.get("model_slug") != self.provider_model
                     or body.get("mode") != "videos/generations"
                     or body.get("resolution") != "480p"
                     or type(body.get("duration_seconds")) is not int or body["duration_seconds"] != 4
@@ -151,12 +186,8 @@ class NeironychHappyWan:
             if not isinstance(usage, dict) or "billed_seconds" not in usage:
                 return VideoOutcome("unknown")
             billed = usage["billed_seconds"]
-            # Supplier's actual billing is decimal text. Strictly reject all
-            # malformed/float data before any file fetch; settled with frozen rate later.
-            from core.happywan_billing import calculate_reserve, settle_reserve
-            if not isinstance(billed, (str, int)) or isinstance(billed, bool) or Decimal(str(billed)) < 2:
-                return VideoOutcome("unknown")
-            settle_reserve(calculate_reserve(rate=1, output_seconds=4), provider_billed_seconds=billed)
+            if not self.valid_usage(billed):
+                return VideoOutcome("unknown", provider_id=provider_id)
             url = await self._download(client, provider_id, claim.request_id)
             return VideoOutcome("done", url, billed, provider_id)
 
@@ -187,3 +218,31 @@ class NeironychHappyWan:
             return public_files.public_upload_url(final.relative_to(root).as_posix())
         finally:
             path.unlink(missing_ok=True)
+
+
+class NeironychSeedance25(NeironychHappyWan):
+    model_key = SEEDANCE_MODEL
+    provider_model = SEEDANCE_PROVIDER_MODEL
+
+    def canonical_payload(self, prompt):
+        return seedance_payload_for(prompt)
+
+    def wire_payload(self, payload):
+        return {**payload, "model": self.provider_model}
+
+    def may_submit(self):
+        return settings.SEEDANCE_PRIMARY_PROVIDER == "neironych"
+
+    async def _post(self, client, http, claim, verify):
+        return await client.create_video(
+            model=self.provider_model, payload=self.wire_payload(claim.payload),
+            idempotency_key=claim.request_id, client_request_id=claim.request_id, before_submit=verify,
+        )
+
+    def valid_usage(self, billed):
+        # Neironych generic native video accounting only settles positive int
+        # usage. The selected no-ref 4s variant has one verified billing unit.
+        return type(billed) is int and billed == 4
+
+
+VIDEO_ADAPTERS = {HAPPYWAN_MODEL: NeironychHappyWan, SEEDANCE_MODEL: NeironychSeedance25}
