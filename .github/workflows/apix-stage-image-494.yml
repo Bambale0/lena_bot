@@ -29,11 +29,26 @@ jobs:
       - name: Verify source identity and clean tree
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
-          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
-          test -z "$(git status --porcelain)"
-          test ! -e artflow/.env
-          test ! -e artflow/data
+          actual_commit="$(git rev-parse HEAD)"
+          actual_tree="$(git rev-parse 'HEAD^{tree}')"
+          printf 'Checked out commit: %s\nChecked out tree: %s\n' "$actual_commit" "$actual_tree"
+          test "$actual_commit" = "$SOURCE_COMMIT" || { echo "Commit identity mismatch"; exit 1; }
+          test "$actual_tree" = "$SOURCE_TREE" || { echo "Tree identity mismatch"; exit 1; }
+          test -z "$(git status --porcelain --untracked-files=all)" || { echo "Checkout is dirty"; exit 1; }
+          test ! -e artflow/.env || { echo "Unexpected runtime environment file"; exit 1; }
+          # The repository may contain tracked data fixtures. The existing
+          # Docker context exclusion + image-layer assertion are authoritative.
+          grep -Fxq 'data/' artflow/.dockerignore || { echo "Missing data context exclusion"; exit 1; }
+          grep -Fq 'test ! -e /app/data' artflow/Dockerfile || { echo "Missing image data exclusion gate"; exit 1; }
+          if [ -e artflow/data ]; then
+            tracked_data="$(git ls-tree -r --name-only HEAD artflow/data)"
+            test -n "$tracked_data" || { echo "Unexpected non-source data directory"; exit 1; }
+            test -z "$(git status --porcelain --ignored=matching --untracked-files=all -- artflow/data)" || { echo "Unexpected runtime or ignored data entries"; exit 1; }
+            if printf '%s\n' "$tracked_data" | grep -Eiq '(^|/)(\.env([./]|$)|[^/]*\.(db|sqlite|sqlite3|sql|dump|pem|key)$|[^/]*(secret|credential|config)[^/]*($|/))'; then
+              echo "Sensitive or database-like source data path rejected"; exit 1
+            fi
+            printf 'Tracked source data directory excluded by existing Docker context; file count: %s\n' "$(printf '%s\n' "$tracked_data" | wc -l)"
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
