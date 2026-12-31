@@ -384,8 +384,10 @@ async def test_worker_lost_submit_response_never_resubmits_and_signed_read(
         assert (await client.get(path, headers=headers("GET", path, actor=102))).status_code == 404
         response = await client.get(path, headers=headers("GET", path))
         assert response.status_code == 200 and response.json()["status"] == "done"
+        assert response.json()["work_id"] == str(gid)
         assert set(response.json()) == {
             "job_id",
+            "work_id",
             "status",
             "model",
             "credits",
@@ -492,6 +494,7 @@ async def test_signed_quote_admit_replay_cross_actor_balance_and_gates(pg, monke
         results = await asyncio.gather(*[post("/admit", payload) for _ in range(4)])
         assert all(r.status_code == 202 for r in results)
         job = results[0].json()["job_id"]
+        assert all(r.json()["work_id"] is None for r in results)
         assert {r.json()["job_id"] for r in results} == {job}
         req = path + "/by-request/" + payload["request_key"]
         assert (await client.get(req, headers=headers("GET", req))).json()["job_id"] == job

@@ -198,6 +198,7 @@ def _job_view(receipt, out, gen):
     )
     return {
         "job_id": receipt.id,
+        "work_id": str(gen.id) if state == "done" and gen.status == GenerationStatus.done else None,
         "status": state,
         "model": gen.model,
         "credits": str(receipt.credits),
