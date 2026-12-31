@@ -773,6 +773,11 @@ async def cb_publish_generation(call: CallbackQuery, session: AsyncSession, db_u
             clean_urls.append(url)
     new_result_url = clean_urls[0] if clean_urls else (current_result_url or '')
 
+    from db.feed_publication import mark_legacy_feed_published
+
+    if not await mark_legacy_feed_published(session, gen_id=generation_id, owner_id=db_user.id):
+        await call.answer("Генерация не найдена", show_alert=True)
+        return
     gen.is_public_feed = True
     gen.is_prompt_library = True
     gen.result_url = new_result_url
