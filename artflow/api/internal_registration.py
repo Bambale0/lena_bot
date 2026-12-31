@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.internal_identity import _error, authenticated_actor
-from core.config import settings
+from api.internal_identity import _error, authenticated_actor, registration_scope_allowed
 from core.telegram_identity import telegram_recipient_id
 from db import registration
 from db.models import User
@@ -16,8 +15,12 @@ router = APIRouter(prefix="/internal/v1/accounts/registration", include_in_schem
 
 
 def _gate(actor: int):
-    if (not settings.APIX_INTERNAL_LINK_ENABLED or not settings.APIX_CANONICAL_REGISTRATION_ENABLED
-            or actor not in settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS):
+    if not registration_scope_allowed(actor):
+        raise _error(404, "not_found")
+
+
+def _mode_gate(actor: int):
+    if not registration_scope_allowed(actor, mode_read=True):
         raise _error(404, "not_found")
 
 
@@ -46,7 +49,7 @@ def _conflict(exc):
 async def account(principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
     """Identity eligibility only; not a claim that acquiring is available."""
     actor = principal[0]
-    _gate(actor)
+    _mode_gate(actor)
     mapping = await registration._mapping(session, actor)
     if mapping is None:
         return {"mode": "none", "payment_eligible": False}

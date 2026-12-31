@@ -132,6 +132,14 @@ async def _admit_request(session, key_id, actor, nonce, timestamp):
         raise
 
 
+def registration_scope_allowed(actor: int, *, mode_read: bool = False) -> bool:
+    creation = settings.APIX_CANONICAL_REGISTRATION_ENABLED and actor in settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS
+    return bool(settings.APIX_INTERNAL_LINK_ENABLED and (creation or (
+        mode_read and settings.APIX_CANONICAL_ACCOUNT_MODE_ENABLED
+        and actor in settings.APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS
+    )))
+
+
 async def authenticated_actor(request: Request, session: AsyncSession = Depends(get_session)):
     if not settings.APIX_INTERNAL_LINK_ENABLED:
         raise _error(404, "not_found")
@@ -262,10 +270,7 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if payment_scope and query:
         raise _error(422, "invalid_body")
-    if registration_scope and (
-        not settings.APIX_CANONICAL_REGISTRATION_ENABLED
-        or int(actor) not in settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS
-    ):
+    if registration_scope and not registration_scope_allowed(int(actor), mode_read=(raw == reg_account and request.method == "GET")):
         raise _error(404, "not_found")
     if registration_scope and query:
         raise _error(422, "invalid_body")
