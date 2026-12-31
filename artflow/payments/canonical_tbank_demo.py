@@ -117,6 +117,10 @@ class DemoTBankAdapter:
             raise PaymentConflict("Unreviewed bank transport")
         self._transport = transport
 
+    @property
+    def synthetic_transport(self) -> bool:
+        return isinstance(self._transport, httpx.MockTransport)
+
     async def _request(self, method: str, values: dict) -> dict | None:
         if method not in {"Init", "CheckOrder", "GetState"}:
             raise PaymentConflict("Unsupported bank operation")
