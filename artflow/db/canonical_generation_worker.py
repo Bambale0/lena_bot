@@ -19,6 +19,7 @@ from api import neironych_nano_pro_runtime as pro
 from api.public_files import local_upload_path_from_url
 from core.config import settings
 from core.happywan_billing import HappyWanReserve, settle_reserve
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS, MUSE_MODEL
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
 from db.canonical_photo_registry import CONTRACTS
@@ -66,7 +67,7 @@ class NeironychPhotos:
             raise AdmissionError("Unknown or changed canonical photo payload")
         if model == nb2.MODEL:
             return nb2.snapshot(payload, request_id)
-        if model == nb3.MODEL:
+        if model in MULTI_IMAGE_MODELS:
             return nb3.snapshot(payload, request_id)
         if model == pro.MODEL:
             return pro.snapshot(payload, request_id, model_key=model)
@@ -130,7 +131,7 @@ class NeironychPhotos:
                     request_id=claim.request_id,
                     before_submit=verify_snapshot,
                 )
-            elif claim.payload["model"] == nb3.MODEL:
+            elif claim.payload["model"] in MULTI_IMAGE_MODELS:
                 urls = await nb3.generate(
                     prompt=claim.payload["prompt"],
                     image_urls=[],
@@ -139,10 +140,10 @@ class NeironychPhotos:
                     n=1,
                     request_id=claim.request_id,
                     before_submit=verify_snapshot,
-                    model_key=nb3.MODEL,
+                    model_key=claim.payload["model"],
                 )
                 if len(urls) != 1:
-                    raise AdmissionError("Canonical NB3 result count mismatch")
+                    raise AdmissionError("Canonical multi-image result count mismatch")
                 url = urls[0]
             elif claim.payload["model"] == pro.MODEL:
                 url = await pro.generate(
@@ -176,11 +177,11 @@ class NeironychPhotos:
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             return Outcome("unknown")
         model = claim.payload["model"]
-        strict = {"require_exact_receipt": True} if model in (nb3.MODEL, pro.MODEL) else {}
+        strict = {"require_exact_receipt": True} if model in (MULTI_IMAGE_MODELS | {pro.MODEL}) else {}
         state = await transport.fetch_nano_banana21_status(
             claim.request_id, expected_model=model, **strict
         )
-        if state["status"] in {"failed", "cancelled", "timeout"}:
+        if state["status"] in {"failed", "cancelled"} or (state["status"] == "timeout" and model != MUSE_MODEL):
             return Outcome("failed")
         if state["status"] != "completed":
             return Outcome("unknown")
@@ -190,7 +191,7 @@ class NeironychPhotos:
             # Existing NB2 explicit cached-response recovery only after
             # authenticated completed receipt.
             url = await nb2.recover_completed(claim.snapshot, claim.request_id)
-        elif model == nb3.MODEL:
+        elif model in MULTI_IMAGE_MODELS:
             urls = await nb3.recover_completed(claim.snapshot, claim.request_id, model_key=model)
             if len(urls) != 1:
                 return Outcome("unknown")

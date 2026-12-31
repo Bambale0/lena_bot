@@ -7,6 +7,7 @@ from api import neironych_nano2 as nb2
 from api import neironych_nano3 as nb3
 from api import neironych_nano_pro_runtime as pro
 from core.config import settings
+from core.neironych_nano3_contract import MULTI_IMAGE_MODELS, MUSE_MODEL
 from core.provider_routing import (
     ProviderRoute,
     get_nano2_route,
@@ -36,7 +37,7 @@ class Contract:
             return nb2.build_payload(**params)
         if self.model == transport.MODEL_NAME:
             return transport.build_nano_banana21_payload(**params)
-        if self.model == nb3.MODEL:
+        if self.model in MULTI_IMAGE_MODELS:
             return nb3.build_payload(**params, n=1, model_key=self.model)
         if self.model == pro.MODEL:
             return pro.build_payload(**params)
@@ -50,14 +51,17 @@ class Contract:
             if row and row.primary_provider != primary:
                 primary = "unavailable"
             return ProviderRoute(self.model, primary, "database" if row else "configured")
-        if self.model == nb3.MODEL:
+        if self.model in MULTI_IMAGE_MODELS:
             # Existing TG image_service is hardwired to direct Neironych for
             # multi-image models; no alternate route. Refuse contradictory
             # explicit routing data if configured in future.
             row = await session.get(ProviderRoutingSetting, self.model)
+            primary = row.primary_provider if row else "neironych"
+            if self.model == MUSE_MODEL and not settings.NEIRONYCH_API_KEY.strip():
+                primary = "unavailable"
             return ProviderRoute(
                 self.model,
-                row.primary_provider if row else "neironych",
+                primary,
                 "database" if row else "hardwired",
             )
         getter = {
@@ -90,6 +94,7 @@ CONTRACTS = {
     nb2.MODEL: Contract(nb2.MODEL, "canonical-nb2-text-1k-1to1-v1"),
     transport.MODEL_NAME: Contract(transport.MODEL_NAME, "canonical-nb21-text-1k-1to1-v1"),
     nb3.MODEL: Contract(nb3.MODEL, "canonical-nb3-text-1k-1to1-v1"),
+    MUSE_MODEL: Contract(MUSE_MODEL, "canonical-muse2-text-1k-1to1-v1"),
     pro.MODEL: Contract(pro.MODEL, "canonical-nbpro-text-1k-1to1-v1"),
 }
 
