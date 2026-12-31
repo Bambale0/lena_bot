@@ -189,6 +189,8 @@ def test_integrated_defaults_and_route_inventory():
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert fields["APIX_CANONICAL_GPT_CANDIDATE_DIR"].default == ""
     assert example["APIX_CANONICAL_GPT_CANDIDATE_DIR"] == ""
+    for key in ("APIX_CANONICAL_MEDIA_PRIVATE_ROOT", "APIX_CANONICAL_MEDIA_LIMITS"):
+        assert fields[key].default == "" and example[key] == ""
     from core.canonical_gpt_storage import available as storage_available
     from db.canonical_photo_registry import CONTRACTS
 

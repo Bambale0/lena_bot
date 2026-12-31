@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     APIX_CANONICAL_REPEAT_ENABLED: bool = False
     APIX_CANONICAL_GPT_CANDIDATE_DIR: str = ""  # explicit durable private mode-0700 volume required
     APIX_CANONICAL_MEDIA_ENABLED: bool = False
+    APIX_CANONICAL_MEDIA_PRIVATE_ROOT: str = ""  # pre-existing dedicated persistent mode-0700 volume
+    APIX_CANONICAL_MEDIA_LIMITS: str = ""  # strict explicit JSON; malformed runtime config is unavailable
     APIX_CANONICAL_MEDIA_VIDEO_ENABLED: bool = False
     APIX_CANONICAL_MEDIA_AUDIO_ENABLED: bool = False
     APIX_CANONICAL_PHOTO_EDIT_ENABLED: bool = False
