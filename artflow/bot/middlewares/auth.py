@@ -170,8 +170,10 @@ class AuthMiddleware(BaseMiddleware):
         update: Update | None = event if isinstance(event, Update) else data.get("event_update")
         # Linking is existing-account-only: never provision a user or log a code.
         if update:
-            command = ((update.message.text or "").split(maxsplit=1) or [""])[0] if update.message else ""
-            callback = (update.callback_query.data or "") if update.callback_query else ""
+            message = getattr(update, "message", None)
+            query = getattr(update, "callback_query", None)
+            command = ((getattr(message, "text", None) or "").split(maxsplit=1) or [""])[0]
+            callback = getattr(query, "data", None) or ""
             if command.split("@", 1)[0].lower() == "/link" or callback.startswith("apix_link:"):
                 data["db_user"] = db_user
                 return await handler(event, data)
