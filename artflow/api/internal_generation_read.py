@@ -88,6 +88,7 @@ def _write_gate():
         settings.APIX_INTERNAL_LINK_ENABLED
         and settings.APIX_CANONICAL_GENERATION_ENABLED
         and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
+        and "nano-banana-2" in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
     ):
         raise _error(503, "canonical_admission_unavailable")
 

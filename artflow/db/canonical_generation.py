@@ -42,6 +42,7 @@ from db.models import (
 from db.repository import has_unlimited_image_model
 
 REVISION = "canonical-nb2-text-1k-1to1-v1"
+MAX_PROMPT_BYTES = 16000
 QUOTE_TTL = timedelta(minutes=5)
 
 
@@ -131,23 +132,23 @@ async def _linked_owner(session, subject):
     return str(row.id), user
 
 
-async def _price(session, user_id):
+async def _price(session, user_id, *, lock=True):
     keys = image_pricing_keys(MODEL, "1K")
     if not keys:
         raise AdmissionError("Unsupported tariff contract")
     # Same ordered active variant→base semantics as TG resolve_image_model_cost.
-    rows = (
-        await session.scalars(
-            select(ModelCost)
-            .where(
-                ModelCost.model_key.in_(keys),
-                ModelCost.is_active.is_(True),
-                ModelCost.gen_type == GenerationType.image,
-            )
-            .order_by(ModelCost.id)
-            .with_for_update()
+    stmt = (
+        select(ModelCost)
+        .where(
+            ModelCost.model_key.in_(keys),
+            ModelCost.is_active.is_(True),
+            ModelCost.gen_type == GenerationType.image,
         )
-    ).all()
+        .order_by(ModelCost.id)
+    )
+    if lock:
+        stmt = stmt.with_for_update()
+    rows = (await session.scalars(stmt)).all()
     by_key = {row.model_key: row for row in rows}
     cost = next((by_key[key] for key in keys if key in by_key), None)
     if cost is None or (await get_nano2_route(session)).primary_provider != "neironych":
@@ -163,6 +164,11 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
     identity, user = await _linked_owner(session, subject)
     if not isinstance(prompt, str):
         raise AdmissionError("Invalid prompt")
+    try:
+        if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
+            raise AdmissionError("Canonical prompt too long")
+    except UnicodeError:
+        raise AdmissionError("Invalid prompt encoding") from None
     prompt = prompt.strip()
     validate_image_prompt(MODEL, prompt)
     payload = build_payload(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
