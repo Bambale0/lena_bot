@@ -187,7 +187,7 @@ async def _price(session, user_id, *, model=MODEL, lock=True):
         except ValueError as exc:
             raise AdmissionError("Canonical Neironych model unavailable") from exc
         return row.id, reserve.credits
-    keys = image_pricing_keys(model, "1K")
+    keys = image_pricing_keys(model, contract.quality)
     if not keys:
         raise AdmissionError("Unsupported tariff contract")
     # Same ordered active variant→base semantics as TG resolve_image_model_cost.
@@ -359,7 +359,7 @@ async def admit_in(
             model=model,
             mode="image" if private_edit else "text",
             aspect_ratio="1:1",
-            quality="1K",
+            quality=contract.quality,
             count=1,
             base_prompt=prompt if repeat is None else None,
             prompt_provenance=PRIVATE_REFS_MARKER if private_edit else "user_supplied" if repeat is None else None,

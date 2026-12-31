@@ -54,9 +54,27 @@ async def _owned(session, subject, receipt_id):
 
 class QuoteInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: Literal["nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro"]
+    model: Literal["nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro", "muse-image-2"]
     prompt: str
     quality: Literal["1K"]
+    aspect_ratio: Literal["1:1"]
+    count: Literal[1]
+
+
+class GPTQuoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: Literal["gpt-image-2-text-to-image", "gpt-image-2.5-sunburst"]
+    prompt: str
+    quality: Literal["2K"]
+    aspect_ratio: Literal["1:1"]
+    count: Literal[1]
+
+
+class SeedreamQuoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: Literal["seedream/5-pro-text-to-image"]
+    prompt: str
+    quality: Literal["basic"]
     aspect_ratio: Literal["1:1"]
     count: Literal[1]
 
@@ -91,6 +109,10 @@ def _parse(request, schema):
             not isinstance(data, dict) or type(data.get("count")) is not int
         ):
             raise ValueError("Invalid count")
+        if schema is QuoteInput and data.get("model") in ("gpt-image-2-text-to-image", "gpt-image-2.5-sunburst"):
+            schema = GPTQuoteInput
+        if schema is QuoteInput and data.get("model") == "seedream/5-pro-text-to-image":
+            schema = SeedreamQuoteInput
         if schema is QuoteInput and data.get("model") in ("happywan", "bytedance/seedance-2-5"):
             if type(data.get("duration")) is not int or type(data.get("generate_audio")) is not bool:
                 raise ValueError("Invalid video controls")

@@ -251,6 +251,22 @@ async def test_signed_registration_concurrent_conflicts_and_zero_grants(pg, monk
             assert await internal_identity.confirm_by_tg(s,101,lid)
         assert (await send("POST",LINK+"/"+lid+"/confirm",actor=1005)).status_code == 200
         assert (await send("GET",ACCOUNT,actor=1005)).json() == {"mode":"telegram_linked","payment_eligible":True}
+        # Registration freeze must leave an enrolled owner able to read exact mode.
+        monkeypatch.setattr(settings, "APIX_CANONICAL_REGISTRATION_ENABLED", False)
+        assert (await send("GET",ACCOUNT)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_ACCOUNT_MODE_ENABLED", True)
+        monkeypatch.setattr(settings, "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS", [1001,1003,1005])
+        assert (await send("GET",ACCOUNT)).json() == {"mode":"max_only","payment_eligible":False}
+        assert (await send("GET",ACCOUNT,actor=1005)).json() == {"mode":"telegram_linked","payment_eligible":True}
+        assert (await send("GET",ACCOUNT,actor=1003)).json() == {"mode":"none","payment_eligible":False}
+        assert (await send("GET",ACCOUNT,actor=1002)).status_code == 404
+        assert (await client.get(ACCOUNT)).status_code == 401
+        assert (await send("POST",PREFIX,actor=1003)).status_code == 404
+        assert (await send("POST",base+"/confirm",{"confirm":True})).status_code == 404
+        assert (await send("POST",base+"/cancel")).status_code == 404
+        assert (await send("GET",base)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", False)
+        assert (await send("GET",ACCOUNT)).status_code == 404
     with pytest.raises(DBAPIError, match="receipt is immutable"):
         async with factory.begin() as s:
             await s.execute(update(AccountRegistrationChallenge).where(
@@ -259,3 +275,71 @@ async def test_signed_registration_concurrent_conflicts_and_zero_grants(pg, monk
         assert len((await s.scalars(select(PlatformIdentity))).all()) == 2
         assert (await s.get(User,101)).credits == 8 and (await s.get(User,102)).tg_id == -414
         assert not (await s.scalars(select(CreditLedgerEntry))).all()
+
+
+@pytest.mark.asyncio
+async def test_fresh_actual_app_mode_read_only_signed_routes(pg):
+    """Real startup mount + real PG/auth in a fresh process, no app lifespan."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    engine, factory = pg
+    async with engine.begin() as conn:
+        schema = (await conn.execute(text("SELECT current_schema()"))).scalar_one()
+    async with factory.begin() as s:
+        user = User(id=201,tg_id=None,credits=0,referral_balance=0,referral_code="fixture-mode-startup")
+        s.add(user)
+        await s.flush()
+        s.add(PlatformIdentity(id=str(uuid4()),platform="max",subject=1001,user_id=user.id))
+    code = '''
+import asyncio, json, os, sys
+sys.path.insert(0,"tests")
+from pydantic import SecretStr
+from test_internal_identity import SECRET, headers
+from core.config import settings
+settings.APIX_INTERNAL_LINK_ENABLED = True
+settings.APIX_CANONICAL_REGISTRATION_ENABLED = False
+settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS = [1001]
+settings.APIX_CANONICAL_ACCOUNT_MODE_ENABLED = True
+settings.APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS = [1001,1003]
+settings.APIX_INTERNAL_MAX_KEYS = {"sandbox":SecretStr(SECRET.decode())}
+from main import app
+from db.session import get_session
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from uuid import uuid4
+async def run():
+    dsn=os.environ["TEST_RECONCILIATION_POSTGRES_DSN"].replace("postgresql://","postgresql+asyncpg://",1)
+    engine=create_async_engine(dsn,connect_args={"server_settings":{"search_path":os.environ["CANONICAL_STARTUP_SCHEMA"]}})
+    factory=async_sessionmaker(engine,expire_on_commit=False)
+    async def session():
+        async with factory() as s:
+            yield s
+    app.dependency_overrides[get_session]=session
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app),base_url="https://fixture.invalid") as client:
+            async def send(method,path,actor=1001,data=None):
+                body=json.dumps(data).encode() if data is not None else b""
+                return await client.request(method,path,content=body,headers=headers(method,path,actor=actor,body=body))
+            mode="/internal/v1/accounts/registration/account"
+            start="/internal/v1/accounts/registration/challenges"
+            r=await send("GET",mode)
+            assert r.status_code==200 and r.json()=={"mode":"max_only","payment_eligible":False},r.status_code
+            r=await send("GET",mode,actor=1002)
+            assert r.status_code==404,r.status_code
+            r=await send("GET",mode,actor=1003)
+            assert r.status_code==200 and r.json()=={"mode":"none","payment_eligible":False},r.status_code
+            assert (await send("POST",start)).status_code==404
+            assert (await send("POST",start+"/"+str(uuid4())+"/confirm",data={"confirm":True})).status_code==404
+            assert (await send("POST",start+"/"+str(uuid4())+"/cancel")).status_code==404
+    finally:
+        await engine.dispose()
+asyncio.run(run())
+'''
+    result=await asyncio.to_thread(subprocess.run,[sys.executable,"-B","-c",code],cwd=Path(__file__).resolve().parents[1],env={**os.environ,"CANONICAL_STARTUP_SCHEMA":schema},capture_output=True,timeout=60)
+    assert result.returncode==0,"Actual startup signed read-only account-mode regression"
+    async with factory() as s:
+        assert not (await s.scalars(select(AccountRegistrationChallenge))).all()
+        assert not (await s.scalars(select(CreditLedgerEntry))).all()
+        assert (await s.get(User,201)).credits==0
