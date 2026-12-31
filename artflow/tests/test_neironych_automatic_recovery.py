@@ -497,7 +497,7 @@ async def test_foreground_review_edit_never_consumes_terminal_notice(recovery):
         gen = db.sync.get(Generation, 73)
         gen.status = GenerationStatus.failed
         params = repo.parse_input_params(gen.input_params)
-        params[repo.NEIRONYCH_VIDEO_NOTICE_KEY] = repo._new_neironych_video_notice("failed")
+        params[repo.NEIRONYCH_VIDEO_NOTICE_KEY] = repo._new_neironych_video_notice("failed", recipient=1234)
         gen.input_params = json.dumps(params)
         await db.commit()
         before = gen.input_params

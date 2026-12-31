@@ -39,14 +39,18 @@ class FakeRowResult:
 
 
 class FakeSession:
-    def __init__(self, row):
+    def __init__(self, row, recipient=1234):
         self.row = row
+        self.recipient = recipient
         self.statements = []
         self.commit = AsyncMock()
         self.flush = AsyncMock()
 
     async def execute(self, statement):
         self.statements.append(statement)
+        columns = list(getattr(statement, "selected_columns", ()))
+        if len(columns) == 1 and columns[0].key == "tg_id":
+            return FakeRowResult(self.recipient)
         return FakeRowResult(self.row)
 
 
@@ -378,3 +382,99 @@ async def test_kling4_notice_requires_matching_bound_bot_identity(case):
     row.input_params = json.dumps(params)
     assert await repo.claim_neironych_video_notice(FakeSession(row), row.id) is None
     assert json.loads(row.input_params)[repo.NEIRONYCH_VIDEO_NOTICE_KEY]["attempts"] == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recipient", [None, -501])
+@pytest.mark.parametrize("kind", ["done", "failed"])
+async def test_non_tg_pending_or_stale_sending_retires_without_attempt(recipient, kind):
+    row = _row(kind=kind)
+    session = FakeSession(row, recipient=recipient)
+    assert await repo.claim_neironych_video_notice(session, row.id) is None
+    data = json.loads(row.input_params)["neironych_video_notice"]
+    assert data["state"] == "not_applicable"
+    assert data["reason"] == "no_telegram_recipient"
+    assert data["attempts"] == 0
+    assert "retry_at" not in data and "sent_at" not in data
+    stamp = data["not_applicable_at"]
+    assert await repo.claim_neironych_video_notice(session, row.id) is None
+    assert json.loads(row.input_params)["neironych_video_notice"]["not_applicable_at"] == stamp
+    # An obsolete acknowledgment cannot reanimate the retired notice.
+    assert not await repo.complete_neironych_video_notice(session, row.id, "old", delivered=True)
+
+
+@pytest.mark.asyncio
+async def test_recipient_ineligibility_after_claim_does_not_fake_delivery():
+    row = _row()
+    session = FakeSession(row)
+    claim = await repo.claim_neironych_video_notice(session, row.id)
+    assert claim
+    session.recipient = None
+    assert await repo.complete_neironych_video_notice(session, row.id, claim.token, delivered=False)
+    data = json.loads(row.input_params)["neironych_video_notice"]
+    assert data["state"] == "not_applicable"
+    assert data["attempts"] == 1 and "sent_at" not in data and "retry_at" not in data
+    assert not await repo.complete_neironych_video_notice(session, row.id, claim.token, delivered=True)
+
+
+@pytest.mark.asyncio
+async def test_successful_send_evidence_not_erased_by_later_absence():
+    row = _row()
+    session = FakeSession(row)
+    claim = await repo.claim_neironych_video_notice(session, row.id)
+    assert claim
+    session.recipient = None
+    assert await repo.complete_neironych_video_notice(session, row.id, claim.token, delivered=True)
+    data = json.loads(row.input_params)["neironych_video_notice"]
+    assert data["state"] == "sent" and data["sent_at"]
+    assert await repo.claim_neironych_video_notice(session, row.id) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recipient", [None, -501])
+async def test_finish_creates_terminal_not_applicable_in_same_write(monkeypatch, recipient):
+    from sqlalchemy.sql.dml import Update
+    row = _row()
+    row.status = GenerationStatus.processing
+    row.input_params = "{}"
+    session = FakeSession(row, recipient=recipient)
+    monkeypatch.setattr(repo, "mirror_url", AsyncMock(return_value="https://example.test/clip.mp4"))
+    monkeypatch.setattr(repo, "_publish_generation_update", AsyncMock())
+    assert await repo.finish_generation(session, row.id, "https://example.test/clip.mp4", queue_neironych_video_notice=True)
+    writes = [stmt for stmt in session.statements if isinstance(stmt, Update)]
+    assert len(writes) == 1
+    notice = json.loads(writes[0].compile(dialect=postgresql.dialect()).params["input_params"])["neironych_video_notice"]
+    assert notice["state"] == "not_applicable" and notice["attempts"] == 0
+    session.commit.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_stale_non_tg_review_lease_is_retired_without_token_or_retry():
+    row = _row()
+    row.status = GenerationStatus.processing
+    row.task_id = "web:neironych:old"
+    params = json.loads(row.input_params)
+    params["neironych_video_notice"] = {"kind": "reconciliation", "state": "sending", "token": "old",
+                                       "attempts": 2, "claimed_at": datetime.now(timezone.utc).isoformat(),
+                                       "retry_at": datetime.now(timezone.utc).isoformat()}
+    row.input_params = json.dumps(params)
+    session = FakeSession(row, recipient=-49)
+    assert await repo.claim_neironych_video_notice(session, row.id) is None
+    data = json.loads(row.input_params)["neironych_video_notice"]
+    assert data["state"] == "not_applicable" and data["attempts"] == 2
+    assert "token" not in data and "retry_at" not in data and "claimed_at" not in data
+    assert not await repo.complete_neironych_video_notice(session, row.id, "old", delivered=False)
+
+
+@pytest.mark.asyncio
+async def test_non_tg_outbox_worker_does_not_load_or_send_bot(monkeypatch):
+    row = _row()
+    session = FakeSession(row, recipient=None)
+    def unexpected_bot(*args, **kwargs):
+        raise AssertionError("Non-Telegram owner must not construct bot")
+    monkeypatch.setattr(miniapp_routes, "Bot", unexpected_bot)
+    lookup = AsyncMock(side_effect=AssertionError("Non-Telegram claim must not reach delivery"))
+    monkeypatch.setattr(repo, "get_user_by_id", lookup)
+    assert not await miniapp_routes._deliver_pending_neironych_video_notice(session, row.id)
+    lookup.assert_not_awaited()
+    assert json.loads(row.input_params)["neironych_video_notice"]["state"] == "not_applicable"

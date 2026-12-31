@@ -130,3 +130,25 @@ async def test_kie_suno_voice_webhook_updates_ready_voice(monkeypatch) -> None:
         "voice_id": "voice_abc",
         "error_msg": None,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tg_id", [None, -501])
+async def test_music_non_telegram_owner_ignores_stale_cached_chat(monkeypatch, tg_id):
+    finish_generation = AsyncMock()
+    monkeypatch.setattr(main, "AsyncSessionLocal", _FakeSessionContext)
+    monkeypatch.setattr(main.repo, "get_generation_by_task_id", AsyncMock(
+        return_value=SimpleNamespace(id=77, user_id=42, status=SimpleNamespace(value="processing"))))
+    monkeypatch.setattr(main.repo, "get_user_by_id", AsyncMock(return_value=SimpleNamespace(id=42, tg_id=tg_id)))
+    monkeypatch.setattr(main.repo, "get_generation_by_id", AsyncMock(return_value=SimpleNamespace(id=77, user_id=42, credits_spent=20)))
+    monkeypatch.setattr(main.repo, "finish_generation", finish_generation)
+    monkeypatch.setitem(main.kie_music_webhook.__globals__, "extract_music_urls", lambda _payload: ["https://cdn.test/track.mp3"])
+    monkeypatch.setitem(main.kie_music_webhook.__globals__, "is_success", lambda _payload: True)
+    monkeypatch.setitem(main.kie_music_webhook.__globals__, "pop_task", lambda _task: 888888)
+    bot = AsyncMock()
+    monkeypatch.setattr(main, "bot", bot)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/webhook/kie/music", json={"data":{"taskId":"fixture-music","status":"SUCCESS"}})
+    assert response.status_code == 200
+    finish_generation.assert_awaited_once()
+    assert bot.method_calls == []

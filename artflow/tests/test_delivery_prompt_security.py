@@ -353,3 +353,28 @@ async def test_video_poll_failure_keeps_terminal_generation_guard(video_failure_
 
     pending.repo.fail_generation_and_refund.assert_not_awaited()
     pending.status.edit_text.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tg_id", [None, -501])
+@pytest.mark.parametrize("provider", ["midjourney", "kie"])
+@pytest.mark.parametrize("failed", [False, True])
+async def test_non_telegram_owner_settlement_without_telegram_delivery(delivery, monkeypatch, tg_id, provider, failed):
+    gen = _generation(model="midjourney-imagine" if provider == "midjourney" else "banana")
+    bot = delivery(gen)
+    monkeypatch.setattr(main.repo, "get_user_by_id", AsyncMock(return_value=SimpleNamespace(id=42, tg_id=tg_id)))
+    if provider == "midjourney":
+        path = main.settings.MIDJOURNEY_WEBHOOK_PATH
+        payload = {"id": TASK_ID, "status": "FAILURE" if failed else "SUCCESS",
+                   "failReason": "fixture failure", "imageUrl": "https://example.test/result.jpg"}
+    else:
+        path = main.settings.KIE_WEBHOOK_PATH
+        payload = {"data": {"taskId": TASK_ID, "state": "failed" if failed else "success",
+                            "failMsg": "fixture failure", "resultUrls": ["https://example.test/result.jpg"]}}
+    await _post(path, payload)
+    if failed:
+        main.repo.fail_generation_and_refund.assert_awaited_once()
+    else:
+        main.repo.finish_generation.assert_awaited_once()
+    assert bot.method_calls == []
+    main._get_midjourney_context.assert_not_awaited()

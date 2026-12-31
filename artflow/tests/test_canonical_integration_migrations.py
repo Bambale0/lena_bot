@@ -1,4 +1,4 @@
-"""Rehearse the combined additive 065–069 chain against synthetic PG only."""
+"""Rehearse the combined additive 065–072 chain against synthetic PG only."""
 from __future__ import annotations
 
 import importlib
@@ -24,6 +24,7 @@ REVISIONS = (
     "069_canonical_checkout",
     "070_canonical_video_precision",
     "071_canonical_private_media",
+    "072_max_only_registration",
 )
 
 
@@ -58,6 +59,7 @@ async def test_combined_additive_migration_rehearsal():
                 User.__table__, ImageSession.__table__, Generation.__table__,
                 ModelCost.__table__, Transaction.__table__,
             ]))
+            await conn.execute(text("ALTER TABLE users ALTER COLUMN tg_id SET NOT NULL"))
             await conn.execute(User.__table__.insert().values(id=1, tg_id=10001, credits=17, referral_code="synthetic"))
             await conn.execute(Generation.__table__.insert().values(
                 id=10, user_id=1, model="nano-banana-2", gen_type="image", status="done",
@@ -82,11 +84,15 @@ async def test_combined_additive_migration_rehearsal():
             await nested.rollback()
             columns = await conn.run_sync(lambda sync: {c["name"] for c in inspect(sync).get_columns("canonical_payment_invoices")})
             assert {"checkout_url", "receipt_email"} <= columns
+            cols = await conn.run_sync(lambda sync: {c["name"]: c for c in inspect(sync).get_columns("users")})
+            assert cols["tg_id"]["nullable"] is True
             for revision in reversed(REVISIONS[1:]):
                 await conn.run_sync(migration, revision, "downgrade")
             remaining = await conn.run_sync(lambda sync: set(inspect(sync).get_table_names()))
             assert "account_platform_identities" in remaining
             assert not any(name.startswith("canonical_") for name in remaining)
+            cols = await conn.run_sync(lambda sync: {c["name"]: c for c in inspect(sync).get_columns("users")})
+            assert cols["tg_id"]["nullable"] is False
             assert (await conn.execute(text("SELECT credits FROM users WHERE id=1"))).scalar_one() == 17
             assert (await conn.execute(text("SELECT is_public_feed FROM generations WHERE id=10"))).scalar_one() is False
             # 065 intentionally refuses destructive downgrade; disable feature.
@@ -114,12 +120,13 @@ def test_integrated_defaults_and_route_inventory():
     from api.internal_media import router as media
     from api.internal_payment import get_payment_runtime
     from api.internal_payment import router as payment
+    from api.internal_registration import router as registration
     from api.internal_trends_read import router as trends
     from api.internal_works import router as works
     from core.config import settings
 
     app = FastAPI()
-    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat, media):
+    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat, media, registration):
         app.include_router(router)
     routes = [(method, route.path) for route in app.routes for method in getattr(route, "methods", [])]
     assert len(routes) == len(set(routes))
@@ -143,10 +150,13 @@ def test_integrated_defaults_and_route_inventory():
         ("POST", "/internal/v1/payments/quote"),
         ("POST", "/internal/v1/payments/admit"),
         ("POST", "/webhook/canonical-tbank"),
+        ("GET", "/internal/v1/accounts/registration/account"),
+        ("POST", "/internal/v1/accounts/registration/challenges"),
+        ("POST", "/internal/v1/accounts/registration/challenges/{challenge_id}/confirm"),
     }
     assert expected <= set(routes)
     assert set(SCOPES) == {"link", "me:read", "feed:read", "trends:read", "generation:read",
-                           "works:read", "catalog:read", "payment:pilot", "media:pilot"}
+                           "works:read", "catalog:read", "payment:pilot", "media:pilot", "registration:pilot"}
     example = dict(line.split("=", 1) for line in Path(".env.example").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
     fields = type(settings).model_fields
@@ -156,6 +166,7 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_PAYMENT_ENABLED", "APIX_CANONICAL_GENERATION_ENABLED",
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
         "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
+        "APIX_CANONICAL_REGISTRATION_ENABLED",
     }
     for name in flags | {"APIX_INTERNAL_LINK_ENABLED"}:
         assert fields[name].default is False and example[name] == "false"
@@ -163,6 +174,7 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", "APIX_CANONICAL_GENERATION_MAX_SUBJECTS",
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS",
+        "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}

@@ -69,6 +69,7 @@ from core.provider_routing import (
     set_nano_pro_route,
     set_seedream5_route,
 )
+from core.telegram_identity import telegram_recipient_id
 from db import broadcast_repository
 from db import repository as repo
 from db.models import (
@@ -1271,14 +1272,15 @@ async def cb_withdrawal_decide(call: CallbackQuery, session: AsyncSession, bot: 
         f"Сумма: <b>{req.amount_rub:.2f}₽</b>",
         reply_markup=_withdrawal_done_kb(),
     )
-    try:
-        await bot.send_message(
-            user.tg_id,
-            f"💸 Заявка на вывод #{req.id} {status_text}.\n"
-            f"Сумма: <b>{req.amount_rub:.2f}₽</b>",
-        )
-    except Exception as e:
-        logger.warning("Failed to notify withdrawal user %s: %s", user.tg_id, e)
+    if telegram_recipient_id(user) is not None:
+        try:
+            await bot.send_message(
+                user.tg_id,
+                f"💸 Заявка на вывод #{req.id} {status_text}.\n"
+                f"Сумма: <b>{req.amount_rub:.2f}₽</b>",
+            )
+        except Exception as e:
+            logger.warning("Failed to notify withdrawal user %s: %s", user.tg_id, e)
     await call.answer("Готово")
 
 

@@ -292,3 +292,17 @@ async def test_try_handle_admin_request_reviews_prompt() -> None:
     assert "Cyber city" in outcome.text
     assert "Вердикт: Одобрить" in outcome.text
     review_mock.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tg_id", [None, -49])
+async def test_moderation_approval_non_telegram_author_keeps_action_without_send(monkeypatch, tg_id):
+    prompt = SimpleNamespace(id=42, author_id=7, title="fixture")
+    approve = AsyncMock(return_value=prompt)
+    monkeypatch.setattr(assistant_moderator.prompt_repository, "approve_prompt", approve)
+    monkeypatch.setattr(assistant_moderator.repo, "get_user_by_id", AsyncMock(return_value=SimpleNamespace(id=7, tg_id=tg_id)))
+    bot = AsyncMock()
+    result = await assistant_moderator.try_handle_admin_request("одобри промпт 42", session=AsyncMock(), bot=bot, admin_tg_id=1)
+    assert result is not None
+    approve.assert_awaited_once()
+    bot.send_message.assert_not_awaited()
