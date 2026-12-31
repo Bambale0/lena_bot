@@ -23,6 +23,7 @@ from sqlalchemy.orm import load_only
 
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url, public_upload_url
 from core.config import settings
+from core.telegram_identity import telegram_recipient_id
 from db import repository as repo
 from db.models import (
     Generation,
@@ -273,7 +274,7 @@ async def claim_by_tg(session, user_id, code):
     if not row or _dto(row)["state"] != "pending_tg" or row.tg_user_id not in (None, user_id):
         return None
     user = await session.get(User, user_id)
-    if not user or user.is_banned or user.tg_id <= 0:
+    if not user or user.is_banned or telegram_recipient_id(user) is None:
         return None
     if await session.scalar(select(PlatformIdentity.id).where(PlatformIdentity.user_id == user_id)):
         return None
@@ -291,7 +292,7 @@ async def confirm_by_tg(session, user_id, challenge_id):
     if not row or _dto(row)["state"] not in ("pending_tg", "pending_max"):
         return False
     user = await session.get(User, user_id)
-    if not user or user.is_banned or user.tg_id <= 0:
+    if not user or user.is_banned or telegram_recipient_id(user) is None:
         return False
     row.state = "pending_max"
     await session.commit()
@@ -307,7 +308,7 @@ async def confirm_link(challenge_id: str, principal=Depends(authenticated_actor)
     if _dto(row)["state"] != "pending_max" or row.tg_user_id is None:
         raise _error(409, "link_conflict")
     user = await session.get(User, row.tg_user_id, with_for_update=True)
-    if not user or user.is_banned or user.tg_id <= 0 or await _identity(session, actor):
+    if not user or user.is_banned or telegram_recipient_id(user) is None or await _identity(session, actor):
         raise _error(409, "link_conflict")
     if await session.scalar(select(PlatformIdentity.id).where(PlatformIdentity.user_id == user.id)):
         raise _error(409, "link_conflict")
