@@ -59,13 +59,23 @@ def _gate(actor):
         raise _error(404, "not_found")
 
 
+def _allowed_kinds(runtime):
+    kinds = ["image"]
+    if runtime.storage.av_probe is not None:
+        if settings.APIX_CANONICAL_MEDIA_VIDEO_ENABLED:
+            kinds.append("video")
+        if settings.APIX_CANONICAL_MEDIA_AUDIO_ENABLED:
+            kinds.append("audio")
+    return tuple(kinds)
+
+
 class UploadInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     request_key: str = Field(pattern=r"^[A-Za-z0-9_-]{16,128}$")
     size_bytes: int = Field(gt=0, le=2**63-1)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
-    kind: str = Field(pattern=r"^image$")
-    mime: str = Field(pattern=r"^(?:image/[A-Za-z0-9!#$&^_.+-]{1,63}|application/octet-stream)$")
+    kind: str = Field(pattern=r"^(?:image|video|audio)$")
+    mime: str = Field(pattern=r"^(?:(?:image|video|audio)/[A-Za-z0-9!#$&^_.+-]{1,63}|application/octet-stream)$")
 
 
 def _parse(request):
@@ -76,7 +86,10 @@ def _parse(request):
         return values
 
     try:
-        return UploadInput.model_validate(json.loads(request.state.canonical_body, object_pairs_hook=pairs))
+        body = UploadInput.model_validate(json.loads(request.state.canonical_body, object_pairs_hook=pairs))
+        if body.mime != "application/octet-stream" and not body.mime.startswith(body.kind + "/"):
+            raise ValueError("Media kind mismatch")
+        return body
     except (ValueError, ValidationError, AttributeError):
         raise _error(422, "invalid_body") from None
 
@@ -137,7 +150,7 @@ async def start(request: Request, principal=Depends(authenticated_actor),
     body = _parse(request)
     try:
         async with session.begin():
-            return await start_in(session, runtime, subject=principal[0], **{**body.model_dump(), "mime": body.mime.lower()})
+            return await start_in(session, runtime, subject=principal[0], allowed_kinds=_allowed_kinds(runtime), **{**body.model_dump(), "mime": body.mime.lower()})
     except MediaError as exc:
         raise _safe_error(exc) from None
 
@@ -148,7 +161,7 @@ async def status(upload_id: str = Path(pattern=UUID), principal=Depends(authenti
     _gate(principal[0])
     try:
         async with session.begin():
-            return await status_in(session, subject=principal[0], upload_id=upload_id)
+            return await status_in(session, subject=principal[0], upload_id=upload_id, allowed_kinds=_allowed_kinds(runtime))
     except MediaError as exc:
         raise _safe_error(exc) from None
 
@@ -163,11 +176,11 @@ async def put_chunk(request: Request, upload_id: str = Path(pattern=UUID),
     try:
         # Validate before reading body; release DB locks during network I/O.
         async with session.begin():
-            await check_chunk_in(session, subject=actor, upload_id=upload_id, index=index, length=length)
+            await check_chunk_in(session, subject=actor, upload_id=upload_id, index=index, length=length, allowed_kinds=_allowed_kinds(runtime))
         async with runtime.storage.stage_chunk(upload_id, size_bytes=length, sha256=digest,
                 source=request.stream(), timeout_seconds=runtime.chunk_timeout_seconds) as staged:
             async with session.begin():
-                return await attach_chunk_in(session, subject=actor, upload_id=upload_id, index=index, staged=staged)
+                return await attach_chunk_in(session, subject=actor, upload_id=upload_id, index=index, staged=staged, allowed_kinds=_allowed_kinds(runtime))
     except MediaError as exc:
         raise _safe_error(exc) from None
     except ClientDisconnect:
@@ -182,7 +195,7 @@ async def commit(upload_id: str = Path(pattern=UUID), principal=Depends(authenti
     _gate(principal[0])
     try:
         async with session.begin():
-            view, chunks = await commit_in(session, runtime, subject=principal[0], upload_id=upload_id)
+            view, chunks = await commit_in(session, runtime, subject=principal[0], upload_id=upload_id, allowed_kinds=_allowed_kinds(runtime))
         # Exact temporary chunk bytes only, after durable receipt. No objects
         # or unrelated staging files removed. Retry on repeated commit.
         await asyncio.to_thread(runtime.storage.discard_committed_chunks, upload_id, chunks)
@@ -197,7 +210,7 @@ async def metadata(media_id: str = Path(pattern=UUID), principal=Depends(authent
     _gate(principal[0])
     try:
         async with session.begin():
-            return media_view(await get_owned_in(session, subject=principal[0], media_id=media_id))
+            return media_view(await get_owned_in(session, subject=principal[0], media_id=media_id, allowed_kinds=_allowed_kinds(runtime)))
     except MediaError as exc:
         raise _safe_error(exc) from None
 
@@ -209,7 +222,7 @@ async def download(media_id: str = Path(pattern=UUID), principal=Depends(authent
     file = None
     try:
         async with session.begin():
-            row = await get_owned_in(session, subject=principal[0], media_id=media_id)
+            row = await get_owned_in(session, subject=principal[0], media_id=media_id, allowed_kinds=_allowed_kinds(runtime))
             file = await asyncio.to_thread(runtime.storage.open_verified, row.user_id, row.sha256, row.size_bytes)
             mime, length = row.mime, row.size_bytes
     except MediaError as exc:

@@ -31,6 +31,8 @@ class ImageInfo:
     mime: str
     width: int
     height: int
+    duration_ms: int | None = None
+    metadata_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -91,13 +93,14 @@ def _temp(directory_fd):
 
 
 class PrivatePhotoStorage:
-    def __init__(self, root: Path, *, max_pixels: int, min_free_bytes: int):
+    def __init__(self, root: Path, *, max_pixels: int, min_free_bytes: int, av_probe=None):
         self.root = root.absolute()
         if (self.root.resolve() != self.root or not self.root.is_dir()
                 or self.root.stat().st_mode & 0o077):
             raise ValueError("Dedicated private mode-0700 directory required")
         if type(max_pixels) is not int or max_pixels <= 0 or type(min_free_bytes) is not int or min_free_bytes < 0:
             raise ValueError("Explicit safe storage limits required")
+        self.av_probe = av_probe
         self.max_pixels = max_pixels
         self.min_free_bytes = min_free_bytes
 
@@ -187,7 +190,7 @@ class PrivatePhotoStorage:
                 Image.DecompressionBombError, Image.DecompressionBombWarning):
             raise MediaError("invalid_media") from None
 
-    def commit(self, *, upload_id, owner_id, size_bytes, sha256, mime, chunks):
+    def commit(self, *, upload_id, owner_id, size_bytes, sha256, mime, chunks, kind="image"):
         """Assemble verified chunks, fsync, publish no-replace. DB owns receipt."""
         self.check_space(size_bytes)
         with self._directory("objects", str(owner_id), create=True) as objects, self._directory("staging", upload_id) as stage:
@@ -202,7 +205,12 @@ class PrivatePhotoStorage:
                     if total != size_bytes or aggregate.hexdigest() != sha256:
                         raise MediaError("media_integrity_failed")
                     file.flush()
-                    info = self._photo_info(file, mime)
+                    if kind == "image":
+                        info = self._photo_info(file, mime)
+                    elif kind in ("video", "audio") and self.av_probe is not None:
+                        info = self.av_probe.inspect(file, kind=kind, declared_mime=mime)
+                    else:
+                        raise MediaError("storage_unavailable")
                     os.fsync(file.fileno())
                     try:
                         os.link(name, sha256, src_dir_fd=objects, dst_dir_fd=objects, follow_symlinks=False)

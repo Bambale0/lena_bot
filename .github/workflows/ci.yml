@@ -52,6 +52,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
+      - name: Prepare canonical private AV probe tools
+        timeout-minutes: 5
+        run: |
+          set -Eeuo pipefail
+          if [ ! -x /usr/bin/ffmpeg ] || [ ! -x /usr/bin/ffprobe ] || [ ! -x /usr/bin/prlimit ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg util-linux
+          fi
+          /usr/bin/ffprobe -hide_banner -protocols | grep -E '^  fd$'
+          /usr/bin/prlimit --version
+
       - name: Prepare canonical Nginx syntax test image
         timeout-minutes: 3
         run: docker pull nginx:alpine

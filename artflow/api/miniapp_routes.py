@@ -4418,6 +4418,10 @@ def _prepare_feed_remix_inputs(
     recipe_source: Generation | None = None,
 ) -> tuple[str, list[str], FeedRemixRequest, bool, bool, bool]:
     """Return normalized inputs and original-recipe provenance for photo repeats."""
+    from core.canonical_private_edit import generation_has_private_refs
+
+    if user_id is not None and getattr(source, "user_id", None) == user_id and generation_has_private_refs(source):
+        raise HTTPException(422, "Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")
     if getattr(source, "model", None) == "happywan":
         raise HTTPException(409, "Открой повтор в студии HappyWan.")
     if body.duration_override is not None and body.model not in VIDEO_CAPS:

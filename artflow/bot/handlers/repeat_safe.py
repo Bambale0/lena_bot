@@ -263,6 +263,11 @@ async def _prepare_repeat(
         await safe_answer_callback(call, "Эту генерацию нельзя повторить из приватного результата.", show_alert=True)
         return
 
+    from core.canonical_private_edit import generation_has_private_refs
+
+    if generation_has_private_refs(generation):
+        await safe_answer_callback(call, "Этот результат использует приватные референсы. Открой его в новом редакторе; поцелуи не списаны.", show_alert=True)
+        return
     payload = parse_input_params(getattr(generation, "input_params", None))
     try:
         snapshot, _ = await _source_session_snapshot(session, bot, generation, payload)
@@ -345,6 +350,11 @@ async def confirm_repeat(
             await call.message.answer("❌ Исходная генерация больше недоступна.")  # type: ignore[union-attr]
             return
 
+        from core.canonical_private_edit import generation_has_private_refs
+
+        if generation_has_private_refs(source):
+            await call.message.answer("Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")  # type: ignore[union-attr]
+            return
         references, missing = available_reference_images(_unique_urls(data.get("repeat_reference_images")))
         if missing or _unique_urls(data.get("repeat_missing_references")):
             await call.message.answer("❌ Часть сохранённых фото недоступна. Добавьте фото заново перед повтором.")  # type: ignore[union-attr]

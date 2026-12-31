@@ -1318,6 +1318,7 @@ async def test_launch_session_generation_hides_prompt_but_keeps_publish_for_repe
     )
     generation = SimpleNamespace(id=99)
     repo_stub = SimpleNamespace(
+        get_generation_by_id=AsyncMock(return_value=SimpleNamespace(id=88, user_id=42, input_params="{}")),
         resolve_image_model_cost=AsyncMock(return_value=SimpleNamespace(credits=4)),
         count_user_active_generations=AsyncMock(return_value=0),
         charge_image_generation=AsyncMock(
@@ -1349,6 +1350,7 @@ async def test_launch_session_generation_hides_prompt_but_keeps_publish_for_repe
         )
 
     assert ok is True
+    repo_stub.get_generation_by_id.assert_awaited_once_with(session, 88)
     queued_markup = status_msg.edit_text.await_args.kwargs["reply_markup"]
     texts = {button.text for row in queued_markup.inline_keyboard for button in row}
     assert "📋 Скопировать промпт" not in texts

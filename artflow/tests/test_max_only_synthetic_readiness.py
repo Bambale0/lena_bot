@@ -20,12 +20,26 @@ from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_canonical_av_probe import silent_wav
+from test_canonical_private_media import chunk_headers, photo, sha
 from test_internal_identity import SECRET, headers
 
-from api import internal_feed_write, internal_generation_read, internal_identity, internal_payment
+from api import (
+    internal_feed_write,
+    internal_generation_read,
+    internal_identity,
+    internal_media,
+    internal_payment,
+    internal_photo_edit,
+)
+from core.canonical_av_probe import BoundedAVProbe
+from core.canonical_media_storage import PrivatePhotoStorage
 from core.config import settings
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
+from db.canonical_media import MediaRuntime
 from db.canonical_payments import Merchant
+from db.canonical_photo_edit import EditStorage
+from db.canonical_photo_edit_worker import EditRuntime
 from db.models import (
     Base,
     CreditLedgerEntry,
@@ -78,10 +92,10 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
                 with Operations.context(MigrationContext.configure(sync)):
                     for migration in ("066_canonical_generation", "067_canonical_feed",
                                       "068_canonical_payments", "069_canonical_checkout",
-                                      "070_canonical_video_precision", "071_canonical_private_media", "072_max_only_registration"):
+                                      "070_canonical_video_precision", "071_canonical_private_media", "072_max_only_registration", "073_canonical_private_av"):
                         importlib.import_module("db.migrations.versions."+migration).upgrade()
             await conn.run_sync(install)
-            # Dedicated 072 schema rehearsal only; no production migration.
+            # Dedicated 073 schema rehearsal only; no production migration.
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory.begin() as s:
             # Positive fixture funds are artificial existing test balance, not a
@@ -108,7 +122,7 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
                            status=GenerationStatus.done, result_url=origin+"/static/upload/second.png"),
             ])
         app = FastAPI()
-        for router in (internal_identity.router, internal_feed_write.router, internal_generation_read.router, internal_payment.router):
+        for router in (internal_identity.router, internal_feed_write.router, internal_generation_read.router, internal_payment.router, internal_media.router, internal_photo_edit.router):
             app.include_router(router)
 
         async def session():
@@ -133,6 +147,25 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
             callback_password="fixture-password", allowed_plan_keys=frozenset({"fixture"}),
         )
         app.dependency_overrides[internal_payment.get_payment_runtime] = lambda: fake_runtime
+        private_root = tmp_path.parent / ("private-" + uuid4().hex)
+        private_root.mkdir(mode=0o700)
+        monkeypatch.setattr(internal_media, "UPLOAD_ROOT", tmp_path)
+        monkeypatch.setattr(internal_photo_edit, "UPLOAD_ROOT", tmp_path)
+        for flag in ("APIX_CANONICAL_MEDIA_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED"):
+            monkeypatch.setattr(settings, flag, True)
+        monkeypatch.setattr(settings, "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", [1011,1012])
+        monkeypatch.setattr(settings, "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS", [1011,1012])
+        media_runtime = MediaRuntime(PrivatePhotoStorage(private_root, max_pixels=1000000, min_free_bytes=0,
+            av_probe=BoundedAVProbe(max_duration_ms=10000, max_pixels=1000000, timeout_seconds=5)),
+            chunk_bytes=1024, max_object_bytes=32768, max_active_owner=4, max_active_global=8,
+            max_reserved_bytes=100000, max_owner_bytes=50000, ttl_seconds=900, chunk_timeout_seconds=30)
+        class NoProvider:
+            async def submit(self, *args):
+                raise AssertionError("No provider call permitted")
+            async def observe(self, *args):
+                raise AssertionError("No provider call permitted")
+        app.dependency_overrides[internal_media.get_media_runtime] = lambda: media_runtime
+        app.dependency_overrides[internal_photo_edit.get_edit_runtime] = lambda: EditRuntime(EditStorage(media_runtime, 12000), NoProvider())
         async with AsyncClient(transport=ASGITransport(app=app), base_url="https://fixture.test") as client:
             async def send(method, path, body=None, actor=1011):
                 raw = json.dumps(body).encode() if body is not None else b""
@@ -176,6 +209,36 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
             like = await send("PUT","/internal/v1/feed/101/like",{"liked":True},actor=1012)
             assert like.status_code == 200 and like.json()["liked"] is True
             assert (await send("GET",pub,actor=1012)).status_code == 404
+
+            # Actual signed private media under 072/073 on NULL Telegram ID.
+            async def transfer(value, kind, mime):
+                spec={"request_key":uuid4().hex,"size_bytes":len(value),"sha256":sha(value),"kind":kind,"mime":mime}
+                start=await send("POST","/internal/v1/media/uploads",spec)
+                assert start.status_code==201,start.text
+                root="/internal/v1/media/uploads/"+start.json()["upload_id"]
+                for index in range((len(value)+1023)//1024):
+                    part=value[index*1024:(index+1)*1024]
+                    target=root+"/chunks/"+str(index)
+                    chunk=await client.put(target, content=part, headers=chunk_headers(target,part,actor=1011))
+                    assert chunk.status_code==200,chunk.text
+                response=await send("POST",root+"/commit")
+                assert response.status_code==200,response.text
+                meta=response.json()["media"]
+                target="/internal/v1/media/"+meta["media_id"]+"/download"
+                assert (await send("GET",target)).content==value
+                assert (await send("GET",target,actor=1012)).status_code==404
+                return meta
+            image=await transfer(photo(),"image","image/png")
+            audio=await transfer(silent_wav(),"audio","audio/wav")
+            assert audio["duration_ms"]==1000 and audio["width"] is None
+            edit={"model":"nano-banana-2","mode":"image","prompt":"fixture edit","quality":"1K","aspect_ratio":"1:1","count":1,"media_ids":[image["media_id"],image["media_id"]]}
+            epath="/internal/v1/generations/photo-edit"
+            assert (await send("POST",epath+"/quote",{**edit,"media_ids":[audio["media_id"]]})).status_code==404
+            assert (await send("POST",epath+"/quote",edit,actor=1012)).status_code==404
+            eq=await send("POST",epath+"/quote",edit)
+            assert eq.status_code==201,eq.text
+            assert (await send("POST",epath+"/admit",{"quote_id":eq.json()["quote_id"],"request_key":uuid4().hex})).status_code==402
+            assert (await me(1011))["credits"]=="0.0"
 
             qdata = {"model":"nano-banana-2","prompt":"fixture", "quality":"1K","aspect_ratio":"1:1","count":1}
             gen = "/internal/v1/generations"
