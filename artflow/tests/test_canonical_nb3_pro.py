@@ -37,6 +37,7 @@ from db.session import get_session
     [
         ("nano-banana-3", "canonical-nb3-text-1k-1to1-v1", Decimal("1.2")),
         ("nano-banana-pro", "canonical-nbpro-text-1k-1to1-v1", Decimal("1.4")),
+        ("muse-image-2", "canonical-muse2-text-1k-1to1-v1", Decimal("0.83")),
     ],
 )
 async def test_exact_completed_cache_never_duplicates_upstream(
@@ -96,6 +97,8 @@ async def test_exact_completed_cache_never_duplicates_upstream(
         "wrong_model",
         "wrong_mode",
         "wrong_resolution",
+        "wrong_aspect",
+        *(["timeout"] if model == "muse-image-2" else []),
         "completed",
         "completed",
         "completed",
@@ -149,7 +152,7 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             "mode": "images/generations",
             "resolution": "1K",
             "aspect_ratio": None,
-            "status": "processing" if tag == "processing" else "completed",
+            "status": tag if tag in ("processing", "timeout") else "completed",
             "result_url": None,
             "result_urls": [],
         }
@@ -163,6 +166,8 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             receipt["mode"] = "images/edits"
         if tag == "wrong_resolution":
             receipt["resolution"] = "4K"
+        if tag == "wrong_aspect":
+            receipt["aspect_ratio"] = "16:9"
         return httpx.Response(200, json=receipt)
 
     original_client = httpx.AsyncClient
@@ -213,6 +218,12 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             }
         ]
         assert (await get(path + "/catalog", 102)).json()["items"] == []
+        if model == "muse-image-2":
+            # Neironych catalog presence alone cannot activate TG KIE-only Lite.
+            monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_KEYS", [model, "nano-banana-2-lite"])
+            monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {model: [101], "nano-banana-2-lite": [101]})
+            assert (await get(path + "/catalog")).json()["items"] == variants
+            assert (await post("/generations/quote", {"model": "nano-banana-2-lite", "prompt": "text", "quality": "1K", "aspect_ratio": "1:1", "count": 1})).status_code == 422
         body = {
             "model": model,
             "prompt": "red ball",
@@ -220,8 +231,20 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             "aspect_ratio": "1:1",
             "count": 1,
         }
+        if model == "muse-image-2":
+            monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "")
+            assert (await get(path + "/catalog")).json()["items"] == []
+            assert (await post("/generations/quote", body)).status_code == 422
+            monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "synthetic-cache-key")
         q = await post("/generations/quote", body)
         assert q.status_code == 201 and Decimal(q.json()["credits"]) == price
+        if model == "muse-image-2":
+            async with pg.begin() as s:
+                await s.execute(update(ModelCost).where(ModelCost.model_key == model).values(credits=0.84))
+            stale = await post("/generations/admit", {"quote_id": q.json()["quote_id"], "request_key": "model_stale_12345678"})
+            assert stale.status_code == 409 and not posts
+            async with pg.begin() as s:
+                await s.execute(update(ModelCost).where(ModelCost.model_key == model).values(credits=float(price)))
         a = await post(
             "/generations/admit",
             {"quote_id": q.json()["quote_id"], "request_key": "model_original_12345"},
@@ -241,7 +264,7 @@ async def test_exact_completed_cache_never_duplicates_upstream(
                 Decimal(3) - price
             )
         assert await run_once(pg, provider, enabled=True) == "idle"
-        for _ in range(7):
+        for _ in range(9 if model == "muse-image-2" else 8):
             await due()
             assert await run_once(pg, provider, enabled=True, reconcile=True) == "unknown"
             assert len(posts) == 1 and len(upstream) == 1
