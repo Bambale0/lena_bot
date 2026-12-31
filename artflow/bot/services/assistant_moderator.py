@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.assistant_service import generate_prompt_moderation_review
+from core.telegram_identity import telegram_recipient_id
 from db import prompt_repository
 from db import repository as repo
 from db.models import (
@@ -468,7 +469,7 @@ async def try_handle_admin_request(
         if not prompt:
             return AdminAssistantOutcome(f"Промпт #{prompt_id} не найден.")
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 await bot.send_message(
                     author.tg_id,
@@ -489,7 +490,7 @@ async def try_handle_admin_request(
         if not prompt:
             return AdminAssistantOutcome(f"Промпт #{prompt_id} не найден.")
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 await bot.send_message(
                     author.tg_id,
@@ -506,7 +507,7 @@ async def try_handle_admin_request(
         if not prompt:
             return AdminAssistantOutcome(f"Промпт #{prompt_id} не найден.")
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 await bot.send_message(author.tg_id, f"⚠️ Ваш промпт «<b>{prompt.title}</b>» скрыт администратором.")
             except Exception as exc:
@@ -531,14 +532,15 @@ async def try_handle_admin_request(
             return AdminAssistantOutcome(f"Заявка на вывод #{request_id} уже обработана или не найдена.")
         req = view.request
         user = view.user
-        try:
-            await bot.send_message(
-                user.tg_id,
-                f"💸 Заявка на вывод #{req.id} подтверждена.\n"
-                f"Сумма: <b>{req.amount_rub:.2f}₽</b>",
-            )
-        except Exception as exc:
-            logger.warning("assistant moderator: failed to notify withdrawal approval user %s: %s", user.tg_id, exc)
+        if telegram_recipient_id(user) is not None:
+            try:
+                await bot.send_message(
+                    user.tg_id,
+                    f"💸 Заявка на вывод #{req.id} подтверждена.\n"
+                    f"Сумма: <b>{req.amount_rub:.2f}₽</b>",
+                )
+            except Exception as exc:
+                logger.warning("assistant moderator: failed to notify withdrawal approval user %s: %s", user.tg_id, exc)
         return AdminAssistantOutcome(f"Заявка на вывод #{req.id} подтверждена для {_user_title(user)}.")
 
     reject_withdrawal_match = re.search(r"(?:отклони|reject)\s+(?:заявку\s+)?(?:на\s+)?вывод\s*#?\s*(\d+)(.*)$", source, re.I)
@@ -562,10 +564,11 @@ async def try_handle_admin_request(
         )
         if reason:
             notify_text += f"\nПричина: {reason}"
-        try:
-            await bot.send_message(user.tg_id, notify_text)
-        except Exception as exc:
-            logger.warning("assistant moderator: failed to notify withdrawal rejection user %s: %s", user.tg_id, exc)
+        if telegram_recipient_id(user) is not None:
+            try:
+                await bot.send_message(user.tg_id, notify_text)
+            except Exception as exc:
+                logger.warning("assistant moderator: failed to notify withdrawal rejection user %s: %s", user.tg_id, exc)
         response = f"Заявка на вывод #{req.id} отклонена для {_user_title(user)}."
         if reason:
             response += f"\nПричина: {reason}"

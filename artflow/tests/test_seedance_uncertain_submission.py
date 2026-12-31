@@ -356,7 +356,7 @@ async def test_terminal_notice_replaces_review_and_stale_ack_cannot_erase_it():
     db = FakeSession(gen)
     gen.status = GenerationStatus.done
     params = json.loads(gen.input_params)
-    params["neironych_video_notice"] = repo._new_neironych_video_notice("done")
+    params["neironych_video_notice"] = repo._new_neironych_video_notice("done", recipient=1234)
     gen.input_params = json.dumps(params)
     assert not await repo.complete_neironych_video_notice(db, gen.id, "legacy-token", delivered=True)
     assert not await repo.suppress_claimed_neironych_review_notice(db, gen.id, "legacy-token")

@@ -1021,6 +1021,7 @@ async def test_active_old_video_persists_notice_intent_before_db_completion(monk
 
     monkeypatch.setattr(scheduler, "AsyncSessionLocal", FakeSession)
     monkeypatch.setattr(scheduler.repo, "get_generation_by_id", AsyncMock(return_value=video))
+    monkeypatch.setattr(scheduler.repo, "video_notice_recipient_for_generation", AsyncMock(return_value=1234))
 
     async def after_provider_completed(_session, generation):
         assert "77" in redis.scores, "intent must be durable BEFORE terminal DB commit"
@@ -1051,3 +1052,31 @@ async def test_video_notice_intent_waits_if_generation_still_processing(monkeypa
     monkeypatch.setattr(scheduler, "AsyncSessionLocal", FakeSession)
     await scheduler._sync_notice_retry_schedule(77)
     assert redis.scores["77"] > datetime.now(timezone.utc).timestamp()
+
+
+@pytest.mark.asyncio
+async def test_non_tg_active_notice_intent_is_not_inserted_and_terminal_removes_old(monkeypatch):
+    import json
+
+    from core import neironych_video_reconcile_scheduler as scheduler
+
+    redis = _FakeNoticeCursorRedis()
+    monkeypatch.setattr(scheduler, "_notice_redis_client", lambda: redis)
+    monkeypatch.setattr(scheduler.repo, "video_notice_recipient_for_generation", AsyncMock(return_value=None))
+
+    class FakeSession:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_args): return False
+        async def rollback(self): pass
+        async def execute(self, query):
+            return SimpleNamespace(one_or_none=lambda: (
+                json.dumps({"neironych_video_notice": {"state":"not_applicable","reason":"no_telegram_recipient"}}),
+                GenerationStatus.processing,
+            ))
+
+    monkeypatch.setattr(scheduler, "AsyncSessionLocal", FakeSession)
+    await scheduler._track_active_video_notice_intent(77)
+    assert "77" not in redis.scores
+    redis.scores["77"] = 0
+    await scheduler._sync_notice_retry_schedule(77)
+    assert "77" not in redis.scores

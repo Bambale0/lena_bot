@@ -605,3 +605,25 @@ async def test_lava_exact_one_kopeck_mismatch_does_not_credit(monkeypatch) -> No
         )
     assert response.status_code == 200
     confirm.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tg_id", [None, -202])
+async def test_tbank_non_telegram_owner_credits_without_telegram_send(monkeypatch, tg_id):
+    tx = SimpleNamespace(id=11, user_id=7, amount_rub=500.0, credits=50.0,
+                         provider=PaymentProvider.tbank, status=TransactionStatus.paid)
+    confirmation = AsyncMock(return_value=(tx, 150.0))
+    monkeypatch.setattr(main, "AsyncSessionLocal", _FakeSessionContext)
+    monkeypatch.setattr(main, "verify_notification_token", lambda *_: True)
+    bot = AsyncMock()
+    monkeypatch.setattr(main, "bot", bot)
+    monkeypatch.setattr(main.repo, "confirm_transaction_and_add_credits", confirmation)
+    monkeypatch.setattr(main.repo, "get_user_by_id", AsyncMock(return_value=SimpleNamespace(id=7, tg_id=tg_id)))
+    reward = AsyncMock()
+    monkeypatch.setattr(main, "_accrue_referral_commissions", reward)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/webhook/tbank", json={"Success":True,"Status":"CONFIRMED","PaymentId":"fixture"})
+    assert response.status_code == 200 and response.text == "OK"
+    confirmation.assert_awaited_once()
+    reward.assert_awaited_once()
+    assert bot.method_calls == []

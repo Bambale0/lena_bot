@@ -745,7 +745,7 @@ async def _sync_notice_retry_schedule(gen_id: int) -> None:
     """Reschedule a claimed notice using the authoritative DB receipt.
 
     An old swept ID remains in the Redis ZSET across crashes/restarts until
-    its receipt is confirmed sent/dead_letter. Never infer completion from the
+    its receipt is confirmed sent/dead_letter/not_applicable. Never infer completion from the
     return value of a network send.
     """
     async with AsyncSessionLocal() as session:
@@ -772,7 +772,7 @@ async def _sync_notice_retry_schedule(gen_id: int) -> None:
             max(now, (claimed + timedelta(seconds=settings.NEIRONYCH_VIDEO_NOTICE_LEASE_SECONDS)).timestamp())
             if claimed else now + settings.NEIRONYCH_VIDEO_RECONCILE_INTERVAL_SECONDS
         )
-    elif generation_status in (GenerationStatus.pending, GenerationStatus.processing):
+    elif state != "not_applicable" and generation_status in (GenerationStatus.pending, GenerationStatus.processing):
         # The intent may precede finish_generation's DB commit. Do not drop
         # this old ID simply because the terminal outbox row is not ready yet.
         due = now + settings.NEIRONYCH_VIDEO_RECONCILE_INTERVAL_SECONDS
@@ -794,6 +794,13 @@ async def _track_active_video_notice_intent(gen_id: int) -> None:
     Tracking before the provider call also closes the crash window between a
     committed result and the immediate Telegram delivery attempt.
     """
+    async with AsyncSessionLocal() as session:
+        recipient = await repo.video_notice_recipient_for_generation(session, gen_id)
+        await session.rollback()
+    if recipient is None:
+        # No new Redis intent for a non-TG account. Old intents will be
+        # removed by the token-fenced not_applicable receipt/sync path.
+        return
     client = _notice_redis_client()
     try:
         await client.zadd(

@@ -89,7 +89,7 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    tg_id: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False, index=True)
+    tg_id: Mapped[int | None] = mapped_column(BigInteger, unique=True, nullable=True, index=True)
     username: Mapped[str | None] = mapped_column(String(64))
     full_name: Mapped[str | None] = mapped_column(String(256))
     email: Mapped[str | None] = mapped_column(String(256), unique=True, index=True)
@@ -1271,7 +1271,7 @@ class HappyWanFeedRevision(Base):
 
 
 class PlatformIdentity(Base):
-    """Existing Telegram account mapping only; no account or wallet creation."""
+    """Verified MAX subject mapped to one canonical account."""
     __tablename__ = "account_platform_identities"
     __table_args__ = (
         UniqueConstraint("platform", "subject", name="uq_platform_identity_subject"),

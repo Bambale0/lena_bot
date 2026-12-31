@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     ENV: str = "development"
     APIX_WEB_DEV_AUTH: bool = False
     APIX_INTERNAL_LINK_ENABLED: bool = False
+    APIX_CANONICAL_REGISTRATION_ENABLED: bool = False
+    APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS: list[int] = []
     APIX_CANONICAL_FEED_WRITE_ENABLED: bool = False
     APIX_CANONICAL_REPEAT_ENABLED: bool = False
     APIX_CANONICAL_MEDIA_ENABLED: bool = False
