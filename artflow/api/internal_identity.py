@@ -214,6 +214,7 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or not settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
         or "nano-banana-2" not in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MODEL_SUBJECTS.get("nano-banana-2", ())
     ):
         raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:

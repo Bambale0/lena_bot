@@ -2,7 +2,7 @@
 
 Only exact reviewed Nano Banana 2 text-only, 1K, 1:1, count1.
 Independent APIX_CANONICAL_REPEAT_ENABLED plus identity/generation/worker
-gates, existing subject and model allowlists. No generation model expansion,
+gates, existing global subject, model and exact NB2 per-model subject allowlists. No generation model expansion,
 caller-provided prompt, source image substitution, references, edits or
 provider URL. Global feed can_repeat stays false; evaluate per-detail only.
 

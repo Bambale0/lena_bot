@@ -7,6 +7,7 @@ from api.internal_generation_read import AdmitInput, _admission_error, _job_view
 from api.internal_identity import _error, authenticated_actor
 from core.config import settings
 from db.canonical_generation import AdmissionError, admit_in
+from db.canonical_photo_registry import allowed_models
 from db.canonical_repeat import quote_repeat_in, repeat_availability_in
 from db.session import get_session
 
@@ -21,8 +22,7 @@ class RepeatQuoteInput(BaseModel):
 def _gate(actor):
     if not (settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_REPEAT_ENABLED
             and settings.APIX_CANONICAL_GENERATION_ENABLED and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
-            and actor in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
-            and "nano-banana-2" in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS):
+            and "nano-banana-2" in allowed_models(actor)):
         raise _error(404, "not_found")
 
 
@@ -83,7 +83,8 @@ async def admit(
     try:
         async with session.begin():
             row = await admit_in(session, subject=principal[0], quote_id=body.quote_id,
-                                 request_key=body.request_key, enabled=True, repeat_source_id=source_id)
+                                 request_key=body.request_key, enabled=True, repeat_source_id=source_id,
+                                 permitted_models={"nano-banana-2"})
             receipt_id = row.id
         return _job_view(*(await _owned(session, principal[0], receipt_id)))
     except AdmissionError as exc:

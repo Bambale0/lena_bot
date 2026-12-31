@@ -158,6 +158,8 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
+    assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
+    assert example["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"] == "{}"
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert get_payment_runtime() is None
     from main import app as production_app

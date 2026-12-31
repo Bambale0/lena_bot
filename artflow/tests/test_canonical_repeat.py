@@ -55,7 +55,8 @@ async def test_signed_repeat_revocation_idempotency_and_fixed_payout(pg, monkeyp
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_WORKER_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101, 102, 999])
-    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_KEYS", ["nano-banana-2"])
+    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_KEYS", ["nano-banana-2", "nano-banana-3"])
+    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {"nano-banana-2": [101, 102, 999]})
     monkeypatch.setattr(settings, "APIX_INTERNAL_MAX_KEYS", {"sandbox": SecretStr(SECRET.decode())})
     monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://test.example")
     monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_BASE_URL", "https://test.example")
@@ -129,6 +130,11 @@ async def test_signed_repeat_revocation_idempotency_and_fixed_payout(pg, monkeyp
         assert (await post(root+"/quote", {"expected_revision": 0})).status_code == 404
         monkeypatch.setattr(settings, "APIX_CANONICAL_REPEAT_ENABLED", True)
         assert (await availability(actor=999)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS",
+                            {"nano-banana-2": [101, 999], "nano-banana-3": [102]})
+        assert (await availability()).status_code == 404
+        assert (await post(root+"/quote", {"expected_revision": 0})).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {"nano-banana-2": [101, 102, 999]})
         assert (await availability()).json() == {"can_repeat": True, "source_revision": 0}
         assert (await availability(actor=101)).json() == {"can_repeat": True, "source_revision": 0}
         assert (await post(root+"/quote", {"expected_revision": 0}, actor=999)).status_code == 404
@@ -173,6 +179,10 @@ async def test_signed_repeat_revocation_idempotency_and_fixed_payout(pg, monkeyp
         assert q.status_code == 201 and q.json()["credits"] == "2.000"
         qid = q.json()["quote_id"]
         admission = {"quote_id": qid, "request_key": "repeat_123456789012"}
+        monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS",
+                            {"nano-banana-2": [101, 999], "nano-banana-3": [102]})
+        assert (await post(root+"/admit", admission)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {"nano-banana-2": [101, 102, 999]})
         assert (await post("/internal/v1/generations/admit", admission)).status_code == 404
         assert (await post(root+"/admit", admission, actor=101)).status_code == 404
         responses = await asyncio.gather(*[post(root+"/admit", admission) for _ in range(3)])
