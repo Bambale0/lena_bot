@@ -1008,8 +1008,18 @@ async def lifespan(app: FastAPI):
     kling4_stop = asyncio.Event()
     kling4_task = asyncio.create_task(run_kling4_recovery(kling4_stop))
 
+    canonical_task = None
+    canonical_stop = asyncio.Event()
+    if (settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_GENERATION_ENABLED
+            and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED):
+        from db.canonical_generation_worker import run_scheduler
+        canonical_task = asyncio.create_task(run_scheduler(canonical_stop))
+
     yield
 
+    canonical_stop.set()
+    if canonical_task is not None:
+        await canonical_task
     kling4_stop.set()
     await kling4_task
 
@@ -1127,6 +1137,9 @@ UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount(settings.STATIC_UPLOAD_URL_PATH, UploadStaticFiles(directory=str(UPLOAD_ROOT)), name="static_upload")
 logging.getLogger("uvicorn.access").addFilter(HideInternalIdentityAccessLog())
 app.include_router(internal_identity_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_GENERATION_ENABLED:
+    from api.internal_generation_read import router as canonical_generation_router
+    app.include_router(canonical_generation_router)
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
 app.include_router(happywan_trend_admin_router)

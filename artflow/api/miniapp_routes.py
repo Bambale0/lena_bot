@@ -946,6 +946,9 @@ async def _reconcile_generation_status(session: AsyncSession, gen):
     age = now - created_at
 
     stored_task_id = (gen.task_id or '').strip()
+    if stored_task_id.removeprefix("web:").startswith("canonical-held:"):
+        # Canonical outbox exclusively owns submission, reconciliation and settlement.
+        return gen
     if gen.model == "happywan" and stored_task_id.removeprefix("web:").startswith("happywan-ready:"):
         # Customer status/history is read-only. Only the worker may submit this job.
         return gen
