@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     APIX_CANONICAL_GENERATION_WORKER_ENABLED: bool = False
     APIX_CANONICAL_GENERATION_MAX_SUBJECTS: list[int] = []  # explicit pilot subjects
     APIX_CANONICAL_GENERATION_MODEL_KEYS: list[str] = []  # explicit reviewed write models
+    APIX_CANONICAL_GENERATION_MODEL_SUBJECTS: dict[str, list[int]] = {}
     APIX_CANONICAL_CATALOG_ENABLED: bool = False
     APIX_CANONICAL_CATALOG_MAX_SUBJECTS: list[int] = []
     APIX_CANONICAL_WORKS_ENABLED: bool = False

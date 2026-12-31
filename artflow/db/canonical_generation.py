@@ -18,15 +18,15 @@ from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from api.image_prompt_limits import validate_image_prompt
-from api.neironych_nano2 import MODEL, build_payload
+from api.neironych_nano2 import MODEL
 from core.config import settings
 from core.model_pricing import image_pricing_keys
-from core.provider_routing import get_nano2_route
 from db.canonical_generation_models import (
     CanonicalAdmission,
     CanonicalQuote,
     CanonicalSubmissionOutbox,
 )
+from db.canonical_photo_registry import CONTRACTS, MAX_PROMPT_BYTES
 from db.models import (
     CreditLedgerEntry,
     FeedRemixPayout,
@@ -41,8 +41,7 @@ from db.models import (
 )
 from db.repository import has_unlimited_image_model
 
-REVISION = "canonical-nb2-text-1k-1to1-v1"
-MAX_PROMPT_BYTES = 16000
+REVISION = CONTRACTS[MODEL].revision
 QUOTE_TTL = timedelta(minutes=5)
 
 
@@ -132,8 +131,11 @@ async def _linked_owner(session, subject):
     return str(row.id), user
 
 
-async def _price(session, user_id, *, lock=True):
-    keys = image_pricing_keys(MODEL, "1K")
+async def _price(session, user_id, *, model=MODEL, lock=True):
+    contract = CONTRACTS.get(model)
+    if contract is None:
+        raise AdmissionError("Unsupported model contract")
+    keys = image_pricing_keys(model, "1K")
     if not keys:
         raise AdmissionError("Unsupported tariff contract")
     # Same ordered active variant→base semantics as TG resolve_image_model_cost.
@@ -151,15 +153,15 @@ async def _price(session, user_id, *, lock=True):
     rows = (await session.scalars(stmt)).all()
     by_key = {row.model_key: row for row in rows}
     cost = next((by_key[key] for key in keys if key in by_key), None)
-    if cost is None or (await get_nano2_route(session)).primary_provider != "neironych":
+    if cost is None or (await contract.route(session)).primary_provider != "neironych":
         raise AdmissionError("Canonical Neironych model unavailable")
     # Pilot is paid only. Never charge someone entitled to free/unlimited use.
-    if await has_unlimited_image_model(session, user_id, MODEL):
+    if await has_unlimited_image_model(session, user_id, model):
         raise AdmissionError("Unlimited image entitlement not supported by pilot")
     return cost.id, _money(cost.credits)
 
 
-async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False):
+async def quote_in(session, *, subject: int, prompt: str, model=MODEL, enabled: bool = False):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
     if not isinstance(prompt, str):
@@ -170,10 +172,18 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
     except UnicodeError:
         raise AdmissionError("Invalid prompt encoding") from None
     prompt = prompt.strip()
-    validate_image_prompt(MODEL, prompt)
-    payload = build_payload(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
-    frozen = {"revision": REVISION, "provider": "neironych", "refs": [], "payload": payload}
-    cost_id, credits = await _price(session, user.id)
+    contract = CONTRACTS.get(model)
+    if contract is None:
+        raise AdmissionError("Unsupported model contract")
+    validate_image_prompt(model, prompt)
+    payload = contract.payload(prompt)
+    frozen = {
+        "revision": contract.revision,
+        "provider": "neironych",
+        "refs": [],
+        "payload": payload,
+    }
+    cost_id, credits = await _price(session, user.id, model=model)
     quote = CanonicalQuote(
         id=str(uuid.uuid4()),
         user_id=user.id,
@@ -190,7 +200,13 @@ async def quote_in(session, *, subject: int, prompt: str, enabled: bool = False)
 
 
 async def admit_in(
-    session, *, subject: int, quote_id: str, request_key: str, enabled: bool = False
+    session,
+    *,
+    subject: int,
+    quote_id: str,
+    request_key: str,
+    permitted_models=None,
+    enabled: bool = False,
 ):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
@@ -231,9 +247,21 @@ async def admit_in(
         select(CanonicalAdmission.id).where(CanonicalAdmission.quote_id == quote.id)
     ):
         raise AdmissionError("Quote already admitted")
-    if quote.expires_at <= datetime.now(timezone.utc) or quote.payload.get("revision") != REVISION:
+    model = quote.payload["payload"]["model"]
+    contract = CONTRACTS.get(model)
+    if contract is None or (permitted_models is not None and model not in permitted_models):
+        raise AdmissionError("Model not allowed")
+    if (
+        quote.expires_at <= datetime.now(timezone.utc)
+        or quote.payload.get("revision") != contract.revision
+    ):
         raise AdmissionError("Quote expired")
-    cost_id, cost = await _price(session, user.id)
+    if (
+        quote.payload["payload"] != contract.payload(quote.payload["payload"]["prompt"])
+        or quote.payload.get("refs") != []
+    ):
+        raise AdmissionError("Quote contract changed")
+    cost_id, cost = await _price(session, user.id, model=model)
     if cost_id != quote.cost_id or cost != quote.credits:
         raise AdmissionError("Tariff changed; requote")
     balance = await adjust_balance_in(
@@ -242,7 +270,7 @@ async def admit_in(
     prompt = quote.payload["payload"]["prompt"]
     image = ImageSession(
         user_id=user.id,
-        model=MODEL,
+        model=model,
         mode="text",
         aspect_ratio="1:1",
         quality="1K",
@@ -256,14 +284,14 @@ async def admit_in(
     # separate future worker owns this marker; no endpoint calls admission yet.
     gen = Generation(
         user_id=user.id,
-        model=MODEL,
+        model=model,
         gen_type=GenerationType.image,
         prompt=prompt,
         credits_spent=float(cost),
         status=GenerationStatus.pending,
         image_session_id=image.id,
         action_type=ImageGenerationAction.initial,
-        input_params=json.dumps({"canonical_surface": "max", "revision": REVISION}),
+        input_params=json.dumps({"canonical_surface": "max", "revision": contract.revision}),
     )
     session.add(gen)
     await session.flush()
