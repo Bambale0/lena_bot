@@ -1172,10 +1172,14 @@ if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_CATALOG_ENABL
     from api.internal_catalog import router as canonical_catalog_router
 
     app.include_router(canonical_catalog_router)
-if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PAYMENT_ENABLED:
+if (settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PAYMENT_ENABLED
+        and settings.APIX_CANONICAL_PAYMENT_DEMO_RUNTIME_ENABLED):
+    from api.internal_payment import get_payment_runtime
     from api.internal_payment import router as canonical_payment_router
 
-    app.include_router(canonical_payment_router)
+    # Invalid or missing reviewed config must not expose the callback or API.
+    if get_payment_runtime() is not None:
+        app.include_router(canonical_payment_router)
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
 app.include_router(happywan_trend_admin_router)

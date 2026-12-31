@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import ssl
+import stat
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import certifi
@@ -52,6 +55,7 @@ class ReviewedDemoConfig:
     operator_reviewed: bool = False
     ca_bundle: str | None = field(default=None, repr=False)
     bearer: str | None = field(default=None, repr=False)
+    ca_bundle_sha256: str | None = field(default=None, repr=False)
 
     def __post_init__(self):
         if (self.operator_reviewed is not True
@@ -81,8 +85,22 @@ def strict_tls(config: ReviewedDemoConfig) -> ssl.SSLContext:
     try:
         context = ssl.create_default_context(cafile=certifi.where())
         if config.ca_bundle:
-            context.load_verify_locations(cafile=config.ca_bundle)
-    except (OSError, ssl.SSLError) as exc:
+            root = Path(config.ca_bundle)
+            if not root.is_absolute() or root.resolve() != root:
+                raise ValueError("Invalid reviewed CA path")
+            fd = os.open(root, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= MAX_RESPONSE:
+                    raise ValueError("Invalid reviewed CA size")
+                raw = stream.read(MAX_RESPONSE + 1)
+            if len(raw) != info.st_size or (config.ca_bundle_sha256 and
+                    _digest(raw.decode("ascii")) != config.ca_bundle_sha256):
+                raise ValueError("Invalid reviewed CA digest")
+            context.load_verify_locations(cadata=raw.decode("ascii"))
+        elif config.ca_bundle_sha256:
+            raise ValueError("Reviewed CA missing")
+    except (OSError, ssl.SSLError, ValueError, UnicodeError) as exc:
         raise PaymentConflict("Bank trust configuration unavailable") from exc
     if not context.check_hostname or context.verify_mode != ssl.CERT_REQUIRED:
         raise PaymentConflict("Bank trust configuration unavailable")

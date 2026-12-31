@@ -280,7 +280,7 @@ async def test_signed_payment_api_end_to_end(sessions, monkeypatch):
             return InitResult(self.proof(order, "NEW"), "https://checkout.example.test/fixture")
 
     adapter = CheckoutFake()
-    runtime = PaymentRuntime(adapter, b"x"*32, frozenset({"checkout.example.test"}), "fake-password", frozenset({"fixture"}))
+    runtime = PaymentRuntime(adapter, b"x"*32, frozenset({"checkout.example.test"}), "fake-password", frozenset({"fixture"}), allow_admission=True)
     key = b"fixture-internal-key-32-bytes-0000"
     monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_CANONICAL_PAYMENT_ENABLED", True)
@@ -310,6 +310,12 @@ async def test_signed_payment_api_end_to_end(sessions, monkeypatch):
         # Flag alone and missing production runtime cannot admit.
         assert (await api("POST", quote_path, {"plan_key": "fixture"})).status_code == 503
         assert (await api("GET", "/internal/v1/payments/plans")).status_code == 503
+        app.dependency_overrides[get_payment_runtime] = lambda: replace(runtime, allow_admission=False)
+        assert (await api("GET", "/internal/v1/payments/plans")).status_code == 503
+        assert (await api("POST", quote_path, {"plan_key": "fixture"})).status_code == 503
+        assert (await api("POST", admit_path, {"request_key": "unauthorized-fixture"})).status_code == 503
+        async with sessions() as s:
+            assert not (await s.scalars(select(CanonicalPayment))).all()
         app.dependency_overrides[get_payment_runtime] = lambda: runtime
         catalog = await api("GET", "/internal/v1/payments/plans")
         assert catalog.json() == {"items": [{"plan_key": "fixture", "label": "Fixture", "price_rub_minor": 1000, "credits": "3.333333"}]}
