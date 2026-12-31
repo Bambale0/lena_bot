@@ -35,6 +35,7 @@ from bot.utils.deep_links import build_start_payload
 from bot.utils.telegram_media import local_media_path
 from bot.utils.telegram_ui import safe_answer_callback, safe_edit_message
 from core.kling4_access import visible_model_costs
+from core.telegram_identity import telegram_recipient_id
 from db import repository as repo
 from db.models import PromptStatus, User, UserPrompt
 from db.prompt_repository import (
@@ -323,7 +324,7 @@ async def _launch_prompt_generation(
 
     if rewards["author"] > 0:
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 parts = [f"+{rewards['author']} 💋 автору"]
                 if rewards["l2"] > 0:
@@ -598,7 +599,7 @@ async def cb_prompt_skip_ref(
     )
     if rewards["author"] > 0:
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 parts = [f"+{rewards['author']} 💋 автору"]
                 if rewards["l2"] > 0:
@@ -750,7 +751,7 @@ async def fsm_prompt_use_reference(
     )
     if rewards["author"] > 0:
         author = await repo.get_user_by_id(session, prompt.author_id)
-        if author:
+        if telegram_recipient_id(author) is not None:
             try:
                 parts = [f"+{rewards['author']} 💋 автору"]
                 if rewards["l2"] > 0:
@@ -1044,7 +1045,7 @@ async def cb_mod_approve(call: CallbackQuery, session: AsyncSession, bot: Bot) -
     )
     await call.answer("Одобрено ✓")
     author = await repo.get_user_by_id(session, prompt.author_id)
-    if author:
+    if telegram_recipient_id(author) is not None:
         try:
             await bot.send_message(
                 author.tg_id,
@@ -1076,7 +1077,7 @@ async def cb_mod_reject_reason(message: Message, state: FSMContext, session: Asy
         return
     await message.answer(f"❌ Промпт #{prompt_id} «{prompt.title}» — отклонён.\nПричина: {reason}")
     author = await repo.get_user_by_id(session, prompt.author_id)
-    if author:
+    if telegram_recipient_id(author) is not None:
         try:
             await bot.send_message(
                 author.tg_id,
@@ -1099,7 +1100,7 @@ async def cb_mod_deactivate(call: CallbackQuery, session: AsyncSession, bot: Bot
     )
     await call.answer("Деактивировано ✓")
     author = await repo.get_user_by_id(session, prompt.author_id)
-    if author:
+    if telegram_recipient_id(author) is not None:
         try:
             await bot.send_message(author.tg_id, f"⚠️ Ваш промпт «<b>{prompt.title}</b>» скрыт администратором.")
         except Exception:

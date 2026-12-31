@@ -1189,6 +1189,17 @@ async def unban_user(session: AsyncSession, tg_id: int | None) -> bool:
     return result.scalar_one_or_none() is not None
 
 
+async def set_user_banned_by_id(session: AsyncSession, user_id: int, *, banned: bool) -> bool:
+    """Admin caller has already authorized the exact canonical account target."""
+    if type(user_id) is not int or user_id <= 0 or type(banned) is not bool:
+        return False
+    result = await session.execute(
+        update(User).where(User.id == user_id).values(is_banned=banned).returning(User.id)
+    )
+    await session.commit()
+    return result.scalar_one_or_none() is not None
+
+
 # ─── Generations ─────────────────────────────────────────────────────────────
 
 async def create_generation(

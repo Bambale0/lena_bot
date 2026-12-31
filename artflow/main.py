@@ -127,6 +127,7 @@ from core.neironych_video_poll_gate import require_neironych_video_redis_ready
 from core.neironych_video_reconcile_scheduler import run_neironych_video_reconcile_scheduler
 from core.provider_errors import known_generation_user_error
 from core.provider_logging import callback_anomaly, safe_identifier
+from core.telegram_identity import positive_telegram_id, telegram_recipient_id
 from db import repository as repo
 from db.models import (
     Generation,
@@ -549,14 +550,14 @@ async def _release_telegram_update(update_id: int, token: str) -> bool:
         return False
 
 
-async def _get_midjourney_context(user_tg_id: int):
-    if not bot or not dp:
+async def _get_midjourney_context(user_tg_id: int | None):
+    if positive_telegram_id(user_tg_id) is None or not bot or not dp:
         return None
     return dp.fsm.get_context(bot=bot, chat_id=user_tg_id, user_id=user_tg_id)
 
 
-async def _delete_midjourney_status_message(user_tg_id: int, message_id: int | None) -> None:
-    if not bot or not message_id:
+async def _delete_midjourney_status_message(user_tg_id: int | None, message_id: int | None) -> None:
+    if positive_telegram_id(user_tg_id) is None or not bot or not message_id:
         return
     try:
         await bot.delete_message(chat_id=user_tg_id, message_id=message_id)
@@ -571,7 +572,7 @@ async def _delete_midjourney_status_message(user_tg_id: int, message_id: int | N
 async def _mark_midjourney_failed(
     session,
     gen: Generation,
-    user_tg_id: int,
+    user_tg_id: int | None,
     error_text: str,
     *,
     state_ctx=None,
@@ -774,7 +775,7 @@ async def _accrue_referral_commissions(session, user: "User", transaction, bot_i
             )
             continue
         referrer = await repo.get_user_by_id(session, ref_id)
-        if referrer and active_bot:
+        if telegram_recipient_id(referrer) is not None and active_bot:
             try:
                 await active_bot.send_message(
                     referrer.tg_id,
@@ -1379,7 +1380,8 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
             logger.warning("Midjourney webhook user not found for generation=%s", gen.id)
             return {"ok": True}
 
-        state_ctx = await _get_midjourney_context(user.tg_id)
+        recipient = telegram_recipient_id(user)
+        state_ctx = await _get_midjourney_context(recipient) if recipient is not None else None
 
         if not task_result.is_success:
             err = task_result.fail_reason or payload.get("description") or "Midjourney task failed"
@@ -1389,7 +1391,7 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
             if not failed:
                 logger.info("Midjourney failure callback ignored for final generation=%s", gen.id)
                 return {"ok": True}
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 user_err = _sanitize_provider_error(None if generation_prompt_is_protected(gen) else err)
                 await bot.send_message(
                     user.tg_id,
@@ -1408,7 +1410,7 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
                 if not failed:
                     logger.info("Midjourney empty-image callback ignored for final generation=%s", gen.id)
                     return {"ok": True}
-                if bot and _should_notify_generation_in_bot(gen):
+                if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                     await bot.send_message(
                         user.tg_id,
                         "❌ Midjourney вернул успех, но без изображения."
@@ -1419,13 +1421,13 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
                 return {"ok": True}
 
             await repo.finish_generation(session, gen.id, task_result.image_url)
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 await _finish_midjourney_image_generation(gen, user.tg_id, task_result, state_ctx=state_ctx)
             return {"ok": True}
 
         if gen.model == _MJ_DESCRIBE_MODEL:
             await repo.finish_generation(session, gen.id, task_result.task_id)
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 await _finish_midjourney_describe_generation(gen, user.tg_id, task_result, state_ctx=state_ctx)
             return {"ok": True}
 
@@ -1442,7 +1444,7 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
                 if not failed:
                     logger.info("Midjourney empty-video callback ignored for final generation=%s", gen.id)
                     return {"ok": True}
-                if bot and _should_notify_generation_in_bot(gen):
+                if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                     await bot.send_message(
                         user.tg_id,
                         "❌ Midjourney вернул успех, но без видео."
@@ -1453,7 +1455,7 @@ async def midjourney_webhook(request: Request, secret: str | None = None) -> dic
                 return {"ok": True}
 
             await repo.finish_generation(session, gen.id, resolved_video_url)
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 await _finish_midjourney_video_generation(gen, user.tg_id, task_result, state_ctx=state_ctx)
             return {"ok": True}
 
@@ -1488,7 +1490,7 @@ async def cryptobot_webhook(request: Request) -> dict:
             user = await repo.get_user_by_id(session, tx.user_id)
             if user:
                 await _accrue_referral_commissions(session, user, tx, bot)
-                if bot:
+                if bot and telegram_recipient_id(user) is not None:
                     try:
                         await bot.send_message(
                             user.tg_id,
@@ -1549,7 +1551,7 @@ async def tbank_webhook(request: Request) -> PlainTextResponse:
                 user = await repo.get_user_by_id(session, tx.user_id)
                 if user:
                     await _accrue_referral_commissions(session, user, tx, bot)
-                    if bot:
+                    if bot and telegram_recipient_id(user) is not None:
                         try:
                             await bot.send_message(
                                 user.tg_id,
@@ -1673,7 +1675,7 @@ async def lava_webhook(request: Request) -> PlainTextResponse:
             user = await repo.get_user_by_id(session, tx.user_id)
             if user:
                 await _accrue_referral_commissions(session, user, tx, bot)
-                if bot:
+                if bot and telegram_recipient_id(user) is not None:
                     try:
                         await bot.send_message(
                             user.tg_id,
@@ -1813,7 +1815,7 @@ async def tribute_webhook(request: Request) -> dict:
             if confirmed:
                 paid_tx, new_balance = confirmed
                 await _accrue_referral_commissions(session, user, paid_tx, bot)
-                if bot:
+                if bot and telegram_recipient_id(user) is not None:
                     try:
                         await bot.send_message(
                             user.tg_id,
@@ -1888,7 +1890,7 @@ async def tribute_webhook(request: Request) -> dict:
                 user = await repo.get_user_by_id(session, paid_tx.user_id)
                 if user:
                     await _accrue_referral_commissions(session, user, paid_tx, bot)
-                    if bot:
+                    if bot and telegram_recipient_id(user) is not None:
                         try:
                             await bot.send_message(
                                 user.tg_id,
@@ -2103,7 +2105,7 @@ async def kie_webhook(
                 gen.id,
                 err,
                 refund_note=f"kie_webhook:{user_err}"[:160],
-                **({"video_notice_kind": "failed"} if gen.model in KLING4_MODELS and _should_notify_generation_in_bot(gen) else {}),
+                **({"video_notice_kind": "failed"} if gen.model in KLING4_MODELS and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen) else {}),
                 **({"expected_task_id": gen.task_id} if strict_nexus_image else {}),
             )
             if not failed:
@@ -2113,7 +2115,7 @@ async def kie_webhook(
                 from api.miniapp_routes import _deliver_pending_neironych_video_notice
                 await _deliver_pending_neironych_video_notice(session, gen.id)
                 return {"ok": True}
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 try:
                     if provider == "nexus" and gen.gen_type == GenerationType.image:
                         public_error = generation_public_error(gen, error_override=err) or "Ошибка генератора."
@@ -2162,7 +2164,7 @@ async def kie_webhook(
             if not failed:
                 logger.info("KIE empty-result callback ignored for final generation=%s", gen.id)
                 return {"ok": True}
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 try:
                     await bot.send_message(
                         user.tg_id,
@@ -2212,7 +2214,7 @@ async def kie_webhook(
             if not failed:
                 logger.info("KIE reference-echo callback ignored for final generation=%s", gen.id)
                 return {"ok": True}
-            if bot and _should_notify_generation_in_bot(gen):
+            if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
                 try:
                     await bot.send_message(
                         user.tg_id,
@@ -2226,7 +2228,7 @@ async def kie_webhook(
 
         result_url = result_urls[0]
 
-        wan_notify = strict_wan_video and _should_notify_generation_in_bot(gen)
+        wan_notify = strict_wan_video and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen)
         finished = await repo.finish_generation(
             session, gen.id, result_url, result_urls=result_urls,
             **({"expected_task_id": gen.task_id} if strict_nexus_image or strict_wan_video else {}),
@@ -2255,7 +2257,7 @@ async def kie_webhook(
                 gen.id,
             )
 
-        if bot and _should_notify_generation_in_bot(gen):
+        if bot and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen):
             try:
                 from bot.keyboards.models import (
                     after_generation_kb,
@@ -2641,11 +2643,11 @@ async def kie_music_webhook(
             db_user = await repo.get_user_by_id(session, db_gen.user_id)
 
     # Pop only on final success or final failure.
-    tg_id = pop_task(task_id)
+    tg_id = positive_telegram_id(pop_task(task_id))
     miniapp_gen_id = pop_miniapp_task(task_id)
     is_web_generation = is_web_task_id(getattr(db_gen, "task_id", None))
-    if not tg_id and db_user and not is_web_generation:
-        tg_id = db_user.tg_id
+    if db_gen is not None:
+        tg_id = None if is_web_generation else telegram_recipient_id(db_user)
 
     generation_id = db_gen.id if db_gen else miniapp_gen_id
 
