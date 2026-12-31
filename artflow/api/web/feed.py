@@ -232,6 +232,10 @@ async def publish_own_generation_to_feed(
         mirrored = await mirror_url(url, subdir="feed")
         clean_urls.append(mirrored or url)
 
+    from db.feed_publication import mark_legacy_feed_published
+
+    if not await mark_legacy_feed_published(session, gen_id=generation_id, owner_id=user.id):
+        return error_response(404, "Generation not found")
     generation.is_public_feed = True
     generation.result_url = clean_urls[0]
     generation.result_urls = json.dumps(clean_urls, ensure_ascii=False)

@@ -306,3 +306,63 @@ async def test_signed_feed_write_api(sessions, monkeypatch):
         assert (await send("GET", prefix+"/like", actor=10002)).status_code == 404
         assert (await send("POST", prefix+"/share", actor=10002)).status_code == 404
         assert (await send("PUT", prefix+"/publication", publish)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_legacy_and_canonical_writers_serialize_on_generation(sessions):
+    from db.feed_engagement import record_feed_engagement, record_feed_engagement_in
+
+    async with sessions.begin() as s:
+        await set_publication(s, actor_id=1, generation_id=10, published=True, expected_revision=0)
+
+    # Legacy write holds generation and engagement locks in caller transaction.
+    async with sessions.begin() as legacy:
+        result = await record_feed_engagement_in(legacy, generation_id=10, user_id=2, action="like")
+        assert result.created
+        async def desired_unlike():
+            async with sessions.begin() as canonical:
+                return await set_feed_like(canonical, actor_id=2, generation_id=10, liked=False)
+        pending = asyncio.create_task(desired_unlike())
+        await asyncio.sleep(.1)
+        assert not pending.done()
+    assert (await asyncio.wait_for(pending, 5)).likes_count == 7
+
+    # Withdrawal holding Generation lock prevents legacy share insert, not
+    # merely the subsequent aggregate UPDATE. No orphan engagement is created.
+    async with sessions.begin() as s:
+        await set_publication(s, actor_id=1, generation_id=10, published=False, expected_revision=1)
+        async def legacy_share():
+            async with sessions() as other:
+                return await record_feed_engagement(other, generation_id=10, user_id=2, action="share")
+        pending = asyncio.create_task(legacy_share())
+        await asyncio.sleep(.1)
+        assert not pending.done()
+    assert (await asyncio.wait_for(pending, 5)).generation is None
+    async with sessions() as s:
+        rows = (await s.scalars(select(FeedEngagement).where(FeedEngagement.generation_id == 10))).all()
+        assert rows == []
+        gen = await s.get(Generation, 10)
+        assert gen.likes_count == 7 and gen.shares_count == 0
+
+
+@pytest.mark.asyncio
+async def test_stale_legacy_publish_still_performs_real_visibility_transition(sessions):
+    from db.feed_publication import mark_legacy_feed_published
+
+    async with sessions.begin() as s:
+        await set_publication(s, actor_id=1, generation_id=10, published=True, expected_revision=0)
+    # Legacy route reads a public row before (potentially slow) media mirroring.
+    async with sessions.begin() as legacy:
+        gen = await legacy.get(Generation, 10)
+        assert gen.is_public_feed is True
+        async with sessions.begin() as common:
+            await set_publication(common, actor_id=1, generation_id=10, published=False, expected_revision=1)
+        # ORM identity map still thinks True; simple assignment is a no-op.
+        assert gen.is_public_feed is True
+        assert not await mark_legacy_feed_published(legacy, gen_id=10, owner_id=2)
+        assert await mark_legacy_feed_published(legacy, gen_id=10, owner_id=1)
+        gen.is_public_feed = True
+    async with sessions.begin() as s:
+        assert await require_public_revision(s, actor_id=2, generation_id=10, expected_revision=3) == 3
+        gen = await s.get(Generation, 10)
+        assert gen.is_prompt_library is False
