@@ -46,7 +46,12 @@ def test_referral_lineage_migration_is_current_head() -> None:
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["064_winter_theme"]
+    assert scripts.get_heads() == ["069_canonical_checkout"]
+    assert scripts.get_revision("069_canonical_checkout").down_revision == "068_canonical_payments"
+    assert scripts.get_revision("068_canonical_payments").down_revision == "067_canonical_feed"
+    assert scripts.get_revision("067_canonical_feed").down_revision == "066_canonical_generation"
+    assert scripts.get_revision("066_canonical_generation").down_revision == "065_platform_identity"
+    assert scripts.get_revision("065_platform_identity").down_revision == "064_winter_theme"
     assert scripts.get_revision("064_winter_theme").down_revision == "063_happywan_feed_revisions"
     assert scripts.get_revision("063_happywan_feed_revisions").down_revision == "062_happywan_canary_uses"
     assert scripts.get_revision("062_happywan_canary_uses").down_revision == "061_happywan_trend_grants"

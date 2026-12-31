@@ -23,6 +23,7 @@ from bot.handlers import (
     image_gen,
     marketplace,
     payment,
+    platform_link,
     stale_callbacks,
     start,
     video_gen,
@@ -119,6 +120,7 @@ async def main() -> None:
     dp.message.middleware(await _make_throttling_middleware(redis_client))
 
     # Routers
+    dp.include_router(platform_link.router)
     dp.include_router(start.router)
     dp.include_router(image_gen.router)
     dp.include_router(happywan.router)

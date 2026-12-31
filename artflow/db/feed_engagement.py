@@ -64,7 +64,7 @@ class FeedEngagementResult:
     created: bool
 
 
-async def record_feed_engagement(
+async def record_feed_engagement_in(
     session: AsyncSession,
     *,
     generation_id: int,
@@ -73,9 +73,9 @@ async def record_feed_engagement(
 ) -> FeedEngagementResult:
     """Record one user/action pair and update the aggregate counter exactly once.
 
-    The database unique constraint is the source of truth. Concurrent requests
-    from the same user can race safely: only the first insert wins and only that
-    request increments the denormalized feed counter.
+    The caller owns the transaction. Acquire the Generation lock before any
+    engagement key lock: canonical desired-state writers and legacy writers
+    then serialize in the same order, including withdrawal.
     """
     if action not in _VALID_ACTIONS:
         raise ValueError(f"Unsupported feed engagement action: {action}")
@@ -84,7 +84,7 @@ async def record_feed_engagement(
         select(Generation).where(
             Generation.id == int(generation_id),
             Generation.is_public_feed.is_(True),
-        )
+        ).with_for_update().execution_options(populate_existing=True)
     )
     generation = current.scalar_one_or_none()
     if generation is None:
@@ -113,7 +113,22 @@ async def record_feed_engagement(
             .values({counter.key: counter + 1})
         )
 
-    await session.commit()
-    if created:
-        await session.refresh(generation)
     return FeedEngagementResult(generation=generation, created=created)
+
+
+async def record_feed_engagement(
+    session: AsyncSession,
+    *,
+    generation_id: int,
+    user_id: int,
+    action: FeedEngagementAction,
+) -> FeedEngagementResult:
+    """Legacy commit/refresh wrapper; transaction-only logic is shareable."""
+    result = await record_feed_engagement_in(
+        session, generation_id=generation_id, user_id=user_id, action=action,
+    )
+    if result.generation is not None:
+        await session.commit()
+        if result.created:
+            await session.refresh(result.generation)
+    return result

@@ -48,6 +48,8 @@ from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
 from api.happywan_fixed_media_routes import router as happywan_fixed_media_router
 from api.happywan_trend_admin import router as happywan_trend_admin_router
 from api.happywan_trend_public import router as happywan_trend_router
+from api.internal_identity import HideInternalIdentityAccessLog
+from api.internal_identity import router as internal_identity_router
 from api.kie_webhook import (
     extract_error,
     extract_result_urls,
@@ -946,8 +948,9 @@ async def lifespan(app: FastAPI):
     dp.message.middleware(ThrottlingMiddleware(redis_client))
 
     # Routers
-    from bot.handlers import channel_share
+    from bot.handlers import channel_share, platform_link
 
+    dp.include_router(platform_link.router)
     dp.include_router(start.router)
     dp.include_router(channel_share.router)
     dp.include_router(assistant.router)
@@ -1005,8 +1008,18 @@ async def lifespan(app: FastAPI):
     kling4_stop = asyncio.Event()
     kling4_task = asyncio.create_task(run_kling4_recovery(kling4_stop))
 
+    canonical_task = None
+    canonical_stop = asyncio.Event()
+    if (settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_GENERATION_ENABLED
+            and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED):
+        from db.canonical_generation_worker import run_scheduler
+        canonical_task = asyncio.create_task(run_scheduler(canonical_stop))
+
     yield
 
+    canonical_stop.set()
+    if canonical_task is not None:
+        await canonical_task
     kling4_stop.set()
     await kling4_task
 
@@ -1096,6 +1109,9 @@ class UploadStaticFiles(StaticFiles):
 async def miniapp_no_cache(request, call_next):
     response = await call_next(request)
     path = request.url.path
+    if path.startswith("/internal/v1/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if path.startswith("/app/assets/") and response.status_code < 400:
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         if "Pragma" in response.headers:
@@ -1119,6 +1135,31 @@ async def miniapp_no_cache(request, call_next):
 
 UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount(settings.STATIC_UPLOAD_URL_PATH, UploadStaticFiles(directory=str(UPLOAD_ROOT)), name="static_upload")
+logging.getLogger("uvicorn.access").addFilter(HideInternalIdentityAccessLog())
+app.include_router(internal_identity_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_TRENDS_READ_ENABLED:
+    from api.internal_trends_read import router as canonical_trends_router
+
+    app.include_router(canonical_trends_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
+    from api.internal_feed_write import router as canonical_feed_router
+
+    app.include_router(canonical_feed_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_GENERATION_ENABLED:
+    from api.internal_generation_read import router as canonical_generation_router
+    app.include_router(canonical_generation_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_WORKS_ENABLED:
+    from api.internal_works import router as canonical_works_router
+
+    app.include_router(canonical_works_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_CATALOG_ENABLED:
+    from api.internal_catalog import router as canonical_catalog_router
+
+    app.include_router(canonical_catalog_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PAYMENT_ENABLED:
+    from api.internal_payment import router as canonical_payment_router
+
+    app.include_router(canonical_payment_router)
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
 app.include_router(happywan_trend_admin_router)
