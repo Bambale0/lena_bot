@@ -251,6 +251,22 @@ async def test_signed_registration_concurrent_conflicts_and_zero_grants(pg, monk
             assert await internal_identity.confirm_by_tg(s,101,lid)
         assert (await send("POST",LINK+"/"+lid+"/confirm",actor=1005)).status_code == 200
         assert (await send("GET",ACCOUNT,actor=1005)).json() == {"mode":"telegram_linked","payment_eligible":True}
+        # Registration freeze must leave an enrolled owner able to read exact mode.
+        monkeypatch.setattr(settings, "APIX_CANONICAL_REGISTRATION_ENABLED", False)
+        assert (await send("GET",ACCOUNT)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_CANONICAL_ACCOUNT_MODE_ENABLED", True)
+        monkeypatch.setattr(settings, "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS", [1001,1003,1005])
+        assert (await send("GET",ACCOUNT)).json() == {"mode":"max_only","payment_eligible":False}
+        assert (await send("GET",ACCOUNT,actor=1005)).json() == {"mode":"telegram_linked","payment_eligible":True}
+        assert (await send("GET",ACCOUNT,actor=1003)).json() == {"mode":"none","payment_eligible":False}
+        assert (await send("GET",ACCOUNT,actor=1002)).status_code == 404
+        assert (await client.get(ACCOUNT)).status_code == 401
+        assert (await send("POST",PREFIX,actor=1003)).status_code == 404
+        assert (await send("POST",base+"/confirm",{"confirm":True})).status_code == 404
+        assert (await send("POST",base+"/cancel")).status_code == 404
+        assert (await send("GET",base)).status_code == 404
+        monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", False)
+        assert (await send("GET",ACCOUNT)).status_code == 404
     with pytest.raises(DBAPIError, match="receipt is immutable"):
         async with factory.begin() as s:
             await s.execute(update(AccountRegistrationChallenge).where(
