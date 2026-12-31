@@ -182,6 +182,7 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
         "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED",
         "APIX_CANONICAL_VIDEO_REF_ENABLED", "APIX_CANONICAL_VIDEO_REF_WORKER_ENABLED",
+        "APIX_CANONICAL_VIDEO_REF_REAL_PREP_ENABLED",
         "APIX_CANONICAL_REGISTRATION_ENABLED", "APIX_CANONICAL_ACCOUNT_MODE_ENABLED",
         "APIX_CANONICAL_MEDIA_VIDEO_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED",
     }
@@ -192,7 +193,8 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS",
         "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS", "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS",
-        "APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS",
+        "APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS", "APIX_CANONICAL_VIDEO_REF_REAL_PREP_MAX_SUBJECTS",
+        "APIX_CANONICAL_VIDEO_REF_STORAGE_HOSTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
@@ -214,6 +216,7 @@ def test_integrated_defaults_and_route_inventory():
     assert get_media_runtime() is None
     assert get_edit_runtime() is None
     assert get_video_ref_runtime() is None
+    assert fields["APIX_CANONICAL_VIDEO_REF_TICKET_DIR"].default=="" and example["APIX_CANONICAL_VIDEO_REF_TICKET_DIR"]==""
     from main import app as production_app
 
     native_routes = [(method, route.path) for route in production_app.routes
