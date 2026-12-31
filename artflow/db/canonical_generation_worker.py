@@ -13,6 +13,8 @@ from sqlalchemy import select
 
 from api import neironych_image_adapter as transport
 from api import neironych_nano2 as nb2
+from api import neironych_nano3 as nb3
+from api import neironych_nano_pro_runtime as pro
 from api.public_files import local_upload_path_from_url
 from core.config import settings
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
@@ -52,6 +54,10 @@ class NeironychPhotos:
             raise AdmissionError("Unknown or changed canonical photo payload")
         if model == nb2.MODEL:
             return nb2.snapshot(payload, request_id)
+        if model == nb3.MODEL:
+            return nb3.snapshot(payload, request_id)
+        if model == pro.MODEL:
+            return pro.snapshot(payload, request_id, model_key=model)
         if model != transport.MODEL_NAME:
             raise AdmissionError("Unsupported direct photo adapter")
         body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
@@ -110,6 +116,30 @@ class NeironychPhotos:
                     request_id=claim.request_id,
                     before_submit=verify_snapshot,
                 )
+            elif claim.payload["model"] == nb3.MODEL:
+                urls = await nb3.generate(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    n=1,
+                    request_id=claim.request_id,
+                    before_submit=verify_snapshot,
+                    model_key=nb3.MODEL,
+                )
+                if len(urls) != 1:
+                    raise AdmissionError("Canonical NB3 result count mismatch")
+                url = urls[0]
+            elif claim.payload["model"] == pro.MODEL:
+                url = await pro.generate(
+                    prompt=claim.payload["prompt"],
+                    image_urls=[],
+                    aspect_ratio="1:1",
+                    quality="1K",
+                    request_id=claim.request_id,
+                    before_submit=verify_snapshot,
+                    model_key=pro.MODEL,
+                )
             elif claim.payload["model"] == transport.MODEL_NAME:
                 # The exact request was persisted by the committed claim;
                 # legacy NB2.1 direct adapter has no before_submit hook.
@@ -130,7 +160,10 @@ class NeironychPhotos:
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             return Outcome("unknown")
         model = claim.payload["model"]
-        state = await transport.fetch_nano_banana21_status(claim.request_id, expected_model=model)
+        strict = {"require_exact_receipt": True} if model in (nb3.MODEL, pro.MODEL) else {}
+        state = await transport.fetch_nano_banana21_status(
+            claim.request_id, expected_model=model, **strict
+        )
         if state["status"] in {"failed", "cancelled", "timeout"}:
             return Outcome("failed")
         if state["status"] != "completed":
@@ -141,6 +174,13 @@ class NeironychPhotos:
             # Existing NB2 explicit cached-response recovery only after
             # authenticated completed receipt.
             url = await nb2.recover_completed(claim.snapshot, claim.request_id)
+        elif model == nb3.MODEL:
+            urls = await nb3.recover_completed(claim.snapshot, claim.request_id, model_key=model)
+            if len(urls) != 1:
+                return Outcome("unknown")
+            url = urls[0]
+        elif model == pro.MODEL:
+            url = await pro.recover_completed(claim.snapshot, claim.request_id, model_key=model)
         else:
             # NB2.1's verified supplier receipt exposes durable media by GET.
             # Missing media is not permission to re-POST.
