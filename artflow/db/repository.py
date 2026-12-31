@@ -24,6 +24,7 @@ from core.config import settings
 from core.model_pricing import image_pricing_keys, pricing_variant_key, video_pricing_keys
 from core.reporting_time import moscow_day_bounds_utc
 from core.seedance_reconciliation import RECONCILIATION_KEY
+from core.telegram_identity import positive_telegram_id
 from db.feed_publication import revoke_feed_repeat
 from db.models import (
     CreditLedgerEntry,
@@ -62,15 +63,40 @@ SEEDANCE_REFUND_PROVIDER_REVIEW_KEY = "seedance_refund_provider_review"
 IMAGE_REFUND_PROVIDER_REVIEW_KEY = "image_refund_provider_review"
 
 
-def _new_neironych_video_notice(kind: str) -> dict[str, object]:
+def _mark_video_notice_not_applicable(data: dict[str, object]) -> None:
+    data.update({
+        "state": "not_applicable",
+        "reason": "no_telegram_recipient",
+        "not_applicable_at": datetime.now(timezone.utc).isoformat(),
+    })
+    for key in ("token", "claimed_at", "retry_at"):
+        data.pop(key, None)
+
+
+def _new_neironych_video_notice(kind: str, *, recipient: int | None) -> dict[str, object]:
     if kind not in {"done", "failed", "reconciliation"}:
         raise ValueError("Unsupported video notice kind")
     # Recovery details belong in operations diagnostics, not in customer chats.
-    # Keep an explicit audit state; do not pretend an unsent notice was sent.
     state = "suppressed" if kind == "reconciliation" else "pending"
-    return {"kind": kind, "state": state, "attempts": 0}
+    notice: dict[str, object] = {"kind": kind, "state": state, "attempts": 0}
+    if positive_telegram_id(recipient) is None:
+        _mark_video_notice_not_applicable(notice)
+    return notice
 
 
+async def _video_notice_recipient_id(session: AsyncSession, user_id: int) -> int | None:
+    raw = (await session.execute(select(User.tg_id).where(User.id == user_id))).scalar_one_or_none()
+    return positive_telegram_id(raw)
+
+
+async def video_notice_recipient_for_generation(session: AsyncSession, gen_id: int) -> int | None:
+    raw = (await session.execute(select(User.tg_id).join(Generation, Generation.user_id == User.id)
+                                 .where(Generation.id == gen_id))).scalar_one_or_none()
+    return positive_telegram_id(raw)
+
+
+async def _new_video_notice_for_user(session: AsyncSession, user_id: int, kind: str) -> dict[str, object]:
+    return _new_neironych_video_notice(kind, recipient=await _video_notice_recipient_id(session, user_id))
 
 
 def _feed_media_url_is_available(url: str | None) -> bool:
@@ -1832,7 +1858,7 @@ async def mark_seedance_submission_unknown(
         "detected_at": datetime.now(timezone.utc).isoformat(),
     }
     if gen.task_id.startswith("neironych-submit:") and NEIRONYCH_VIDEO_NOTICE_KEY not in params:
-        params[NEIRONYCH_VIDEO_NOTICE_KEY] = _new_neironych_video_notice("reconciliation")
+        params[NEIRONYCH_VIDEO_NOTICE_KEY] = await _new_video_notice_for_user(session, gen.user_id, "reconciliation")
     gen.input_params = json.dumps(params, ensure_ascii=False)
     await session.commit()
     await _publish_generation_update(gen)
@@ -2043,7 +2069,7 @@ async def finish_generation(
             gen_id, settled.billable_seconds, settled.refund_credits, settled.overage_seconds,
         )
     if queue_neironych_video_notice:
-        params[NEIRONYCH_VIDEO_NOTICE_KEY] = _new_neironych_video_notice("done")
+        params[NEIRONYCH_VIDEO_NOTICE_KEY] = await _new_video_notice_for_user(session, locked.user_id, "done")
     if queue_neironych_video_notice or (
             isinstance(wan_billing, dict) and wan_billing.get("settled") is False):
         fields["input_params"] = json.dumps(params, ensure_ascii=False)
@@ -2219,7 +2245,7 @@ async def fail_generation_and_refund(
     if refund_note:
         params["refund_note"] = refund_note[:160]
     if video_notice_kind:
-        params[NEIRONYCH_VIDEO_NOTICE_KEY] = _new_neironych_video_notice(video_notice_kind)
+        params[NEIRONYCH_VIDEO_NOTICE_KEY] = await _new_video_notice_for_user(session, generation.user_id, video_notice_kind)
     if provider_review:
         # Durable supplier review is committed with the user ledger transition.
         if provider_review_key not in {
@@ -2315,7 +2341,7 @@ async def mark_neironych_video_reconciliation(
         "detected_at": datetime.now(timezone.utc).isoformat(),
     }
     if expected_task_id.startswith("neironych:"):
-        params[NEIRONYCH_VIDEO_NOTICE_KEY] = _new_neironych_video_notice("reconciliation")
+        params[NEIRONYCH_VIDEO_NOTICE_KEY] = await _new_video_notice_for_user(session, generation.user_id, "reconciliation")
     generation.input_params = json.dumps(params, ensure_ascii=False)
     await session.commit()
     await _publish_generation_update(generation)
@@ -2429,9 +2455,21 @@ async def claim_neironych_video_notice(
         or (expected_kind is not None and kind != expected_kind)
         or not (kind == status or (kind == "reconciliation" and status in {"pending", "processing"}))
         or generation.gen_type != GenerationType.video
-        or not (known_provider_task or refunded_without_identity)
         or state not in {"pending", "sending"}
     ):
+        await session.commit()
+        return None
+
+    if await _video_notice_recipient_id(session, generation.user_id) is None:
+        # Legacy queued or stale sending records may predate the owner guard.
+        # No attempt increment, no fake sent acknowledgement, no future retries.
+        _mark_video_notice_not_applicable(data)
+        params[NEIRONYCH_VIDEO_NOTICE_KEY] = data
+        generation.input_params = json.dumps(params, ensure_ascii=False)
+        await session.commit()
+        return None
+
+    if not (known_provider_task or refunded_without_identity):
         await session.commit()
         return None
 
@@ -2513,6 +2551,10 @@ async def complete_neironych_video_notice(
         data["state"] = "sent"
         data["sent_at"] = now.isoformat()
         data.pop("retry_at", None)
+    elif await _video_notice_recipient_id(session, generation.user_id) is None:
+        # A recipient may become ineligible after claim. The matching token
+        # still fences the acknowledgment; actual successful send is preserved.
+        _mark_video_notice_not_applicable(data)
     else:
         attempts = max(int(data.get("attempts", 1) or 1), 1)
         if attempts >= settings.NEIRONYCH_VIDEO_NOTICE_MAX_ATTEMPTS:

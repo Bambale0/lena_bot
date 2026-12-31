@@ -2105,7 +2105,7 @@ async def kie_webhook(
                 gen.id,
                 err,
                 refund_note=f"kie_webhook:{user_err}"[:160],
-                **({"video_notice_kind": "failed"} if gen.model in KLING4_MODELS and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen) else {}),
+                **({"video_notice_kind": "failed"} if gen.model in KLING4_MODELS and _should_notify_generation_in_bot(gen) else {}),
                 **({"expected_task_id": gen.task_id} if strict_nexus_image else {}),
             )
             if not failed:
@@ -2228,11 +2228,12 @@ async def kie_webhook(
 
         result_url = result_urls[0]
 
-        wan_notify = strict_wan_video and telegram_recipient_id(user) is not None and _should_notify_generation_in_bot(gen)
+        wan_notice_intent = strict_wan_video and _should_notify_generation_in_bot(gen)
+        wan_notify = wan_notice_intent and telegram_recipient_id(user) is not None
         finished = await repo.finish_generation(
             session, gen.id, result_url, result_urls=result_urls,
             **({"expected_task_id": gen.task_id} if strict_nexus_image or strict_wan_video else {}),
-            **({"queue_neironych_video_notice": True} if wan_notify else {}),
+            **({"queue_neironych_video_notice": True} if wan_notice_intent else {}),
         )
         if not finished:
             return {"ok": True}
