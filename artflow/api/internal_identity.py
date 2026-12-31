@@ -152,6 +152,9 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(403, "unavailable")
     if any(c in target for c in "\r\n"):
         raise _error(401, "unauthorized")
+    feed_write = request.method == "PUT" and re.fullmatch(
+        r"/internal/v1/feed/[1-9][0-9]{0,9}/(?:publication|like)", raw
+    ) is not None
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
@@ -168,12 +171,14 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
-    if not canonical_write and body not in (b"", b"{}"):
+    if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
+        raise _error(404, "not_found")
+    if not (canonical_write or feed_write) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write:
+    if canonical_write or feed_write:
         request.state.canonical_body = body
     return int(actor), secret
 
