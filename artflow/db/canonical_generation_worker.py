@@ -212,7 +212,12 @@ async def _claim(factory, provider, *, reconcile=False):
     async with factory.begin() as s:
         states = ("submitting", "unknown", "accepted") if reconcile else ("held",)
         now = datetime.now(timezone.utc)
-        query = select(CanonicalSubmissionOutbox).where(CanonicalSubmissionOutbox.state.in_(states))
+        # Private edit has its own explicitly injected worker. Generic text/
+        # video scheduler must never submit a private edit as text-only.
+        query = select(CanonicalSubmissionOutbox).where(
+            CanonicalSubmissionOutbox.state.in_(states),
+            CanonicalSubmissionOutbox.payload["private_edit"].as_string().is_(None),
+        )
         if reconcile:
             query = query.where(CanonicalSubmissionOutbox.next_reconcile_at <= now).order_by(
                 CanonicalSubmissionOutbox.next_reconcile_at, CanonicalSubmissionOutbox.admission_id
@@ -231,7 +236,7 @@ async def _claim(factory, provider, *, reconcile=False):
             or gen.task_id != "web:canonical-held:" + row.provider_request_id
         ):
             raise AdmissionError("Canonical job ownership lost")
-        if _hash(out.payload) != out.payload_hash:
+        if _hash(out.payload) != out.payload_hash or "private_edit" in out.payload:
             raise AdmissionError("Outbox payload changed")
         payload = out.payload["payload"]
         if payload.get("model") != gen.model:
@@ -244,6 +249,18 @@ async def _claim(factory, provider, *, reconcile=False):
         if not out.provider_snapshot:
             raise AdmissionError("Missing canonical receipt snapshot")
         return Claim(row.id, row.provider_request_id, payload, out.provider_snapshot)
+
+
+async def fail_generation_in(s, row, gen, out):
+    """Locked terminal transaction, exactly one refund for an accepted hold."""
+    credits = row.credits
+    balance = await adjust_balance_in(s, user_id=row.user_id, column=User.credits, delta=credits)
+    gen.status = GenerationStatus.failed
+    gen.error_msg = "Generation rejected or definitively failed"
+    gen.finished_at = datetime.now(timezone.utc)
+    out.state = "failed"
+    s.add(CreditLedgerEntry(user_id=row.user_id, delta=float(credits), balance_after=float(balance),
+                            entry_type="generation_refund", source_type="generation", source_id=str(gen.id)))
 
 
 async def _settle(factory, claim, outcome):
@@ -310,24 +327,7 @@ async def _settle(factory, claim, outcome):
             await s.flush()
             await settle_feed_payout_in(s, generation_id=gen.id)
         elif outcome.status == "failed":
-            credits = row.credits
-            balance = await adjust_balance_in(
-                s, user_id=row.user_id, column=User.credits, delta=credits
-            )
-            gen.status = GenerationStatus.failed
-            gen.error_msg = "Generation rejected or definitively failed"
-            gen.finished_at = datetime.now(timezone.utc)
-            out.state = "failed"
-            s.add(
-                CreditLedgerEntry(
-                    user_id=row.user_id,
-                    delta=float(credits),
-                    balance_after=float(balance),
-                    entry_type="generation_refund",
-                    source_type="generation",
-                    source_id=str(gen.id),
-                )
-            )
+            await fail_generation_in(s, row, gen, out)
         elif outcome.status == "accepted":
             out.state = "accepted"
         else:

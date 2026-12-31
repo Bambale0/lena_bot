@@ -45,7 +45,8 @@ SCOPES = {"link": ("/internal/v1/links/challenges",),
           "works:read": ("/internal/v1/works",),
           "catalog:read": ("/internal/v1/catalog",),
           "payment:pilot": ("/internal/v1/payments",),
-          "media:pilot": ("/internal/v1/media",)}
+          "media:pilot": ("/internal/v1/media",),
+          "photo-edit:pilot": ("/internal/v1/generations/photo-edit",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -173,6 +174,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
+    edit_scope = raw.startswith("/internal/v1/generations/photo-edit/")
+    edit_write = request.method == "POST" and raw in (
+        "/internal/v1/generations/photo-edit/quote", "/internal/v1/generations/photo-edit/admit",
+    )
+    if edit_scope and not edit_write:
+        raise _error(403, "unavailable")
     media_scope = raw.startswith("/internal/v1/media/")
     media_write = request.method == "POST" and raw == "/internal/v1/media/uploads"
     if media_scope and not (
@@ -193,7 +200,7 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > (65536 if canonical_write else 1024):
+        if len(body) > (65536 if canonical_write or edit_write else 1024):
             raise _error(413, "body_too_large")
     expected = hmac.new(secret, signing_bytes(request.method, target, key_id, actor, ts, nonce, body), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
@@ -203,6 +210,19 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
+    if edit_scope and (
+        not settings.APIX_CANONICAL_PHOTO_EDIT_ENABLED
+        or not settings.APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED
+        or not settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
+        or not settings.APIX_CANONICAL_MEDIA_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS
+        or int(actor) not in settings.APIX_CANONICAL_MEDIA_MAX_SUBJECTS
+        or "nano-banana-2" not in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MODEL_SUBJECTS.get("nano-banana-2", ())
+    ):
+        raise _error(404, "not_found")
+    if edit_scope and query:
+        raise _error(422, "invalid_body")
     if raw == "/internal/v1/catalog" and (
         not settings.APIX_CANONICAL_CATALOG_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_CATALOG_MAX_SUBJECTS
@@ -238,12 +258,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
         raise _error(404, "not_found")
-    if not (canonical_write or feed_write or payment_write or repeat_write or media_write) and body not in (b"", b"{}"):
+    if not (canonical_write or feed_write or payment_write or repeat_write or media_write or edit_write) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write or feed_write or payment_write or repeat_write or media_write:
+    if canonical_write or feed_write or payment_write or repeat_write or media_write or edit_write:
         request.state.canonical_body = body
     return int(actor), secret
 
