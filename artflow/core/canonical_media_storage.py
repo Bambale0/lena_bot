@@ -61,7 +61,9 @@ def _component(value):
 def _open_read(directory_fd, filename):
     fd = os.open(_component(filename), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory_fd)
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or stat.S_IMODE(info.st_mode) & 0o077):
             raise MediaError("storage_unavailable")
         return os.fdopen(fd, "rb")
     except BaseException:
@@ -95,9 +97,12 @@ def _temp(directory_fd):
 class PrivatePhotoStorage:
     def __init__(self, root: Path, *, max_pixels: int, min_free_bytes: int, av_probe=None):
         self.root = root.absolute()
-        if (self.root.resolve() != self.root or not self.root.is_dir()
-                or self.root.stat().st_mode & 0o077):
+        info = self.root.stat(follow_symlinks=False)
+        self.owner_uid = os.geteuid()
+        if (self.root.resolve(strict=True) != self.root or not stat.S_ISDIR(info.st_mode)
+                or stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != self.owner_uid):
             raise ValueError("Dedicated private mode-0700 directory required")
+        self._root_identity = (info.st_dev, info.st_ino)
         if type(max_pixels) is not int or max_pixels <= 0 or type(min_free_bytes) is not int or min_free_bytes < 0:
             raise ValueError("Explicit safe storage limits required")
         self.av_probe = av_probe
@@ -106,9 +111,12 @@ class PrivatePhotoStorage:
 
     @contextmanager
     def _directory(self, *parts, create=False):
-        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        fd = None
         try:
-            if os.fstat(fd).st_mode & 0o077:
+            fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            info = os.fstat(fd)
+            if (stat.S_IMODE(info.st_mode) != 0o700 or info.st_uid != self.owner_uid
+                    or (info.st_dev, info.st_ino) != self._root_identity):
                 raise MediaError("storage_unavailable")
             for part in parts:
                 key = _component(part)
@@ -119,20 +127,26 @@ class PrivatePhotoStorage:
                     except FileExistsError:
                         pass
                 child = os.open(key, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
-                if os.fstat(child).st_mode & 0o077:
+                try:
+                    child_info = os.fstat(child)
+                    if stat.S_IMODE(child_info.st_mode) != 0o700 or child_info.st_uid != self.owner_uid:
+                        raise MediaError("storage_unavailable")
+                except BaseException:
                     os.close(child)
-                    raise MediaError("storage_unavailable")
+                    raise
                 os.close(fd)
                 fd = child
             yield fd
         except OSError:
             raise MediaError("storage_unavailable") from None
         finally:
-            os.close(fd)
+            if fd is not None:
+                os.close(fd)
 
     def check_space(self, needed):
         try:
-            usage = os.statvfs(self.root)
+            with self._directory() as fd:
+                usage = os.fstatvfs(fd)
         except OSError:
             raise MediaError("storage_unavailable") from None
         if usage.f_bavail * usage.f_frsize < self.min_free_bytes + needed:

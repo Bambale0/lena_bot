@@ -1,4 +1,4 @@
-"""Disabled canonical payment pilot surface; no production adapter is configured."""
+"""Canonical payment pilot; explicitly reviewed DEMO runtime, admission stays closed."""
 from __future__ import annotations
 
 import base64
@@ -7,7 +7,7 @@ import hmac
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Request
@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.internal_identity import _error, _identity, authenticated_actor
 from core.config import settings
-from db.canonical_payment_models import CanonicalPayment
+from db.canonical_payment_models import CanonicalPayment, CanonicalPaymentNotice
 from db.canonical_payments import (
+    REVIEW_NOTICE,
     DemoAdapter,
     Merchant,
     PaymentConflict,
@@ -30,6 +31,7 @@ from db.canonical_payments import (
 )
 from db.models import PricePlan, User
 from db.session import get_session
+from payments.canonical_tbank_demo import CHECKOUT_HOSTS, DemoTBankAdapter, ReviewedDemoConfig
 
 router = APIRouter(include_in_schema=False)
 
@@ -38,19 +40,89 @@ router = APIRouter(include_in_schema=False)
 class PaymentRuntime:
     """Only trusted server wiring; tests provide a fake adapter and fake credentials."""
     adapter: DemoAdapter
-    quote_key: bytes
+    quote_key: bytes = field(repr=False)
     checkout_hosts: frozenset[str]
-    callback_password: str
+    callback_password: str = field(repr=False)
     allowed_plan_keys: frozenset[str]
+    allow_admission: bool = False  # no production/demo admission until a reviewed worker exists
 
     @property
     def merchant(self) -> Merchant:
         return self.adapter.merchant
 
 
+def demo_review_digest(config) -> str:
+    """Hash nonsecret, operator-reviewed immutable merchant/receipt/scope fields."""
+    value = {
+        "version": 1,
+        "endpoint": "https://securepay.tinkoff.ru/v2",
+        "checkout_hosts": sorted(CHECKOUT_HOSTS),
+        "merchant_alias": config.APIX_CANONICAL_PAYMENT_DEMO_MERCHANT_ALIAS,
+        "terminal_sha256": config.APIX_CANONICAL_PAYMENT_DEMO_TERMINAL_SHA256,
+        "callback": config.APIX_CANONICAL_PAYMENT_DEMO_NOTIFICATION_URL,
+        "ca_sha256": config.APIX_CANONICAL_PAYMENT_DEMO_CA_SHA256,
+        "taxation": config.APIX_CANONICAL_PAYMENT_DEMO_TAXATION,
+        "tax": config.APIX_CANONICAL_PAYMENT_DEMO_TAX,
+        "payment_object": config.APIX_CANONICAL_PAYMENT_DEMO_PAYMENT_OBJECT,
+        "payment_method": "full_payment",
+        "item_name": config.APIX_CANONICAL_PAYMENT_DEMO_ITEM_NAME,
+        "ffd": config.APIX_CANONICAL_PAYMENT_DEMO_FFD,
+        "plan_keys": sorted(config.APIX_CANONICAL_PAYMENT_DEMO_PLAN_KEYS),
+        "max_subjects": sorted(config.APIX_CANONICAL_PAYMENT_MAX_SUBJECTS),
+    }
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True,
+                                     separators=(",", ":")).encode()).hexdigest()
+
+
+def build_demo_runtime(config, *, transport=None) -> PaymentRuntime | None:
+    """Construct only from the dedicated reviewed DEMO config. No startup HTTP."""
+    if not (config.APIX_INTERNAL_LINK_ENABLED and config.APIX_CANONICAL_PAYMENT_ENABLED
+            and config.APIX_CANONICAL_PAYMENT_DEMO_RUNTIME_ENABLED):
+        return None
+    try:
+        subjects = config.APIX_CANONICAL_PAYMENT_MAX_SUBJECTS
+        plans = config.APIX_CANONICAL_PAYMENT_DEMO_PLAN_KEYS
+        if (not 1 <= len(subjects) <= 100 or any(type(x) is not int or not 1 <= x < 2**63 for x in subjects)
+                or len(set(subjects)) != len(subjects)
+                or not 1 <= len(plans) <= 100 or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", x) for x in plans)
+                or len(set(plans)) != len(plans)
+                or not re.fullmatch(r"[0-9a-f]{64}", config.APIX_CANONICAL_PAYMENT_DEMO_CA_SHA256)
+                or not config.APIX_CANONICAL_PAYMENT_DEMO_CA_BUNDLE
+                or not re.fullmatch(r"[0-9a-f]{64}", config.APIX_CANONICAL_PAYMENT_DEMO_REVIEW_SHA256)
+                or not hmac.compare_digest(config.APIX_CANONICAL_PAYMENT_DEMO_REVIEW_SHA256, demo_review_digest(config))):
+            return None
+        password = config.APIX_CANONICAL_PAYMENT_DEMO_PASSWORD.get_secret_value()
+        terminal = config.APIX_CANONICAL_PAYMENT_DEMO_TERMINAL.get_secret_value()
+        bearer = config.APIX_CANONICAL_PAYMENT_DEMO_BEARER.get_secret_value() or None
+        quote = config.APIX_CANONICAL_PAYMENT_DEMO_QUOTE_KEY.get_secret_value().encode()
+        # Independent quote/merchant credentials; never use the shared service HMAC
+        # or legacy TBank env variables. Require valid HMAC transport config too.
+        service_keys = config.APIX_INTERNAL_MAX_KEYS
+        if (not 1 <= len(service_keys) <= 4 or any(not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", key) or len(v.get_secret_value().encode()) < 32 for key, v in service_keys.items())
+                or len(quote) < 32 or quote in (password.encode(), (bearer or "").encode(), terminal.encode())
+                or password == terminal or (bearer is not None and bearer in (password, terminal))
+                or any(quote == v.get_secret_value().encode() or password == v.get_secret_value()
+                       or bearer == v.get_secret_value() or terminal == v.get_secret_value() for v in service_keys.values())):
+            return None
+        merchant = Merchant(config.APIX_CANONICAL_PAYMENT_DEMO_MERCHANT_ALIAS,
+                            config.APIX_CANONICAL_PAYMENT_DEMO_TERMINAL_SHA256)
+        reviewed = ReviewedDemoConfig(
+            merchant, terminal, password, config.APIX_CANONICAL_PAYMENT_DEMO_NOTIFICATION_URL,
+            config.APIX_CANONICAL_PAYMENT_DEMO_TAXATION, config.APIX_CANONICAL_PAYMENT_DEMO_TAX,
+            config.APIX_CANONICAL_PAYMENT_DEMO_PAYMENT_OBJECT, config.APIX_CANONICAL_PAYMENT_DEMO_ITEM_NAME,
+            ffd=config.APIX_CANONICAL_PAYMENT_DEMO_FFD, operator_reviewed=True,
+            ca_bundle=config.APIX_CANONICAL_PAYMENT_DEMO_CA_BUNDLE, bearer=bearer,
+            ca_bundle_sha256=config.APIX_CANONICAL_PAYMENT_DEMO_CA_SHA256,
+        )
+        adapter = DemoTBankAdapter(reviewed, transport=transport)
+        return PaymentRuntime(adapter, quote, CHECKOUT_HOSTS, password, frozenset(plans), allow_admission=False)
+    except (PaymentConflict, ValueError, TypeError, AttributeError, ArithmeticError, UnicodeError, OSError):
+        # Never log config or exception detail: field values may contain credentials.
+        return None
+
+
 def get_payment_runtime() -> PaymentRuntime | None:
-    # No production constructor, no secret lookup, no scheduler. Flag alone cannot admit.
-    return None
+    return build_demo_runtime(settings)
 
 
 def _runtime(runtime: PaymentRuntime | None = Depends(get_payment_runtime)) -> PaymentRuntime:
@@ -135,6 +207,15 @@ def _view(row: CanonicalPayment, runtime: PaymentRuntime):
             "checkout_url": safe_checkout(row.checkout_url, runtime.checkout_hosts) if row.state == "awaiting" else None}
 
 
+async def _visible_view(session, row, runtime):
+    view = _view(row, runtime)
+    if row.state != "refunded" and await session.scalar(select(CanonicalPaymentNotice.id).where(
+            CanonicalPaymentNotice.invoice_id == row.id,
+            CanonicalPaymentNotice.state.in_(REVIEW_NOTICE)).limit(1)):
+        view["state"], view["checkout_url"] = "review", None
+    return view
+
+
 async def _owned(session, actor, runtime, *, invoice_id=None, request_key=None):
     identity, user = await _linked(session, actor)
     field = CanonicalPayment.id == invoice_id if invoice_id is not None else CanonicalPayment.request_key == request_key
@@ -145,7 +226,7 @@ async def _owned(session, actor, runtime, *, invoice_id=None, request_key=None):
     ))
     if not row:
         raise _error(404, "not_found")
-    return _view(row, runtime)
+    return await _visible_view(session, row, runtime)
 
 
 def _plan_value(plan):
@@ -162,6 +243,8 @@ def _plan_value(plan):
 @router.get("/internal/v1/payments/plans")
 async def plans(principal=Depends(authenticated_actor), runtime=Depends(_runtime),
                 session: AsyncSession = Depends(get_session)):
+    if not runtime.allow_admission:
+        raise _error(503, "canonical_payment_unavailable")
     await _linked(session, principal[0], for_purchase=True)
     rows = (await session.scalars(select(PricePlan).where(
         PricePlan.is_active.is_(True), PricePlan.key.in_(runtime.allowed_plan_keys)
@@ -174,6 +257,8 @@ async def plans(principal=Depends(authenticated_actor), runtime=Depends(_runtime
 @router.post("/internal/v1/payments/quote")
 async def quote(request: Request, principal=Depends(authenticated_actor), runtime=Depends(_runtime),
                 session: AsyncSession = Depends(get_session)):
+    if not runtime.allow_admission:
+        raise _error(503, "canonical_payment_unavailable")
     args = _parse(request, QuoteInput)
     identity, _ = await _linked(session, principal[0], for_purchase=True)
     if args.plan_key not in runtime.allowed_plan_keys:
@@ -191,6 +276,8 @@ async def quote(request: Request, principal=Depends(authenticated_actor), runtim
 @router.post("/internal/v1/payments/admit", status_code=202)
 async def submit(request: Request, principal=Depends(authenticated_actor), runtime=Depends(_runtime),
                  session: AsyncSession = Depends(get_session)):
+    if not runtime.allow_admission:
+        raise _error(503, "canonical_payment_unavailable")
     args = _parse(request, AdmitInput)
     try:
         async with session.begin():
@@ -201,7 +288,7 @@ async def submit(request: Request, principal=Depends(authenticated_actor), runti
             row = await admit(session, actor=principal[0], merchant=runtime.merchant,
                               plan_key=data["p"], request_key=args.request_key, expected_price_minor=data["a"],
                               expected_credits=_decimal(data["c"]), receipt_email=args.receipt_email)
-            result = _view(row, runtime)
+            result = await _visible_view(session, row, runtime)
         return result
     except PaymentConflict:
         raise _error(409, "payment_conflict") from None

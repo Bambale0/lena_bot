@@ -1,4 +1,4 @@
-"""Rehearse the combined additive 065–072 chain against synthetic PG only."""
+"""Rehearse the combined additive 065–073 chain against synthetic PG only."""
 from __future__ import annotations
 
 import importlib
@@ -26,6 +26,7 @@ REVISIONS = (
     "071_canonical_private_media",
     "072_max_only_registration",
     "073_canonical_private_av",
+    "074_canonical_video_ref",
 )
 
 
@@ -125,11 +126,13 @@ def test_integrated_defaults_and_route_inventory():
     from api.internal_photo_edit import router as photo_edit
     from api.internal_registration import router as registration
     from api.internal_trends_read import router as trends
+    from api.internal_video_ref import get_video_ref_runtime
+    from api.internal_video_ref import router as video_ref
     from api.internal_works import router as works
     from core.config import settings
 
     app = FastAPI()
-    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat, media, photo_edit, registration):
+    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat, media, photo_edit, registration, video_ref):
         app.include_router(router)
     routes = [(method, route.path) for route in app.routes for method in getattr(route, "methods", [])]
     assert len(routes) == len(set(routes))
@@ -145,6 +148,12 @@ def test_integrated_defaults_and_route_inventory():
         ("POST", "/internal/v1/generations/admit"),
         ("POST", "/internal/v1/generations/photo-edit/quote"),
         ("POST", "/internal/v1/generations/photo-edit/admit"),
+        ("POST", "/internal/v1/generations/video-ref/preparations"),
+        ("GET", "/internal/v1/generations/video-ref/preparations/{preparation_id}"),
+        ("GET", "/internal/v1/generations/video-ref/preparations/by-request/{request_key}"),
+        ("POST", "/internal/v1/generations/video-ref/preparations/{preparation_id}/cancel"),
+        ("POST", "/internal/v1/generations/video-ref/quote"),
+        ("POST", "/internal/v1/generations/video-ref/admit"),
         ("POST", "/internal/v1/media/uploads"),
         ("PUT", "/internal/v1/media/uploads/{upload_id}/chunks/{index}"),
         ("GET", "/internal/v1/media/{media_id}/download"),
@@ -161,27 +170,29 @@ def test_integrated_defaults_and_route_inventory():
     }
     assert expected <= set(routes)
     assert set(SCOPES) == {"link", "me:read", "feed:read", "trends:read", "generation:read",
-                           "works:read", "catalog:read", "payment:pilot", "media:pilot", "photo-edit:pilot", "registration:pilot"}
+                           "works:read", "catalog:read", "payment:pilot", "media:pilot", "photo-edit:pilot", "registration:pilot", "video-ref:pilot"}
     example = dict(line.split("=", 1) for line in Path(".env.example").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
     fields = type(settings).model_fields
     flags = {name for name in fields if name.startswith("APIX_CANONICAL_") and name.endswith("_ENABLED")}
     assert flags == {
         "APIX_CANONICAL_FEED_WRITE_ENABLED", "APIX_CANONICAL_TRENDS_READ_ENABLED",
-        "APIX_CANONICAL_PAYMENT_ENABLED", "APIX_CANONICAL_GENERATION_ENABLED",
+        "APIX_CANONICAL_PAYMENT_ENABLED", "APIX_CANONICAL_PAYMENT_DEMO_RUNTIME_ENABLED", "APIX_CANONICAL_GENERATION_ENABLED",
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
         "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
         "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED",
+        "APIX_CANONICAL_VIDEO_REF_ENABLED", "APIX_CANONICAL_VIDEO_REF_WORKER_ENABLED",
         "APIX_CANONICAL_REGISTRATION_ENABLED", "APIX_CANONICAL_ACCOUNT_MODE_ENABLED",
         "APIX_CANONICAL_MEDIA_VIDEO_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED",
     }
     for name in flags | {"APIX_INTERNAL_LINK_ENABLED"}:
         assert fields[name].default is False and example[name] == "false"
     for name in {
-        "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", "APIX_CANONICAL_GENERATION_MAX_SUBJECTS",
+        "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", "APIX_CANONICAL_PAYMENT_DEMO_PLAN_KEYS", "APIX_CANONICAL_GENERATION_MAX_SUBJECTS",
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS",
         "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS", "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS",
+        "APIX_CANONICAL_VIDEO_REF_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
@@ -189,6 +200,13 @@ def test_integrated_defaults_and_route_inventory():
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert fields["APIX_CANONICAL_GPT_CANDIDATE_DIR"].default == ""
     assert example["APIX_CANONICAL_GPT_CANDIDATE_DIR"] == ""
+    for key in ("APIX_CANONICAL_MEDIA_PRIVATE_ROOT", "APIX_CANONICAL_MEDIA_LIMITS"):
+        assert fields[key].default == "" and example[key] == ""
+    for key in fields:
+        if key.startswith("APIX_CANONICAL_PAYMENT_DEMO_") and key not in flags and key != "APIX_CANONICAL_PAYMENT_DEMO_PLAN_KEYS":
+            value = fields[key].default
+            assert (value.get_secret_value() if hasattr(value, "get_secret_value") else value) == ""
+            assert example[key] == ""
     from core.canonical_gpt_storage import available as storage_available
     from db.canonical_photo_registry import CONTRACTS
 
@@ -202,6 +220,7 @@ def test_integrated_defaults_and_route_inventory():
     assert get_payment_runtime() is None
     assert get_media_runtime() is None
     assert get_edit_runtime() is None
+    assert get_video_ref_runtime() is None
     from main import app as production_app
 
     native_routes = [(method, route.path) for route in production_app.routes

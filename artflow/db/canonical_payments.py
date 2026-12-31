@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from db.canonical_generation import AdmissionError, adjust_balance_in
 from db.canonical_payment_models import CanonicalPayment, CanonicalPaymentNotice
 from db.models import (
     CreditLedgerEntry,
@@ -35,6 +36,8 @@ from payments.tbank import make_token
 
 ACTIVE = ("pending", "creating", "unknown", "awaiting", "review")
 REFUND = ("REFUNDED", "PARTIAL_REFUNDED")
+REFUND_REVIEW = ("REFUND_REVIEW", "PARTIAL_REFUND_REVIEW")
+REVIEW_NOTICE = ("CAPTURE_REVIEW", *REFUND_REVIEW)
 FAILED = ("REJECTED", "CANCELED", "DEADLINE_EXPIRED", "REVERSED")
 PENDING = ("NEW", "FORM_SHOWED", "AUTHORIZED", "CONFIRMING", "REFUNDING")
 QUANTUM = Decimal("0.000001")
@@ -154,6 +157,13 @@ async def _locked(session: AsyncSession, invoice_id: str) -> CanonicalPayment:
     return row
 
 
+async def _has_review(session: AsyncSession, user_id: int) -> bool:
+    return bool(await session.scalar(select(CanonicalPaymentNotice.id)
+        .join(CanonicalPayment, CanonicalPayment.id == CanonicalPaymentNotice.invoice_id)
+        .where(CanonicalPayment.user_id == user_id, CanonicalPayment.state != "refunded",
+               CanonicalPaymentNotice.state.in_(REVIEW_NOTICE)).limit(1)))
+
+
 async def admit(session: AsyncSession, *, actor: int, merchant: Merchant, plan_key: str,
                 request_key: str, expected_price_minor: int, expected_credits: Decimal,
                 receipt_email: str | None = None) -> CanonicalPayment:
@@ -181,6 +191,9 @@ async def admit(session: AsyncSession, *, actor: int, merchant: Merchant, plan_k
     # commit their own transactions and cannot be called from atomic settlement.
     if any((user.referrer_id, user.referrer_l2_id, user.referrer_l3_id)):
         raise PaymentConflict("Referral settlement not enabled")
+    unresolved_review = await _has_review(session, user.id)
+    if unresolved_review:
+        raise PaymentConflict("Payment review required")
     active = await session.scalar(select(CanonicalPayment.id).where(
         CanonicalPayment.user_id == user.id, CanonicalPayment.state.in_(ACTIVE)))
     if active:
@@ -207,11 +220,11 @@ async def claim_init(session: AsyncSession, invoice_id: str, merchant: Merchant)
         return None
     user = await session.scalar(select(User).where(User.id == row.user_id).with_for_update())
     identity = await session.get(PlatformIdentity, row.identity_id)
-    if user is None or user.is_banned or not identity or identity.user_id != user.id:
+    if user is None or user.is_banned or not user.tg_id or user.tg_id <= 0 or not identity or identity.user_id != user.id:
         row.state = "failed"
         row.receipt_email = None
         return None
-    if any((user.referrer_id, user.referrer_l2_id, user.referrer_l3_id)):
+    if any((user.referrer_id, user.referrer_l2_id, user.referrer_l3_id)) or await _has_review(session, user.id):
         row.state = "failed"
         row.receipt_email = None
         return None
@@ -230,7 +243,10 @@ def _verify(row: CanonicalPayment, proof: BankRead, *, allow_bind: bool) -> int:
     if row.external_id is not None and row.external_id != external or row.external_id is None and not allow_bind:
         raise PaymentConflict("Bank payment mismatch")
     amount = _amount(proof.amount_minor)
-    if proof.status in REFUND:
+    if proof.status in REFUND_REVIEW:
+        if amount > row.price_minor:
+            raise PaymentConflict("Refund amount mismatch")
+    elif proof.status in REFUND:
         if not 0 <= amount < row.price_minor or (proof.status == "REFUNDED" and amount != 0):
             raise PaymentConflict("Refund amount mismatch")
     elif proof.status not in ("CONFIRMED", *FAILED, *PENDING) or amount != row.price_minor:
@@ -256,15 +272,34 @@ async def record_init(session: AsyncSession, invoice_id: str, proof: BankRead | 
 
 
 async def _wallet(session: AsyncSession, row: CanonicalPayment, tx: Transaction, delta: Decimal, kind: str) -> None:
-    user = await session.scalar(select(User).where(User.id == row.user_id).with_for_update())
-    if not user:
-        raise PaymentConflict("Payment account unavailable")
-    # Legacy wallet is Float; calculate exact six-decimal ledger movement first.
-    balance = _decimal(user.credits) + delta
-    user.credits = float(balance)
-    session.add(CreditLedgerEntry(user_id=user.id, delta=float(delta), balance_after=float(balance),
+    # Reuse exact Decimal arithmetic + row lock/CAS at legacy Float boundary.
+    try:
+        balance = await adjust_balance_in(session, user_id=row.user_id, column=User.credits, delta=delta)
+    except AdmissionError as exc:
+        raise PaymentConflict("Payment wallet unavailable") from exc
+    session.add(CreditLedgerEntry(user_id=row.user_id, delta=float(delta), balance_after=float(balance),
                                   entry_type=kind, source_type="transaction", source_id=str(tx.id),
                                   note="Canonical acquiring reconciliation"))
+
+
+async def _review(session: AsyncSession, row: CanonicalPayment, proof: BankRead, state: str) -> str:
+    # Serialize with admission on user row. An older paid invoice may have a
+    # later active invoice; preserve its ledger state and still persist review.
+    await session.scalar(select(User.id).where(User.id == row.user_id).with_for_update())
+    evidence = _digest(json.dumps([proof.merchant, proof.terminal_hash, proof.order_id,
+                                  proof.external_id, proof.currency, proof.amount_minor,
+                                  proof.status], separators=(",", ":")))
+    await session.execute(insert(CanonicalPaymentNotice).values(
+        invoice_id=row.id, state=state, amount_minor=proof.amount_minor, evidence_hash=evidence
+    ).on_conflict_do_nothing(constraint="uq_canonical_payment_notice"))
+    other_active = await session.scalar(select(CanonicalPayment.id).where(
+        CanonicalPayment.user_id == row.user_id, CanonicalPayment.id != row.id,
+        CanonicalPayment.state.in_(ACTIVE)).limit(1))
+    if other_active is None:
+        row.state = "review"
+    row.checkout_url = None
+    await session.flush()
+    return "review"
 
 
 async def reconcile(session: AsyncSession, invoice_id: str, proof: BankRead) -> str:
@@ -277,11 +312,16 @@ async def reconcile(session: AsyncSession, invoice_id: str, proof: BankRead) -> 
         await session.flush()  # database-unique merchant scoped bank identity
     if row.state in ("failed", "refunded"):
         return row.state
+    if proof.status in REFUND_REVIEW:
+        return await _review(session, row, proof, proof.status)
     if row.state == "review" and proof.status != "REFUNDED":
         return row.state
     if proof.status == "CONFIRMED":
         if row.transaction_id is not None:
             return row.state
+        user = await session.scalar(select(User).where(User.id == row.user_id).with_for_update())
+        if user is None or any((user.referrer_id, user.referrer_l2_id, user.referrer_l3_id)):
+            return await _review(session, row, proof, "CAPTURE_REVIEW")
         tx = Transaction(user_id=row.user_id, amount_rub=float(Decimal(row.price_minor) / 100),
                          credits=float(row.credits), provider=PaymentProvider.tbank,
                          external_id="canonical:" + row.id, status=TransactionStatus.paid,
@@ -399,7 +439,17 @@ async def receive_notice(session: AsyncSession, *, body: bytes, merchant: Mercha
         row = await _locked(session, str(UUID(hex=order_id)))
         if row.state == "pending":
             raise PaymentConflict("Unsubmitted invoice")
-        _verify(row, proof, allow_bind=True)
+        if proof.status in REFUND_REVIEW:
+            raise PaymentConflict("Invalid callback status")
+        if proof.status in REFUND:
+            # Callback amount is not cumulative settlement evidence.
+            if _amount(proof.amount_minor) > row.price_minor:
+                raise PaymentConflict("Refund amount mismatch")
+            _verify(row, BankRead(proof.merchant, proof.terminal_hash, proof.order_id,
+                                 proof.external_id, proof.currency, proof.amount_minor,
+                                 "REFUND_REVIEW"), allow_bind=True)
+        else:
+            _verify(row, proof, allow_bind=True)
     except (ValueError, KeyError, TypeError, RecursionError, UnicodeError) as exc:
         raise PaymentConflict("Invalid callback") from exc
     stmt = insert(CanonicalPaymentNotice).values(invoice_id=row.id, state=proof.status,

@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import ClientDisconnect
 
+from api.canonical_media_runtime import build_media_runtime
 from api.internal_identity import _admit_request, _error, authenticated_actor, signing_bytes_digest
 from api.public_files import UPLOAD_ROOT
 from core.canonical_media_storage import IO_BYTES, MediaError
@@ -39,8 +40,8 @@ CHUNK_PATH = re.compile(
 
 
 def get_media_runtime() -> MediaRuntime | None:
-    # Not wired to a live volume; feature flag alone cannot upload.
-    return None
+    # Flags alone remain insufficient: explicit private volume + limits.
+    return build_media_runtime()
 
 
 def _runtime(runtime: MediaRuntime | None = Depends(get_media_runtime)):

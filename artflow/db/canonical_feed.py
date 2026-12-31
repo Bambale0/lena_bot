@@ -111,6 +111,9 @@ def _require_publishable(generation: Generation) -> None:
     # Mini App policy: a derived/hidden-prompt photo is not publishable.
     # Video may be published even when derived; neither path exposes a recipe.
     if generation.gen_type == GenerationType.video:
+        from core.canonical_private_edit import generation_has_private_refs
+        if generation_has_private_refs(generation):
+            raise FeedForbidden()
         return
     if generation.source_feed_gen_id is not None:
         raise FeedForbidden()
