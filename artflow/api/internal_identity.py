@@ -44,7 +44,8 @@ SCOPES = {"link": ("/internal/v1/links/challenges",),
           "generation:read": ("/internal/v1/generations",),
           "works:read": ("/internal/v1/works",),
           "catalog:read": ("/internal/v1/catalog",),
-          "payment:pilot": ("/internal/v1/payments",)}
+          "payment:pilot": ("/internal/v1/payments",),
+          "media:pilot": ("/internal/v1/media",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -79,9 +80,13 @@ def _dto(row):
     return {"challenge_id": row.id, "state": state, "expires_at": _utc(row.expires_at).isoformat()}
 
 
-def signing_bytes(method, target, key_id, actor, timestamp, nonce, body):
+def signing_bytes_digest(method, target, key_id, actor, timestamp, nonce, body_sha256):
     return "\n".join(("apix-internal-v1", method.upper(), target, key_id, actor, timestamp,
-                      nonce, hashlib.sha256(body).hexdigest())).encode("utf-8")
+                      nonce, body_sha256)).encode("utf-8")
+
+
+def signing_bytes(method, target, key_id, actor, timestamp, nonce, body):
+    return signing_bytes_digest(method, target, key_id, actor, timestamp, nonce, hashlib.sha256(body).hexdigest())
 
 
 async def _admit_request(session, key_id, actor, nonce, timestamp):
@@ -168,6 +173,13 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
+    media_scope = raw.startswith("/internal/v1/media/")
+    media_write = request.method == "POST" and raw == "/internal/v1/media/uploads"
+    if media_scope and not (
+        media_write or request.method == "POST" and re.fullmatch(r"/internal/v1/media/uploads/[0-9a-f-]{36}/commit", raw)
+        or request.method == "GET" and re.fullmatch(r"/internal/v1/media/(?:uploads/[0-9a-f-]{36}|[0-9a-f-]{36}(?:/download)?)", raw)
+    ):
+        raise _error(403, "unavailable")
     payment_scope = raw.startswith("/internal/v1/payments/")
     payment_write = request.method == "POST" and raw in (
         "/internal/v1/payments/quote", "/internal/v1/payments/admit"
@@ -201,6 +213,13 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or int(actor) not in settings.APIX_CANONICAL_WORKS_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
+    if media_scope and (
+        not settings.APIX_CANONICAL_MEDIA_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_MEDIA_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if media_scope and query:
+        raise _error(422, "invalid_body")
     if payment_scope and (
         not settings.APIX_CANONICAL_PAYMENT_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_PAYMENT_MAX_SUBJECTS
@@ -219,12 +238,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
         raise _error(404, "not_found")
-    if not (canonical_write or feed_write or payment_write or repeat_write) and body not in (b"", b"{}"):
+    if not (canonical_write or feed_write or payment_write or repeat_write or media_write) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write or feed_write or payment_write or repeat_write:
+    if canonical_write or feed_write or payment_write or repeat_write or media_write:
         request.state.canonical_body = body
     return int(actor), secret
 
