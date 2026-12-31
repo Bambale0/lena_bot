@@ -5,6 +5,7 @@ import asyncio
 import importlib
 import os
 from dataclasses import asdict
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -40,6 +41,9 @@ async def sessions():
     dsn = os.environ.get("TEST_RECONCILIATION_POSTGRES_DSN")
     if not dsn:
         pytest.skip("Requires isolated PostgreSQL (backend-quality CI)")
+    parsed = urlsplit(dsn)
+    if parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed.path not in {"/fixture", "/apix_session_migration_test"}:
+        pytest.fail("Canonical feed fixture requires a dedicated local test database")
     url = dsn.replace("postgresql://", "postgresql+asyncpg://", 1)
     schema = "canonical_feed_" + uuid4().hex
     admin = create_async_engine(url)
