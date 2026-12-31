@@ -24,10 +24,13 @@ class Contract:
     model: str
     revision: str
     kind: str = "image"
+    provider_model: str | None = None
+    max_prompt_bytes: int = MAX_PROMPT_BYTES
+    max_prompt_chars: int | None = None
 
     def payload(self, prompt):
-        if self.model == video.HAPPYWAN_MODEL:
-            return video.payload_for(prompt)
+        if self.model in video.VIDEO_ADAPTERS:
+            return video.VIDEO_ADAPTERS[self.model]().canonical_payload(prompt)
         params = dict(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
         if self.model == nb2.MODEL:
             return nb2.build_payload(**params)
@@ -40,9 +43,13 @@ class Contract:
         raise ValueError("Unsupported canonical photo contract")
 
     async def route(self, session):
-        if self.model == video.HAPPYWAN_MODEL:
+        if self.model in video.VIDEO_ADAPTERS:
             row = await session.get(ProviderRoutingSetting, self.model)
-            return ProviderRoute(self.model, row.primary_provider if row else "neironych", "database" if row else "hardwired")
+            primary = settings.SEEDANCE_PRIMARY_PROVIDER if self.model == video.SEEDANCE_MODEL else "neironych"
+            # Never override the configured primary with a conflicting route row.
+            if row and row.primary_provider != primary:
+                primary = "unavailable"
+            return ProviderRoute(self.model, primary, "database" if row else "configured")
         if self.model == nb3.MODEL:
             # Existing TG image_service is hardwired to direct Neironych for
             # multi-image models; no alternate route. Refuse contradictory
@@ -63,22 +70,23 @@ class Contract:
     def item(self):
         return {
             "model_key": self.model,
-            "provider_model": self.model,
+            "provider_model": self.provider_model or self.model,
             "kind": self.kind,
             "contract_revision": self.revision,
             "variants": [
                 {
                     "mode": "text",
                     "settings": dict(video.SETTINGS) if self.kind == "video" else {"quality": "1K", "aspect_ratio": "1:1", "count": 1},
-                    "max_prompt_bytes": 60000 if self.kind == "video" else MAX_PROMPT_BYTES,
-                    "max_prompt_chars": 20000 if self.kind == "video" else None,
+                    "max_prompt_bytes": self.max_prompt_bytes,
+                    "max_prompt_chars": self.max_prompt_chars,
                 }
             ],
         }
 
 
 CONTRACTS = {
-    video.HAPPYWAN_MODEL: Contract(video.HAPPYWAN_MODEL, video.REVISION, "video"),
+    video.HAPPYWAN_MODEL: Contract(video.HAPPYWAN_MODEL, video.REVISION, "video", max_prompt_bytes=60000, max_prompt_chars=20000),
+    video.SEEDANCE_MODEL: Contract(video.SEEDANCE_MODEL, video.SEEDANCE_REVISION, "video", video.SEEDANCE_PROVIDER_MODEL, 40000),
     nb2.MODEL: Contract(nb2.MODEL, "canonical-nb2-text-1k-1to1-v1"),
     transport.MODEL_NAME: Contract(transport.MODEL_NAME, "canonical-nb21-text-1k-1to1-v1"),
     nb3.MODEL: Contract(nb3.MODEL, "canonical-nb3-text-1k-1to1-v1"),
