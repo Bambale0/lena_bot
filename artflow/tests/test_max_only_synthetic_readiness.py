@@ -144,7 +144,7 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
             adapter=SimpleNamespace(merchant=Merchant("demo-fixture", "a"*64)),
             quote_key=b"fixture-only-secret-32-bytes-00000",
             checkout_hosts=frozenset({"checkout.example.test"}),
-            callback_password="fixture-password", allowed_plan_keys=frozenset({"fixture"}),
+            callback_password="fixture-password", allowed_plan_keys=frozenset({"fixture"}), allow_admission=True,
         )
         app.dependency_overrides[internal_payment.get_payment_runtime] = lambda: fake_runtime
         private_root = tmp_path.parent / ("private-" + uuid4().hex)
