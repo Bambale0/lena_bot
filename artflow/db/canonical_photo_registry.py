@@ -13,7 +13,9 @@ from core.provider_routing import (
     get_nano2_route,
     get_nano21_route,
     get_nano_pro_route,
+    get_seedream5_route,
 )
+from db import canonical_seedream5_adapter as seedream5
 from db import canonical_video_adapter as video
 from db.models import ProviderRoutingSetting
 
@@ -28,10 +30,13 @@ class Contract:
     provider_model: str | None = None
     max_prompt_bytes: int = MAX_PROMPT_BYTES
     max_prompt_chars: int | None = None
+    quality: str = "1K"
 
     def payload(self, prompt):
         if self.model in video.VIDEO_ADAPTERS:
             return video.VIDEO_ADAPTERS[self.model]().canonical_payload(prompt)
+        if self.model == seedream5.MODEL:
+            return seedream5.canonical_payload(prompt)
         params = dict(prompt=prompt, image_urls=[], aspect_ratio="1:1", quality="1K")
         if self.model == nb2.MODEL:
             return nb2.build_payload(**params)
@@ -44,6 +49,11 @@ class Contract:
         raise ValueError("Unsupported canonical photo contract")
 
     async def route(self, session):
+        if self.model == seedream5.MODEL:
+            route = await get_seedream5_route(session)
+            if not settings.NEIRONYCH_API_KEY.strip():
+                return ProviderRoute(self.model, "unavailable", route.source)
+            return route
         if self.model in video.VIDEO_ADAPTERS:
             row = await session.get(ProviderRoutingSetting, self.model)
             primary = settings.SEEDANCE_PRIMARY_PROVIDER if self.model == video.SEEDANCE_MODEL else "neironych"
@@ -80,7 +90,7 @@ class Contract:
             "variants": [
                 {
                     "mode": "text",
-                    "settings": dict(video.SETTINGS) if self.kind == "video" else {"quality": "1K", "aspect_ratio": "1:1", "count": 1},
+                    "settings": dict(video.SETTINGS) if self.kind == "video" else {"quality": self.quality, "aspect_ratio": "1:1", "count": 1},
                     "max_prompt_bytes": self.max_prompt_bytes,
                     "max_prompt_chars": self.max_prompt_chars,
                 }
@@ -95,6 +105,7 @@ CONTRACTS = {
     transport.MODEL_NAME: Contract(transport.MODEL_NAME, "canonical-nb21-text-1k-1to1-v1"),
     nb3.MODEL: Contract(nb3.MODEL, "canonical-nb3-text-1k-1to1-v1"),
     MUSE_MODEL: Contract(MUSE_MODEL, "canonical-muse2-text-1k-1to1-v1"),
+    seedream5.MODEL: Contract(seedream5.MODEL, seedream5.REVISION, provider_model=seedream5.PROVIDER_MODEL, max_prompt_bytes=20000, max_prompt_chars=5000, quality=seedream5.QUALITY),
     pro.MODEL: Contract(pro.MODEL, "canonical-nbpro-text-1k-1to1-v1"),
 }
 

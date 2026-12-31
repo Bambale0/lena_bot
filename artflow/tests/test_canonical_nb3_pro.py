@@ -38,12 +38,17 @@ from db.session import get_session
         ("nano-banana-3", "canonical-nb3-text-1k-1to1-v1", Decimal("1.2")),
         ("nano-banana-pro", "canonical-nbpro-text-1k-1to1-v1", Decimal("1.4")),
         ("muse-image-2", "canonical-muse2-text-1k-1to1-v1", Decimal("0.83")),
+        ("seedream/5-pro-text-to-image", "canonical-seedream5-text-basic-1to1-v1", Decimal("0.67")),
     ],
 )
 async def test_exact_completed_cache_never_duplicates_upstream(
     pg, monkeypatch, tmp_path, model, revision, price  # noqa:F811
 ):  # noqa:F811
     settings = internal_identity.settings
+    seedream = model == "seedream/5-pro-text-to-image"
+    provider_model = "seedream-5.0-pro" if seedream else model
+    quality = "basic" if seedream else "1K"
+    tariff_key = model + "__quality=basic" if seedream else model
     monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_INTERNAL_MAX_KEYS", {"sandbox": SecretStr(SECRET.decode())})
     monkeypatch.setattr(settings, "APIX_CANONICAL_CATALOG_ENABLED", True)
@@ -55,6 +60,8 @@ async def test_exact_completed_cache_never_duplicates_upstream(
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_SUBJECTS", {model: [101]})
     monkeypatch.setattr(settings, "NEIRONYCH_API_BASE_URL", "https://supplier.test.invalid")
     monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "synthetic-cache-key")
+    if seedream:
+        monkeypatch.setattr(settings, "SEEDREAM_5_PRIMARY_PROVIDER", "neironych")
     monkeypatch.setattr(settings, "WEB_PUBLIC_URL", "https://test.example")
     monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_BASE_URL", "https://test.example")
     monkeypatch.setattr(public_files, "UPLOAD_ROOT", tmp_path)
@@ -69,11 +76,14 @@ async def test_exact_completed_cache_never_duplicates_upstream(
                 model_key=model,
                 display_name=model,
                 gen_type=GenerationType.image,
-                credits=float(price),
+                credits=0.91 if seedream else float(price),
                 is_active=True,
             )
         )
-        if model == "nano-banana-pro":
+        if seedream:
+            s.add(ModelCost(model_key=tariff_key, display_name="Seedream basic", gen_type=GenerationType.image, credits=float(price), is_active=True))
+            s.add(ProviderRoutingSetting(model_key=provider_model, primary_provider="neironych"))
+        elif model == "nano-banana-pro":
             s.add(ProviderRoutingSetting(model_key=model, primary_provider="neironych"))
     app = FastAPI()
     app.include_router(internal_catalog.router)
@@ -98,7 +108,7 @@ async def test_exact_completed_cache_never_duplicates_upstream(
         "wrong_mode",
         "wrong_resolution",
         "wrong_aspect",
-        *(["timeout"] if model == "muse-image-2" else []),
+        *(["timeout"] if model == "muse-image-2" or seedream else []),
         "completed",
         "completed",
         "completed",
@@ -115,7 +125,7 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             assert request.headers["X-Client-Request-Id"] == key
             payload = json.loads(request.content)
             assert (
-                payload["model"] == model
+                payload["model"] == provider_model
                 and payload["resolution"] == "1k"
                 and payload["aspect_ratio"] == "1:1"
                 and payload["n"] == 1
@@ -146,7 +156,7 @@ async def test_exact_completed_cache_never_duplicates_upstream(
         if tag == "not_found":
             return httpx.Response(404, json={"detail": "generation_not_found"})
         receipt = {
-            "model_slug": model,
+            "model_slug": provider_model,
             "client_request_id": key,
             "idempotency_key": key,
             "mode": "images/generations",
@@ -204,15 +214,15 @@ async def test_exact_completed_cache_never_duplicates_upstream(
         assert variants == [
             {
                 "model_key": model,
-                "provider_model": model,
+                "provider_model": provider_model,
                 "kind": "image",
                 "contract_revision": revision,
                 "variants": [
                     {
                         "mode": "text",
-                        "settings": {"quality": "1K", "aspect_ratio": "1:1", "count": 1},
-                        "max_prompt_bytes": 16000,
-                        "max_prompt_chars": None,
+                        "settings": {"quality": quality, "aspect_ratio": "1:1", "count": 1},
+                        "max_prompt_bytes": 20000 if seedream else 16000,
+                        "max_prompt_chars": 5000 if seedream else None,
                     }
                 ],
             }
@@ -226,25 +236,35 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             assert (await post("/generations/quote", {"model": "nano-banana-2-lite", "prompt": "text", "quality": "1K", "aspect_ratio": "1:1", "count": 1})).status_code == 422
         body = {
             "model": model,
-            "prompt": "red ball",
-            "quality": "1K",
+            "prompt": "😀" * 5000 if seedream else "red ball",
+            "quality": quality,
             "aspect_ratio": "1:1",
             "count": 1,
         }
-        if model == "muse-image-2":
+        if seedream:
+            assert (await post("/generations/quote", body | {"quality": "1K"})).status_code == 422
+            assert (await post("/generations/quote", body | {"prompt": body["prompt"] + "😀"})).status_code == 422
+            assert (await post("/generations/quote", body | {"model": provider_model})).status_code == 422
+            async with pg.begin() as s:
+                await s.execute(update(ProviderRoutingSetting).where(ProviderRoutingSetting.model_key == provider_model).values(primary_provider="kie"))
+            assert (await get(path + "/catalog")).json()["items"] == []
+            assert (await post("/generations/quote", body)).status_code == 422
+            async with pg.begin() as s:
+                await s.execute(update(ProviderRoutingSetting).where(ProviderRoutingSetting.model_key == provider_model).values(primary_provider="neironych"))
+        if model == "muse-image-2" or seedream:
             monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "")
             assert (await get(path + "/catalog")).json()["items"] == []
             assert (await post("/generations/quote", body)).status_code == 422
             monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "synthetic-cache-key")
         q = await post("/generations/quote", body)
         assert q.status_code == 201 and Decimal(q.json()["credits"]) == price
-        if model == "muse-image-2":
+        if model == "muse-image-2" or seedream:
             async with pg.begin() as s:
-                await s.execute(update(ModelCost).where(ModelCost.model_key == model).values(credits=0.84))
+                await s.execute(update(ModelCost).where(ModelCost.model_key == tariff_key).values(credits=0.84))
             stale = await post("/generations/admit", {"quote_id": q.json()["quote_id"], "request_key": "model_stale_12345678"})
             assert stale.status_code == 409 and not posts
             async with pg.begin() as s:
-                await s.execute(update(ModelCost).where(ModelCost.model_key == model).values(credits=float(price)))
+                await s.execute(update(ModelCost).where(ModelCost.model_key == tariff_key).values(credits=float(price)))
         a = await post(
             "/generations/admit",
             {"quote_id": q.json()["quote_id"], "request_key": "model_original_12345"},
@@ -263,8 +283,17 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             assert await s.scalar(select(User.credits).where(User.tg_id == 1)) == float(
                 Decimal(3) - price
             )
+            if seedream:
+                assert snapshot["model_key"] == model and snapshot["provider_model"] == provider_model
+                assert posts[0][1]["prompt"] == body["prompt"]
         assert await run_once(pg, provider, enabled=True) == "idle"
-        for _ in range(9 if model == "muse-image-2" else 8):
+        if seedream:
+            monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "changed-key")
+            await due()
+            assert await run_once(pg, provider, enabled=True, reconcile=True) == "unknown"
+            assert not reads and len(posts) == 1
+            monkeypatch.setattr(settings, "NEIRONYCH_API_KEY", "synthetic-cache-key")
+        for _ in range(9 if model == "muse-image-2" or seedream else 8):
             await due()
             assert await run_once(pg, provider, enabled=True, reconcile=True) == "unknown"
             assert len(posts) == 1 and len(upstream) == 1
@@ -297,7 +326,9 @@ async def test_exact_completed_cache_never_duplicates_upstream(
             assert gen.model == model
         # A conflicting explicit route makes the catalog empty.
         async with pg.begin() as s:
-            if model == "nano-banana-pro":
+            if seedream:
+                await s.execute(update(ProviderRoutingSetting).where(ProviderRoutingSetting.model_key == provider_model).values(primary_provider="kie"))
+            elif model == "nano-banana-pro":
                 await s.execute(
                     update(ProviderRoutingSetting)
                     .where(ProviderRoutingSetting.model_key == model)

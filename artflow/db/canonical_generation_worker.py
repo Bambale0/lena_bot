@@ -20,6 +20,7 @@ from api.public_files import local_upload_path_from_url
 from core.config import settings
 from core.happywan_billing import HappyWanReserve, settle_reserve
 from core.neironych_nano3_contract import MULTI_IMAGE_MODELS, MUSE_MODEL
+from db import canonical_seedream5_adapter as seedream5
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
 from db.canonical_photo_registry import CONTRACTS
@@ -62,6 +63,8 @@ class NeironychPhotos:
         model = payload.get("model")
         if model in VIDEO_ADAPTERS:
             return VIDEO_ADAPTERS[model]().prepare(payload, request_id)
+        if model == seedream5.MODEL:
+            return seedream5.prepare(payload, request_id)
         contract = CONTRACTS.get(model)
         if contract is None or payload != contract.payload(payload.get("prompt")):
             raise AdmissionError("Unknown or changed canonical photo payload")
@@ -114,6 +117,11 @@ class NeironychPhotos:
     async def submit(self, claim):
         if claim.payload.get("model") in VIDEO_ADAPTERS:
             return await VIDEO_ADAPTERS[claim.payload["model"]]().submit(claim)
+        if claim.payload.get("model") == seedream5.MODEL:
+            try:
+                return Outcome("done", self._durable(await seedream5.submit(claim)))
+            except transport.NeironychImageRejected:
+                return Outcome("failed")
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             raise AdmissionError("Provider snapshot changed")
 
@@ -174,6 +182,9 @@ class NeironychPhotos:
     async def observe(self, claim):
         if claim.payload.get("model") in VIDEO_ADAPTERS:
             return await VIDEO_ADAPTERS[claim.payload["model"]]().observe(claim)
+        if claim.payload.get("model") == seedream5.MODEL:
+            state, url = await seedream5.observe(claim)
+            return Outcome(state, self._durable(url) if url else None)
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             return Outcome("unknown")
         model = claim.payload["model"]

@@ -61,6 +61,15 @@ class QuoteInput(BaseModel):
     count: Literal[1]
 
 
+class SeedreamQuoteInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    model: Literal["seedream/5-pro-text-to-image"]
+    prompt: str
+    quality: Literal["basic"]
+    aspect_ratio: Literal["1:1"]
+    count: Literal[1]
+
+
 class VideoQuoteInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     model: Literal["happywan", "bytedance/seedance-2-5"]
@@ -91,6 +100,8 @@ def _parse(request, schema):
             not isinstance(data, dict) or type(data.get("count")) is not int
         ):
             raise ValueError("Invalid count")
+        if schema is QuoteInput and data.get("model") == "seedream/5-pro-text-to-image":
+            schema = SeedreamQuoteInput
         if schema is QuoteInput and data.get("model") in ("happywan", "bytedance/seedance-2-5"):
             if type(data.get("duration")) is not int or type(data.get("generate_audio")) is not bool:
                 raise ValueError("Invalid video controls")
