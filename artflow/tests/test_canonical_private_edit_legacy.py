@@ -28,3 +28,16 @@ async def test_legacy_owner_private_repeat_and_continue_block_before_launch():
         assert not await image_gen._launch_session_generation(source_message=message,state=FakeState(),session=AsyncMock(),db_user=user,image_session=SimpleNamespace(prompt_provenance=PRIVATE_REFS_MARKER),prompt='fixture',action_type=None,reference_url=None,parent_generation_id=None,launching_text='',queued_text='')
         lookup.assert_not_awaited()
     assert 'Приватные референсы' in message.answer.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_parent_private_marker_blocks_before_billing_even_after_session_switch():
+    source = _image_source(input_params=json.dumps({PRIVATE_REFS_MARKER: []}))
+    user = SimpleNamespace(id=5,tg_id=777,credits=10)
+    message=SimpleNamespace(answer=AsyncMock())
+    session=AsyncMock()
+    with patch.object(image_gen.repo,'get_generation_by_id',AsyncMock(return_value=source)) as lookup, patch.object(image_gen.repo,'charge_image_generation',AsyncMock()) as charge:
+        assert not await image_gen._launch_session_generation(source_message=message,state=FakeState(),session=session,db_user=user,image_session=SimpleNamespace(prompt_provenance=None),prompt='fixture',action_type=image_gen.ImageGenerationAction.repeat,reference_url=None,parent_generation_id=42,launching_text='',queued_text='')
+        lookup.assert_awaited_once_with(session,42)
+        charge.assert_not_awaited()
+    assert 'Приватные референсы' in message.answer.await_args.args[0]
