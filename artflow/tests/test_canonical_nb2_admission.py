@@ -360,7 +360,9 @@ async def test_worker_lost_submit_response_never_resubmits_and_signed_read(
         rid = receipt.id
     monkeypatch.setattr(internal_identity.settings, "APIX_INTERNAL_LINK_ENABLED", True)
     monkeypatch.setattr(internal_identity.settings, "APIX_CANONICAL_GENERATION_ENABLED", True)
-    monkeypatch.setattr(internal_identity.settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101,102])
+    monkeypatch.setattr(
+        internal_identity.settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101, 102]
+    )
     monkeypatch.setattr(
         internal_identity.settings,
         "APIX_INTERNAL_MAX_KEYS",
@@ -446,7 +448,7 @@ async def test_signed_quote_admit_replay_cross_actor_balance_and_gates(pg, monke
     monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", True)
     monkeypatch.setattr(settings, "APIX_INTERNAL_MAX_KEYS", {"sandbox": SecretStr(SECRET.decode())})
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_ENABLED", False)
-    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101,102])
+    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101, 102])
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_WORKER_ENABLED", False)
     app = FastAPI()
     app.include_router(internal_generation_read.router)
@@ -512,3 +514,45 @@ async def test_signed_quote_admit_replay_cross_actor_balance_and_gates(pg, monke
             )
         ).status_code == 409
         assert await _counts(pg) == [1] * 5
+
+
+@pytest.mark.asyncio
+async def test_decimal_fractional_debits_and_refund_restore_snapshot(pg):
+    from db.canonical_generation_worker import Outcome, run_once
+
+    async with pg.begin() as s:
+        await s.execute(update(User).where(User.tg_id == 1).values(credits=0.3))
+        await s.execute(update(ModelCost).values(credits=0.1))
+    first = await _quote(pg)
+    await _admit(pg, first, key="fraction_1234567890")
+    async with pg.begin() as s:
+        assert Decimal(str(await s.scalar(select(User.credits).where(User.tg_id == 1)))) == Decimal(
+            "0.2"
+        )
+        await s.execute(update(ModelCost).values(credits=0.2))
+    second = await _quote(pg)
+    await _admit(pg, second, key="fraction2_123456789")
+    async with pg() as s:
+        assert Decimal(str(await s.scalar(select(User.credits).where(User.tg_id == 1)))) == 0
+    q = await _quote(pg)
+    with pytest.raises(AdmissionError):
+        await _admit(pg, q, key="insufficient_123456")
+    assert await _counts(pg) == [2] * 5
+
+    class Fail:
+        def prepare(self, payload, request_id):
+            return {"request_id": request_id}
+
+        async def submit(self, claim):
+            return Outcome("failed")
+
+        async def observe(self, claim):
+            raise AssertionError
+
+    assert await run_once(pg, Fail(), enabled=True) == "failed"
+    assert await run_once(pg, Fail(), enabled=True) == "failed"
+    async with pg() as s:
+        assert Decimal(str(await s.scalar(select(User.credits).where(User.tg_id == 1)))) == Decimal(
+            "0.3"
+        )
+        assert await s.scalar(select(func.count()).select_from(CreditLedgerEntry)) == 4

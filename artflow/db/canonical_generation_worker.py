@@ -7,12 +7,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from api import neironych_image_adapter as transport
 from api import neironych_nano2 as nb2
 from api.public_files import local_upload_path_from_url
-from db.canonical_generation import AdmissionError, _hash, settle_feed_payout_in
+from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
 from db.models import CreditLedgerEntry, Generation, GenerationStatus, ImageSession, User
 
@@ -175,15 +175,10 @@ async def _settle(factory, claim, outcome):
             await s.flush()
             await settle_feed_payout_in(s, generation_id=gen.id)
         elif outcome.status == "failed":
-            credits = float(row.credits)
-            balance = await s.scalar(
-                update(User)
-                .where(User.id == row.user_id)
-                .values(credits=User.credits + credits)
-                .returning(User.credits)
+            credits = row.credits
+            balance = await adjust_balance_in(
+                s, user_id=row.user_id, column=User.credits, delta=credits
             )
-            if balance is None:
-                raise AdmissionError("Canonical wallet missing")
             gen.status = GenerationStatus.failed
             gen.error_msg = "Generation rejected or definitively failed"
             gen.finished_at = datetime.now(timezone.utc)
@@ -191,7 +186,7 @@ async def _settle(factory, claim, outcome):
             s.add(
                 CreditLedgerEntry(
                     user_id=row.user_id,
-                    delta=credits,
+                    delta=float(credits),
                     balance_after=float(balance),
                     entry_type="generation_refund",
                     source_type="generation",

@@ -12,7 +12,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -73,6 +73,41 @@ def _money(value) -> Decimal:
 def _gate(session, enabled):
     if not enabled or session.get_bind().dialect.name != "postgresql":
         raise AdmissionError("Canonical admission disabled")
+
+
+async def adjust_balance_in(
+    session, *, user_id: int, column, delta: Decimal, require_nonnegative=False
+):
+    """Decimal arithmetic under row lock; only convert at legacy Float boundary.
+
+    Preserve the existing stored precision, reject non-representable results
+    rather than silently round or lose money.
+    """
+    if not (column is User.credits or column is User.referral_balance) or not delta.is_finite():
+        raise AdmissionError("Invalid balance adjustment")
+    current = await session.scalar(select(column).where(User.id == user_id).with_for_update())
+    if current is None:
+        raise AdmissionError("Canonical wallet missing")
+    original = Decimal(str(current))
+    if not original.is_finite():
+        raise AdmissionError("Invalid canonical balance")
+    with localcontext() as context:
+        context.prec = 400  # cover IEEE-754 finite magnitudes plus currency scale
+        result = original + delta
+    if require_nonnegative and result < 0:
+        raise AdmissionError("Insufficient funds")
+    converted = float(result)
+    if not result.is_finite() or Decimal(str(converted)) != result:
+        raise AdmissionError("Balance precision unavailable")
+    updated = await session.scalar(
+        update(User)
+        .where(User.id == user_id, column == current)
+        .values({column.key: converted})
+        .returning(column)
+    )
+    if updated is None:
+        raise AdmissionError("Canonical balance changed")
+    return result
 
 
 async def _linked_owner(session, subject):
@@ -195,18 +230,9 @@ async def admit_in(
     cost_id, cost = await _price(session, user.id)
     if cost_id != quote.cost_id or cost != quote.credits:
         raise AdmissionError("Tariff changed; requote")
-    if Decimal(str(user.credits)) < cost:
-        raise AdmissionError("Insufficient funds")
-    # Existing wallet is float; use guarded authoritative debit in same
-    # transaction. Store immutable exact decimal quote and receipt separately.
-    balance = await session.scalar(
-        update(User)
-        .where(User.id == user.id, User.credits >= float(cost))
-        .values(credits=User.credits - float(cost))
-        .returning(User.credits)
+    balance = await adjust_balance_in(
+        session, user_id=user.id, column=User.credits, delta=-cost, require_nonnegative=True
     )
-    if balance is None:
-        raise AdmissionError("Insufficient funds")
     prompt = quote.payload["payload"]["prompt"]
     image = ImageSession(
         user_id=user.id,
@@ -314,10 +340,8 @@ async def settle_feed_payout_in(session, *, generation_id: int) -> Decimal:
     )
     if winner is None:
         return Decimal("0")
-    await session.execute(
-        update(User)
-        .where(User.id == source.user_id)
-        .values(referral_balance=User.referral_balance + float(reward))
+    await adjust_balance_in(
+        session, user_id=source.user_id, column=User.referral_balance, delta=reward
     )
     await session.flush()
     return reward

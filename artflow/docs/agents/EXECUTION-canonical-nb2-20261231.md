@@ -49,3 +49,8 @@ Pilot additionally requires explicit APIX_CANONICAL_GENERATION_MAX_SUBJECTS
 (default empty); scope checked after HMAC verification. Workers continue settling
 already-admitted jobs while worker/gen/link gates remain enabled, even if a
 subject is removed from pilot scope. Do not disable reconciliation with held jobs.
+Canonical debit, refund and referral reward arithmetic uses Decimal(str(current))
+under PG row lock/CAS; legacy Float storage conversion happens only at the
+boundary and fails closed if roundtrip would lose precision. Actual PG test
+0.3−0.1−0.2=0, insufficient denial leaves no rows, two definitive refunds
+return 0.3 exactly. No existing balance schema or legacy flow rewritten.
