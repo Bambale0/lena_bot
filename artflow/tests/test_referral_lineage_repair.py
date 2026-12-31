@@ -46,7 +46,8 @@ def test_referral_lineage_migration_is_current_head() -> None:
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == ["070_canonical_video_precision"]
+    assert scripts.get_heads() == ["071_canonical_private_media"]
+    assert scripts.get_revision("071_canonical_private_media").down_revision == "070_canonical_video_precision"
     assert scripts.get_revision("070_canonical_video_precision").down_revision == "069_canonical_checkout"
     assert scripts.get_revision("069_canonical_checkout").down_revision == "068_canonical_payments"
     assert scripts.get_revision("068_canonical_payments").down_revision == "067_canonical_feed"

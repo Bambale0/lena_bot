@@ -23,6 +23,7 @@ REVISIONS = (
     "068_canonical_payments",
     "069_canonical_checkout",
     "070_canonical_video_precision",
+    "071_canonical_private_media",
 )
 
 
@@ -109,6 +110,8 @@ def test_integrated_defaults_and_route_inventory():
     from api.internal_generation_read import router as generation
     from api.internal_identity import SCOPES
     from api.internal_identity import router as identity
+    from api.internal_media import get_media_runtime
+    from api.internal_media import router as media
     from api.internal_payment import get_payment_runtime
     from api.internal_payment import router as payment
     from api.internal_trends_read import router as trends
@@ -116,7 +119,7 @@ def test_integrated_defaults_and_route_inventory():
     from core.config import settings
 
     app = FastAPI()
-    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat):
+    for router in (identity, generation, feed_write, works, catalog, trends, payment, repeat, media):
         app.include_router(router)
     routes = [(method, route.path) for route in app.routes for method in getattr(route, "methods", [])]
     assert len(routes) == len(set(routes))
@@ -130,6 +133,9 @@ def test_integrated_defaults_and_route_inventory():
         ("POST", "/internal/v1/feed/{source_id}/repeat/admit"),
         ("POST", "/internal/v1/generations/quote"),
         ("POST", "/internal/v1/generations/admit"),
+        ("POST", "/internal/v1/media/uploads"),
+        ("PUT", "/internal/v1/media/uploads/{upload_id}/chunks/{index}"),
+        ("GET", "/internal/v1/media/{media_id}/download"),
         ("GET", "/internal/v1/works"),
         ("GET", "/internal/v1/catalog"),
         ("GET", "/internal/v1/trends"),
@@ -140,7 +146,7 @@ def test_integrated_defaults_and_route_inventory():
     }
     assert expected <= set(routes)
     assert set(SCOPES) == {"link", "me:read", "feed:read", "trends:read", "generation:read",
-                           "works:read", "catalog:read", "payment:pilot"}
+                           "works:read", "catalog:read", "payment:pilot", "media:pilot"}
     example = dict(line.split("=", 1) for line in Path(".env.example").read_text().splitlines()
                    if "=" in line and not line.startswith("#"))
     fields = type(settings).model_fields
@@ -149,20 +155,21 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_FEED_WRITE_ENABLED", "APIX_CANONICAL_TRENDS_READ_ENABLED",
         "APIX_CANONICAL_PAYMENT_ENABLED", "APIX_CANONICAL_GENERATION_ENABLED",
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
-        "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED",
+        "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
     }
     for name in flags | {"APIX_INTERNAL_LINK_ENABLED"}:
         assert fields[name].default is False and example[name] == "false"
     for name in {
         "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", "APIX_CANONICAL_GENERATION_MAX_SUBJECTS",
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
-        "APIX_CANONICAL_WORKS_MAX_SUBJECTS",
+        "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
     assert example["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"] == "{}"
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
     assert get_payment_runtime() is None
+    assert get_media_runtime() is None
     from main import app as production_app
 
     native_routes = [(method, route.path) for route in production_app.routes

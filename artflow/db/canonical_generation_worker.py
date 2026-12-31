@@ -22,7 +22,7 @@ from core.happywan_billing import HappyWanReserve, settle_reserve
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
 from db.canonical_photo_registry import CONTRACTS
-from db.canonical_video_adapter import NeironychHappyWan
+from db.canonical_video_adapter import SEEDANCE_MODEL, VIDEO_ADAPTERS
 from db.models import (
     CreditLedgerEntry,
     Generation,
@@ -59,8 +59,8 @@ class NeironychPhotos:
 
     def prepare(self, payload, request_id):
         model = payload.get("model")
-        if model == "happywan":
-            return NeironychHappyWan().prepare(payload, request_id)
+        if model in VIDEO_ADAPTERS:
+            return VIDEO_ADAPTERS[model]().prepare(payload, request_id)
         contract = CONTRACTS.get(model)
         if contract is None or payload != contract.payload(payload.get("prompt")):
             raise AdmissionError("Unknown or changed canonical photo payload")
@@ -111,8 +111,8 @@ class NeironychPhotos:
         )
 
     async def submit(self, claim):
-        if claim.payload.get("model") == "happywan":
-            return await NeironychHappyWan().submit(claim)
+        if claim.payload.get("model") in VIDEO_ADAPTERS:
+            return await VIDEO_ADAPTERS[claim.payload["model"]]().submit(claim)
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             raise AdmissionError("Provider snapshot changed")
 
@@ -171,8 +171,8 @@ class NeironychPhotos:
             return Outcome("failed")
 
     async def observe(self, claim):
-        if claim.payload.get("model") == "happywan":
-            return await NeironychHappyWan().observe(claim)
+        if claim.payload.get("model") in VIDEO_ADAPTERS:
+            return await VIDEO_ADAPTERS[claim.payload["model"]]().observe(claim)
         if not self._matches(self.prepare(claim.payload, claim.request_id), claim.snapshot):
             return Outcome("unknown")
         model = claim.payload["model"]
@@ -273,7 +273,19 @@ async def _settle(factory, claim, outcome):
             gen.result_url = outcome.durable_url
             gen.result_urls = json.dumps([outcome.durable_url])
             gen.finished_at = datetime.now(timezone.utc)
-            if gen.gen_type == GenerationType.video:
+            if gen.model == SEEDANCE_MODEL:
+                bill = out.payload.get("billing")
+                params = json.loads(gen.input_params)
+                if (not isinstance(bill, dict) or bill != params.get("canonical_seedance_billing")
+                        or bill.get("settled") is not False or bill.get("policy") != "fixed-output-v1"
+                        or Decimal(bill["reserved_credits"]) != row.credits
+                        or Decimal(bill["rate"]) * 4 != row.credits
+                        or Decimal(str(gen.credits_spent)) != row.credits
+                        or type(outcome.billed_seconds) is not int or outcome.billed_seconds != 4):
+                    raise AdmissionError("Seedance billing snapshot or usage invalid")
+                params["canonical_seedance_billing"] = {**bill, "settled": True, "actual_billed_seconds": "4", "final_credits": format(row.credits, ".6f"), "refunded_credits": "0.000000"}
+                gen.input_params = json.dumps(params)
+            elif gen.gen_type == GenerationType.video:
                 bill = out.payload.get("billing")
                 params = json.loads(gen.input_params)
                 if bill != params.get("happywan_billing") or bill.get("settled") is not False:

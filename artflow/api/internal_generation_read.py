@@ -63,7 +63,7 @@ class QuoteInput(BaseModel):
 
 class VideoQuoteInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: Literal["happywan"]
+    model: Literal["happywan", "bytedance/seedance-2-5"]
     prompt: str
     resolution: Literal["480p"]
     duration: Literal[4]
@@ -91,7 +91,7 @@ def _parse(request, schema):
             not isinstance(data, dict) or type(data.get("count")) is not int
         ):
             raise ValueError("Invalid count")
-        if schema is QuoteInput and data.get("model") == "happywan":
+        if schema is QuoteInput and data.get("model") in ("happywan", "bytedance/seedance-2-5"):
             if type(data.get("duration")) is not int or type(data.get("generate_audio")) is not bool:
                 raise ValueError("Invalid video controls")
             schema = VideoQuoteInput
