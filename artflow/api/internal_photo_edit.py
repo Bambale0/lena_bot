@@ -1,4 +1,4 @@
-"""Private NB2 edit API; only explicit fake runtime injection in this slice."""
+"""Private NB2 edit API; explicit independently gated receipt runtime."""
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -31,8 +31,8 @@ class EditQuoteInput(BaseModel):
 
 
 def get_edit_runtime() -> EditRuntime | None:
-    # No production provider constructor/worker wiring.
-    return None
+    from api.canonical_photo_edit_runtime import build_edit_runtime
+    return build_edit_runtime()
 
 
 def _runtime(runtime: EditRuntime | None = Depends(get_edit_runtime)):
@@ -48,6 +48,7 @@ def _runtime(runtime: EditRuntime | None = Depends(get_edit_runtime)):
 def _gate(actor):
     if not (settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PHOTO_EDIT_ENABLED
             and settings.APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED
+            and settings.APIX_CANONICAL_PHOTO_EDIT_LIVE_RECEIPT_ENABLED
             and settings.APIX_CANONICAL_GENERATION_ENABLED and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
             and settings.APIX_CANONICAL_MEDIA_ENABLED and actor in settings.APIX_CANONICAL_MEDIA_MAX_SUBJECTS
             and actor in settings.APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS

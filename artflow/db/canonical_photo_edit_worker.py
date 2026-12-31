@@ -1,4 +1,4 @@
-"""One-shot private edit worker port, unscheduled and fake-only runtime."""
+"""One-shot private edit worker; independently gated scheduler and GET-only recovery."""
 from __future__ import annotations
 
 import asyncio
@@ -31,6 +31,7 @@ class EditProvider(Protocol):
 class EditRuntime:
     storage: EditStorage
     provider: EditProvider
+    live_contract: bool = False
 
 
 async def _claim_edit(factory, runtime, *, reconcile=False):
@@ -57,11 +58,19 @@ async def _claim_edit(factory, runtime, *, reconcile=False):
                 or out.payload_hash != quote.payload_hash):
             raise AdmissionError("Private edit receipt changed")
         snapshot = exact_multipart_snapshot(out.payload["payload"], out.payload["refs"], row.provider_request_id)
+        if runtime.live_contract:
+            snapshot["credential_scope"] = runtime.provider.credential_scope
         if not reconcile:
             # Fresh ownership/identity and exact private bytes must still hold.
             try:
                 subject = out.payload["private_edit"]["subject"]
-                identity = await s.get(PlatformIdentity, quote.identity_id)
+                if runtime.live_contract:
+                    from api.canonical_photo_edit_runtime import edit_subject_allowed
+                    from db.canonical_photo_registry import CONTRACTS
+                    if (not edit_subject_allowed(subject)
+                            or (await CONTRACTS[MODEL].route(s)).primary_provider != "neironych"):
+                        raise AdmissionError("Private edit scope revoked")
+                identity = await s.get(PlatformIdentity, quote.identity_id, with_for_update=True)
                 if not identity or identity.subject != subject or identity.user_id != row.user_id:
                     raise AdmissionError("Private references unavailable")
                 await validate_edit_quote(s, runtime.storage, quote, subject=subject, user_id=row.user_id)
@@ -73,8 +82,15 @@ async def _claim_edit(factory, runtime, *, reconcile=False):
             out.provider_snapshot = snapshot
             out.state = "submitting"
             gen.status = GenerationStatus.processing
-        elif out.provider_snapshot != snapshot:
-            raise AdmissionError("Private edit provider snapshot changed")
+        else:
+            if runtime.live_contract and (out.provider_snapshot or {}).get("provider_generation_id"):
+                snapshot["provider_generation_id"] = out.provider_snapshot["provider_generation_id"]
+            if out.provider_snapshot != snapshot:
+                # Credential rotation, old fake snapshot or corruption cannot
+                # authorize either a GET under a different key or redispatch.
+                out.state = "unknown"
+                out.next_reconcile_at = now + timedelta(minutes=5)
+                return "unknown"
         out.next_reconcile_at = now + timedelta(seconds=30)
         return Claim(row.id, row.provider_request_id, out.payload["payload"], snapshot), row.user_id
 
@@ -85,7 +101,7 @@ async def run_edit_once(factory, runtime: EditRuntime | None, *, enabled=False, 
     claimed = await _claim_edit(factory, runtime, reconcile=reconcile)
     if claimed is None:
         return "idle"
-    if claimed == "failed":
+    if claimed in ("failed", "unknown"):
         return claimed
     claim, owner_id = claimed
     if reconcile:
@@ -110,4 +126,30 @@ async def run_edit_once(factory, runtime: EditRuntime | None, *, enabled=False, 
                 outcome = await runtime.provider.submit(claim, files)
             except Exception:
                 outcome = Outcome("unknown")
-    return await _settle(factory, claim, outcome)
+    if runtime.live_contract and outcome.status == "local_rejected" and not reconcile:
+        return await _settle(factory, claim, Outcome("failed"))
+    return await _settle(factory, claim, outcome, private_edit_promote=runtime.provider.promote if runtime.live_contract else None)
+
+
+async def run_edit_scheduler(stop):
+    import logging
+
+    from api.canonical_photo_edit_runtime import build_edit_runtime
+    from db.session import AsyncSessionLocal
+
+    log = logging.getLogger(__name__)
+    while not stop.is_set():
+        runtime = build_edit_runtime()
+        if runtime is None:
+            break
+        for reconcile in (True, False):
+            if stop.is_set():
+                break
+            try:
+                await run_edit_once(AsyncSessionLocal, runtime, enabled=True, reconcile=reconcile)
+            except Exception as exc:
+                log.warning("Canonical private edit deferred: %s", type(exc).__name__)
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=5)
+        except TimeoutError:
+            pass
