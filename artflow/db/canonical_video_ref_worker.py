@@ -32,7 +32,11 @@ class VideoRefProvider(Protocol):
 @dataclass(frozen=True)
 class VideoRefRuntime:
     storage: VideoRefStorage
-    provider: VideoRefProvider
+    provider: VideoRefProvider | None
+
+    def __post_init__(self):
+        if self.storage.real != (self.provider is None):
+            raise ValueError("Real preparation cannot mount a generation provider")
 
 
 async def _claim(factory, runtime, *, reconcile=False):
@@ -99,7 +103,7 @@ async def _claim(factory, runtime, *, reconcile=False):
 
 
 async def run_video_ref_once(factory, runtime, *, enabled=False, reconcile=False):
-    if not enabled or runtime is None:
+    if not enabled or runtime is None or runtime.storage.real or runtime.provider is None:
         return "disabled"
     claim = await _claim(factory, runtime, reconcile=reconcile)
     if claim is None:
