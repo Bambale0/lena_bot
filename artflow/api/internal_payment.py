@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.internal_identity import _error, _identity, authenticated_actor
 from core.config import settings
-from db.canonical_payment_models import CanonicalPayment
+from db.canonical_payment_models import CanonicalPayment, CanonicalPaymentNotice
 from db.canonical_payments import (
+    REVIEW_NOTICE,
     DemoAdapter,
     Merchant,
     PaymentConflict,
@@ -135,6 +136,15 @@ def _view(row: CanonicalPayment, runtime: PaymentRuntime):
             "checkout_url": safe_checkout(row.checkout_url, runtime.checkout_hosts) if row.state == "awaiting" else None}
 
 
+async def _visible_view(session, row, runtime):
+    view = _view(row, runtime)
+    if row.state != "refunded" and await session.scalar(select(CanonicalPaymentNotice.id).where(
+            CanonicalPaymentNotice.invoice_id == row.id,
+            CanonicalPaymentNotice.state.in_(REVIEW_NOTICE)).limit(1)):
+        view["state"], view["checkout_url"] = "review", None
+    return view
+
+
 async def _owned(session, actor, runtime, *, invoice_id=None, request_key=None):
     identity, user = await _linked(session, actor)
     field = CanonicalPayment.id == invoice_id if invoice_id is not None else CanonicalPayment.request_key == request_key
@@ -145,7 +155,7 @@ async def _owned(session, actor, runtime, *, invoice_id=None, request_key=None):
     ))
     if not row:
         raise _error(404, "not_found")
-    return _view(row, runtime)
+    return await _visible_view(session, row, runtime)
 
 
 def _plan_value(plan):
@@ -201,7 +211,7 @@ async def submit(request: Request, principal=Depends(authenticated_actor), runti
             row = await admit(session, actor=principal[0], merchant=runtime.merchant,
                               plan_key=data["p"], request_key=args.request_key, expected_price_minor=data["a"],
                               expected_credits=_decimal(data["c"]), receipt_email=args.receipt_email)
-            result = _view(row, runtime)
+            result = await _visible_view(session, row, runtime)
         return result
     except PaymentConflict:
         raise _error(409, "payment_conflict") from None
