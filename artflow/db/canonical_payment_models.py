@@ -50,6 +50,8 @@ class CanonicalPayment(Base):
     transaction_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("transactions.id"), unique=True)
     refunded_minor: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0", nullable=False)
     refunded_credits: Mapped[Decimal] = mapped_column(Numeric(16, 6), default=0, server_default="0", nullable=False)
+    receipt_email: Mapped[str | None] = mapped_column(String(254))
+    checkout_url: Mapped[str | None] = mapped_column(String(2048))
     reconcile_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 

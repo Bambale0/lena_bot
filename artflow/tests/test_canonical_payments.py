@@ -31,6 +31,8 @@ from db.canonical_payments import (
 from db.models import (
     Base,
     CreditLedgerEntry,
+    InternalRateBucket,
+    InternalRequestNonce,
     PaymentRefundEvent,
     PlatformIdentity,
     PricePlan,
@@ -61,12 +63,14 @@ async def sessions():
         async with engine.begin() as conn:
             await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[
                 User.__table__, PlatformIdentity.__table__, PricePlan.__table__,
+                InternalRateBucket.__table__, InternalRequestNonce.__table__,
                 Transaction.__table__, CreditLedgerEntry.__table__, PaymentRefundEvent.__table__,
             ]))
             migration = importlib.import_module("db.migrations.versions.068_canonical_payments")
             def upgrade(sync):
                 with Operations.context(MigrationContext.configure(sync)):
                     migration.upgrade()
+                    importlib.import_module("db.migrations.versions.069_canonical_checkout").upgrade()
             await conn.run_sync(upgrade)
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory.begin() as s:
@@ -252,3 +256,119 @@ async def test_capture_rolls_back_ledger_transaction_and_wallet_together(session
         assert not (await s.scalars(select(CreditLedgerEntry))).all()
     monkeypatch.setattr(canonical_payments, "_wallet", original)
     assert await run_read_once(sessions, invoice, adapter) == "paid"
+
+
+@pytest.mark.asyncio
+async def test_signed_payment_api_end_to_end(sessions, monkeypatch):
+    import hmac
+    import time
+
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from pydantic import SecretStr
+
+    from api.internal_identity import signing_bytes
+    from api.internal_payment import PaymentRuntime, get_payment_runtime, router
+    from core.config import settings
+    from db.canonical_payments import InitResult
+    from db.session import get_session
+
+    class CheckoutFake(Fake):
+        async def init(self, order):
+            assert order.receipt_email == "fixture@example.test"
+            self.init_calls += 1
+            return InitResult(self.proof(order, "NEW"), "https://checkout.example.test/fixture")
+
+    adapter = CheckoutFake()
+    runtime = PaymentRuntime(adapter, b"x"*32, frozenset({"checkout.example.test"}), "fake-password", frozenset({"fixture"}))
+    key = b"fixture-internal-key-32-bytes-0000"
+    monkeypatch.setattr(settings, "APIX_INTERNAL_LINK_ENABLED", True)
+    monkeypatch.setattr(settings, "APIX_CANONICAL_PAYMENT_ENABLED", True)
+    monkeypatch.setattr(settings, "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", [1001, 1002, 1004])
+    monkeypatch.setattr(settings, "APIX_INTERNAL_MAX_KEYS", {"fixture": SecretStr(key.decode())})
+    app = FastAPI()
+    app.include_router(router)
+
+    async def get_db():
+        async with sessions() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = get_db
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test.invalid") as client:
+        async def api(method, path, body=None, actor=1001, tamper=False):
+            content = json.dumps(body, separators=(",", ":")).encode() if body is not None else b""
+            ts, nonce = str(int(time.time())), uuid4().hex
+            signature = hmac.new(key, signing_bytes(method, path, "fixture", str(actor), ts, nonce, content), sha256).hexdigest()
+            return await client.request(method, path, content=content, headers={
+                "X-APIX-Key-Id": "fixture", "X-APIX-Actor": str(actor+1 if tamper else actor),
+                "X-APIX-Timestamp": ts, "X-APIX-Nonce": nonce, "X-APIX-Signature": signature,
+            })
+
+        quote_path = "/internal/v1/payments/quote"
+        admit_path = "/internal/v1/payments/admit"
+        # Flag alone and missing production runtime cannot admit.
+        assert (await api("POST", quote_path, {"plan_key": "fixture"})).status_code == 503
+        assert (await api("GET", "/internal/v1/payments/plans")).status_code == 503
+        app.dependency_overrides[get_payment_runtime] = lambda: runtime
+        catalog = await api("GET", "/internal/v1/payments/plans")
+        assert catalog.json() == {"items": [{"plan_key": "fixture", "label": "Fixture", "price_rub_minor": 1000, "credits": "3.333333"}]}
+        assert (await api("GET", "/internal/v1/payments/plans", actor=1003)).status_code == 404
+        assert (await api("GET", "/internal/v1/payments/plans", actor=1004)).status_code == 503
+        assert (await api("POST", quote_path, {"plan_key": "unconfigured"})).status_code == 404
+        assert (await api("POST", quote_path, {"plan_key": "fixture"}, actor=1003)).status_code == 404
+        assert (await api("POST", quote_path, {"plan_key": "fixture"}, actor=1004)).status_code == 503
+        assert (await api("POST", quote_path, {"plan_key": "fixture"}, tamper=True)).status_code == 401
+        assert (await api("POST", quote_path, {"plan_key": "fixture", "merchant": "bad"})).status_code == 422
+        q = (await api("POST", quote_path, {"plan_key": "fixture"})).json()
+        assert q["price_rub_minor"] == 1000 and q["credits"] == "3.333333"
+        req = {"quote_token": q["quote_token"], "request_key": "fixture-checkout", "receipt_email": "fixture@example.test"}
+        assert (await api("POST", admit_path, {**req, "receipt_email": "bad\r\naddress"})).status_code == 409
+        assert (await api("POST", admit_path, {**req, "quote_token": q["quote_token"][:-1]+"z"})).status_code == 409
+        assert (await api("POST", admit_path, req, actor=1002)).status_code == 409
+        r = await api("POST", admit_path, req)
+        assert r.status_code == 202
+        invoice = r.json()["invoice_id"]
+        assert (await api("POST", admit_path, req)).json()["invoice_id"] == invoice
+        path = "/internal/v1/payments/"+invoice
+        assert (await api("GET", path, actor=1002)).status_code == 404
+        assert (await api("GET", "/internal/v1/payments/by-request/fixture-checkout")).json()["invoice_id"] == invoice
+        assert (await run_init_once(sessions, invoice, adapter, checkout_hosts=runtime.checkout_hosts)) == "awaiting"
+        assert adapter.init_calls == 1
+        view = (await api("GET", path)).json()
+        assert view["checkout_url"] == "https://checkout.example.test/fixture" and "receipt_email" not in view
+        async with sessions() as s:
+            assert (await s.get(CanonicalPayment, invoice)).receipt_email is None
+            assert not (await s.scalars(select(CreditLedgerEntry))).all()
+        data = {"TerminalKey": "fake-terminal-a", "OrderId": invoice.replace("-", ""), "PaymentId": "42",
+                "Status": "CONFIRMED", "Amount": 1000, "Success": True, "ErrorCode": "0"}
+        data["Token"] = make_token(data, runtime.callback_password)
+        assert (await client.post("/webhook/canonical-tbank", json=data)).text == "OK"
+        assert (await api("GET", path)).json()["state"] == "awaiting"
+        assert await run_read_once(sessions, invoice, adapter) == "paid"
+        view = (await api("GET", path)).json()
+        assert view["state"] == "paid" and view["checkout_url"] is None
+        monkeypatch.setattr(settings, "APIX_CANONICAL_PAYMENT_ENABLED", False)
+        assert (await api("GET", path)).status_code == 404
+
+
+def test_pure_tbank_parser_no_untrusted_checkout_or_ambiguous_recovery():
+    from db.canonical_payments import Order, safe_checkout
+    from payments.canonical_tbank_parser import parse_init, parse_read, parse_recovery
+    order = Order(str(uuid4()), A, 1000, None)
+    envelope = {"TerminalKey": "fake-terminal-a", "OrderId": order.order_id, "Success": True, "ErrorCode": "0"}
+    pay = {"PaymentId": "42", "Amount": 1000, "Status": "NEW"}
+    valid = {**envelope, **pay, "PaymentURL": "https://checkout.example.test/payment"}
+    hosts = frozenset({"checkout.example.test"})
+    assert parse_init(order, valid, checkout_hosts=hosts).proof.external_id == "42"
+    assert parse_recovery(order, {**envelope, "Payments": [pay]}).external_id == "42"
+    for extra in ({"TerminalKey": "other"}, {"OrderId": uuid4().hex}, {"Amount": True}, {"Success": "true"}, {"Currency": "USD"}):
+        with pytest.raises(PaymentConflict):
+            parse_read(order, {**valid, **extra})
+    for url in ("http://checkout.example.test/x", "https://checkout.example.test.evil.test/x", "https://checkout.example.test@evil.test/x",
+                "https://checkout.example.test:8443/x", "https://checkout.example.test/x#fragment"):
+        assert safe_checkout(url, hosts) is None
+        with pytest.raises(PaymentConflict):
+            parse_init(order, {**valid, "PaymentURL": url}, checkout_hosts=hosts)
+    with pytest.raises(PaymentConflict):
+        parse_recovery(order, {**envelope, "Payments": [pay, pay]})
