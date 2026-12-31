@@ -83,6 +83,7 @@ async def test_signed_private_original_upload_commit_and_ownership(pg, monkeypat
         def upgrade(sync):
             with Operations.context(MigrationContext.configure(sync)):
                 migration.upgrade()
+                importlib.import_module("db.migrations.versions.073_canonical_private_av").upgrade()
 
         await conn.run_sync(upgrade)
         owner = await s.scalar(select(User).where(User.tg_id == 1))

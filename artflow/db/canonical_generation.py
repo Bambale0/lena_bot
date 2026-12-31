@@ -263,6 +263,7 @@ async def admit_in(
     permitted_models=None,
     enabled: bool = False,
     repeat_source_id: int | None = None,
+    edit_storage=None,
 ):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
@@ -280,6 +281,12 @@ async def admit_in(
         .with_for_update()
     )
     if quote is None or quote.payload_hash != _hash(quote.payload):
+        raise AdmissionError("Quote unavailable")
+    private_edit = "private_edit" in quote.payload
+    if private_edit != (edit_storage is not None) or (
+        private_edit and ("repeat" in quote.payload or repeat_source_id is not None
+                          or quote.payload.get("payload", {}).get("model") != MODEL)
+    ):
         raise AdmissionError("Quote unavailable")
     repeat = quote.payload.get("repeat")
     if "repeat" in quote.payload:
@@ -315,16 +322,23 @@ async def admit_in(
     contract = CONTRACTS.get(model)
     if contract is None or (permitted_models is not None and model not in permitted_models):
         raise AdmissionError("Model not allowed")
+    from core.canonical_private_edit import EDIT_REVISION, PRIVATE_REFS_MARKER
+
+    expected_revision = EDIT_REVISION if private_edit else contract.revision
     if (
         quote.expires_at <= datetime.now(timezone.utc)
-        or quote.payload.get("revision") != contract.revision
+        or quote.payload.get("revision") != expected_revision
     ):
         raise AdmissionError("Quote expired")
     if (
         quote.payload["payload"] != contract.payload(quote.payload["payload"]["prompt"])
-        or quote.payload.get("refs") != []
+        or (not private_edit and quote.payload.get("refs") != [])
     ):
         raise AdmissionError("Quote contract changed")
+    if private_edit:
+        from db.canonical_photo_edit import validate_edit_quote
+
+        await validate_edit_quote(session, edit_storage, quote, subject=subject, user_id=user.id)
     if repeat is not None:
         from db.canonical_repeat import validate_repeat_quote
 
@@ -343,12 +357,12 @@ async def admit_in(
         image = ImageSession(
             user_id=user.id,
             model=model,
-            mode="text",
+            mode="image" if private_edit else "text",
             aspect_ratio="1:1",
             quality="1K",
             count=1,
             base_prompt=prompt if repeat is None else None,
-            prompt_provenance="user_supplied" if repeat is None else None,
+            prompt_provenance=PRIVATE_REFS_MARKER if private_edit else "user_supplied" if repeat is None else None,
         )
         session.add(image)
         await session.flush()
@@ -365,7 +379,9 @@ async def admit_in(
         action_type=ImageGenerationAction.initial if image else None,
         source_feed_gen_id=repeat["source_id"] if repeat is not None else None,
         input_params=json.dumps({
-            "canonical_surface": "max", "revision": contract.revision,
+            "canonical_surface": "max", "revision": expected_revision,
+            **({PRIVATE_REFS_MARKER: [{"media_id": ref["media_id"], "sha256": ref["sha256"]}
+                                      for ref in quote.payload["refs"]]} if private_edit else {}),
             **({"happywan_billing": quote.payload["billing"], "happywan_recipe": {"model": model, "scenario": "text", "prompt": prompt, "resolution": "480p", "duration": 4, "aspect_ratio": "9:16", "generate_audio": False, "n": 1}} if model == "happywan" else {}),
             **({"canonical_seedance_billing": quote.payload["billing"], "seedance_recipe": quote.payload["payload"]} if model == SEEDANCE_MODEL else {}),
             **({"hidden_prompt": True, "canonical_repeat": True} if repeat is not None else {}),

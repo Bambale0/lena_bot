@@ -142,3 +142,17 @@ async def test_refund_mirrors_original_ledger_amount_even_if_current_rate_change
         amount_rub=-150.0,
         event_type="reversal",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tg_id", [None, -49])
+async def test_non_telegram_referrer_accrual_still_records_without_send(monkeypatch, tg_id):
+    payer = SimpleNamespace(id=77, referrer_id=10, referrer_l2_id=None, referrer_l3_id=None)
+    tx = SimpleNamespace(id=900, amount_rub=500.0, external_id="fixture", provider="tbank")
+    record = AsyncMock(return_value=SimpleNamespace(id=1))
+    monkeypatch.setattr(main.repo, "record_referral_commission", record)
+    monkeypatch.setattr(main.repo, "get_user_by_id", AsyncMock(return_value=SimpleNamespace(id=10, tg_id=tg_id)))
+    bot = AsyncMock()
+    await main._accrue_referral_commissions(object(), payer, tx, bot)
+    record.assert_awaited_once()
+    bot.send_message.assert_not_awaited()

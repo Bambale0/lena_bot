@@ -23,6 +23,8 @@ from sqlalchemy.orm import load_only
 
 from api.public_files import UPLOAD_ROOT, local_upload_path_from_url, public_upload_url
 from core.config import settings
+from core.telegram_identity import telegram_recipient_id
+from db import registration
 from db import repository as repo
 from db.models import (
     Generation,
@@ -45,7 +47,9 @@ SCOPES = {"link": ("/internal/v1/links/challenges",),
           "works:read": ("/internal/v1/works",),
           "catalog:read": ("/internal/v1/catalog",),
           "payment:pilot": ("/internal/v1/payments",),
-          "media:pilot": ("/internal/v1/media",)}
+          "media:pilot": ("/internal/v1/media",),
+          "photo-edit:pilot": ("/internal/v1/generations/photo-edit",),
+          "registration:pilot": ("/internal/v1/accounts/registration",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -173,6 +177,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     canonical_write = request.method == "POST" and raw in (
         "/internal/v1/generations/quote", "/internal/v1/generations/admit"
     )
+    edit_scope = raw.startswith("/internal/v1/generations/photo-edit/")
+    edit_write = request.method == "POST" and raw in (
+        "/internal/v1/generations/photo-edit/quote", "/internal/v1/generations/photo-edit/admit",
+    )
+    if edit_scope and not edit_write:
+        raise _error(403, "unavailable")
     media_scope = raw.startswith("/internal/v1/media/")
     media_write = request.method == "POST" and raw == "/internal/v1/media/uploads"
     if media_scope and not (
@@ -190,10 +200,22 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         )
     ):
         raise _error(403, "unavailable")
+    reg_prefix = "/internal/v1/accounts/registration/challenges"
+    reg_account = "/internal/v1/accounts/registration/account"
+    registration_scope = raw == "/internal/v1/accounts/registration" or raw.startswith("/internal/v1/accounts/registration/")
+    registration_confirm = request.method == "POST" and re.fullmatch(
+        reg_prefix + r"/[0-9a-f-]{36}/confirm", raw
+    ) is not None
+    if registration_scope and not (
+        registration_confirm or request.method == "POST" and (
+            raw == reg_prefix or re.fullmatch(reg_prefix + r"/[0-9a-f-]{36}/cancel", raw)
+        ) or request.method == "GET" and (raw == reg_account or re.fullmatch(reg_prefix + r"/[0-9a-f-]{36}", raw))
+    ):
+        raise _error(403, "unavailable")
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > (65536 if canonical_write else 1024):
+        if len(body) > (65536 if canonical_write or edit_write else 1024):
             raise _error(413, "body_too_large")
     expected = hmac.new(secret, signing_bytes(request.method, target, key_id, actor, ts, nonce, body), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
@@ -203,6 +225,19 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
+    if edit_scope and (
+        not settings.APIX_CANONICAL_PHOTO_EDIT_ENABLED
+        or not settings.APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED
+        or not settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
+        or not settings.APIX_CANONICAL_MEDIA_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS
+        or int(actor) not in settings.APIX_CANONICAL_MEDIA_MAX_SUBJECTS
+        or "nano-banana-2" not in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
+        or int(actor) not in settings.APIX_CANONICAL_GENERATION_MODEL_SUBJECTS.get("nano-banana-2", ())
+    ):
+        raise _error(404, "not_found")
+    if edit_scope and query:
+        raise _error(422, "invalid_body")
     if raw == "/internal/v1/catalog" and (
         not settings.APIX_CANONICAL_CATALOG_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_CATALOG_MAX_SUBJECTS
@@ -227,6 +262,13 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if payment_scope and query:
         raise _error(422, "invalid_body")
+    if registration_scope and (
+        not settings.APIX_CANONICAL_REGISTRATION_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if registration_scope and query:
+        raise _error(422, "invalid_body")
     if (repeat_write or repeat_read) and (
         not settings.APIX_CANONICAL_REPEAT_ENABLED
         or not settings.APIX_CANONICAL_GENERATION_ENABLED
@@ -238,12 +280,12 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
         raise _error(404, "not_found")
-    if not (canonical_write or feed_write or payment_write or repeat_write or media_write) and body not in (b"", b"{}"):
+    if not (canonical_write or feed_write or payment_write or repeat_write or media_write or edit_write or registration_confirm) and body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
         raise _error(422, "invalid_body")
     await _admit_request(session, key_id, int(actor), nonce, int(ts))
-    if canonical_write or feed_write or payment_write or repeat_write or media_write:
+    if canonical_write or feed_write or payment_write or repeat_write or media_write or edit_write or registration_confirm:
         request.state.canonical_body = body
     return int(actor), secret
 
@@ -264,7 +306,10 @@ async def _owned_challenge(session, actor, challenge_id):
 @router.post("/links/challenges", status_code=201)
 async def create_challenge(response: Response, principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
     actor, _ = principal
-    if await _identity(session, actor):
+    await registration.lock_max_actor(session, actor)
+    if await _identity(session, actor) or (
+        settings.APIX_CANONICAL_REGISTRATION_ENABLED and await registration.active_registration(session, actor)
+    ):
         raise _error(409, "link_conflict")
     await session.execute(update(IdentityLinkChallenge).where(
         IdentityLinkChallenge.max_subject == actor, IdentityLinkChallenge.state.in_(ACTIVE),
@@ -300,6 +345,7 @@ async def link_status(challenge_id: str, principal=Depends(authenticated_actor),
 
 @router.post("/links/challenges/{challenge_id}/cancel")
 async def cancel_link(challenge_id: str, principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
+    await registration.lock_max_actor(session, principal[0])
     row = await _owned_challenge(session, principal[0], challenge_id)
     state = _dto(row)["state"]
     if state == "linked":
@@ -320,7 +366,7 @@ async def claim_by_tg(session, user_id, code):
     if not row or _dto(row)["state"] != "pending_tg" or row.tg_user_id not in (None, user_id):
         return None
     user = await session.get(User, user_id)
-    if not user or user.is_banned or user.tg_id <= 0:
+    if not user or user.is_banned or telegram_recipient_id(user) is None:
         return None
     if await session.scalar(select(PlatformIdentity.id).where(PlatformIdentity.user_id == user_id)):
         return None
@@ -338,7 +384,7 @@ async def confirm_by_tg(session, user_id, challenge_id):
     if not row or _dto(row)["state"] not in ("pending_tg", "pending_max"):
         return False
     user = await session.get(User, user_id)
-    if not user or user.is_banned or user.tg_id <= 0:
+    if not user or user.is_banned or telegram_recipient_id(user) is None:
         return False
     row.state = "pending_max"
     await session.commit()
@@ -348,13 +394,16 @@ async def confirm_by_tg(session, user_id, challenge_id):
 @router.post("/links/challenges/{challenge_id}/confirm")
 async def confirm_link(challenge_id: str, principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
     actor = principal[0]
+    await registration.lock_max_actor(session, actor)
     row = await _owned_challenge(session, actor, challenge_id)
     if row.state == "linked":
         return _dto(row)
+    if settings.APIX_CANONICAL_REGISTRATION_ENABLED and await registration.active_registration(session, actor):
+        raise _error(409, "link_conflict")
     if _dto(row)["state"] != "pending_max" or row.tg_user_id is None:
         raise _error(409, "link_conflict")
     user = await session.get(User, row.tg_user_id, with_for_update=True)
-    if not user or user.is_banned or user.tg_id <= 0 or await _identity(session, actor):
+    if not user or user.is_banned or telegram_recipient_id(user) is None or await _identity(session, actor):
         raise _error(409, "link_conflict")
     if await session.scalar(select(PlatformIdentity.id).where(PlatformIdentity.user_id == user.id)):
         raise _error(409, "link_conflict")

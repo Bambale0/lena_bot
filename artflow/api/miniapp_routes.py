@@ -191,6 +191,7 @@ from core.seedance_reconciliation import (
     public_generation_status,
     recover_submission_identity,
 )
+from core.telegram_identity import telegram_recipient_id
 from core.trend_user_fields import TrendUserFieldsError, render_trend_prompt
 from core.trends import is_trend_prompt, trend_kind, trend_user_fields
 from db import feed_remix_claims
@@ -1241,7 +1242,7 @@ async def _notify_reconciled_video_result_in_bot(*, user: User, gen) -> bool:
     if is_web_task_id(getattr(gen, "task_id", None)):
         return False
 
-    tg_id = getattr(user, "tg_id", None)
+    tg_id = telegram_recipient_id(user)
     result_url = str(getattr(gen, "result_url", None) or "").strip()
     if not tg_id or not result_url:
         logger.warning(
@@ -1342,7 +1343,7 @@ async def _notify_reconciled_video_result_in_bot(*, user: User, gen) -> bool:
 
 async def _notify_reconciled_video_failure_in_bot(*, user: User, gen) -> bool:
     """Tell Telegram users when provider rejects a paid video (once credits refunded)."""
-    tg_id = getattr(user, "tg_id", None)
+    tg_id = telegram_recipient_id(user)
     if not tg_id:
         logger.warning("Skip Neironych video failure notice gen=%s reason=no_telegram_chat", gen.id)
         return False
@@ -1446,7 +1447,7 @@ async def _notify_direct_image_result_in_bot(
     if not result_urls or not _direct_result_should_notify_bot(gen, surface=surface):
         return
 
-    tg_id = getattr(user, "tg_id", None)
+    tg_id = telegram_recipient_id(user)
     if not tg_id:
         return
 
@@ -4417,6 +4418,10 @@ def _prepare_feed_remix_inputs(
     recipe_source: Generation | None = None,
 ) -> tuple[str, list[str], FeedRemixRequest, bool, bool, bool]:
     """Return normalized inputs and original-recipe provenance for photo repeats."""
+    from core.canonical_private_edit import generation_has_private_refs
+
+    if user_id is not None and getattr(source, "user_id", None) == user_id and generation_has_private_refs(source):
+        raise HTTPException(422, "Приватные референсы нужно открыть в новом редакторе; поцелуи не списаны.")
     if getattr(source, "model", None) == "happywan":
         raise HTTPException(409, "Открой повтор в студии HappyWan.")
     if body.duration_override is not None and body.model not in VIDEO_CAPS:
@@ -6045,7 +6050,7 @@ async def admin_users(
         paid_rub = float((await session.execute(select(func.coalesce(func.sum(net_paid_amount_expr()), 0)).where(Transaction.user_id == row.id, Transaction.status == TransactionStatus.paid))).scalar() or 0)
         items.append({
             "id": int(row.id),
-            "tg_id": int(row.tg_id),
+            "tg_id": row.tg_id,
             "username": row.username,
             "full_name": row.full_name,
             "credits": float(row.credits or 0),
@@ -6078,7 +6083,7 @@ async def admin_user_detail(
     return {
         "user": {
             "id": int(target.id),
-            "tg_id": int(target.tg_id),
+            "tg_id": target.tg_id,
             "username": target.username,
             "full_name": target.full_name,
             "photo_url": target.photo_url,
@@ -6197,7 +6202,7 @@ async def admin_user_ban(
     target = await repo.get_user_by_id(session, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    changed = await (repo.ban_user(session, target.tg_id) if body.banned else repo.unban_user(session, target.tg_id))
+    changed = await repo.set_user_banned_by_id(session, target.id, banned=body.banned)
     return {"ok": True, "changed": bool(changed), "banned": bool(body.banned)}
 
 
@@ -6226,7 +6231,7 @@ async def admin_withdrawals(
             "reviewed_at": _admin_iso(request.reviewed_at),
             "user": {
                 "id": int(owner.id),
-                "tg_id": int(owner.tg_id),
+                "tg_id": owner.tg_id,
                 "username": owner.username,
                 "full_name": owner.full_name,
             },

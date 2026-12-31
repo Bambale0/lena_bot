@@ -56,14 +56,14 @@ async def _owner(session, subject):
         raise MediaError("not_found") from None
 
 
-async def _upload(session, subject, upload_id):
+async def _upload(session, subject, upload_id, allowed_kinds=("image",)):
     identity, user = await _owner(session, subject)
     row = await session.scalar(select(CanonicalMediaUpload).where(
         CanonicalMediaUpload.id == upload_id,
         CanonicalMediaUpload.identity_id == identity,
         CanonicalMediaUpload.user_id == user.id,
     ).with_for_update())
-    if not row:
+    if not row or row.kind not in allowed_kinds:
         raise MediaError("not_found")
     return row, user.id
 
@@ -76,8 +76,11 @@ def _active(row):
 
 
 def media_view(row):
-    return {"media_id": row.id, "kind": row.kind, "mime": row.mime, "size_bytes": row.size_bytes,
+    view = {"media_id": row.id, "kind": row.kind, "mime": row.mime, "size_bytes": row.size_bytes,
             "sha256": row.sha256, "width": row.width, "height": row.height}
+    if row.kind != "image":
+        view.update(duration_ms=row.duration_ms, metadata_version=row.metadata_version)
+    return view
 
 
 async def _chunks(session, row):
@@ -99,10 +102,14 @@ async def _view(session, row):
             "received": [{"index": i, "sha256": digest} for i, digest, _ in chunks]}
 
 
-async def start_in(session, runtime, *, subject, request_key, size_bytes, sha256, kind, mime):
+async def start_in(session, runtime, *, subject, request_key, size_bytes, sha256, kind, mime, allowed_kinds=("image",)):
     if session.get_bind().dialect.name != "postgresql":
         raise MediaError("storage_unavailable")
-    if kind != "image" or size_bytes > runtime.max_object_bytes:
+    if kind not in allowed_kinds:
+        raise MediaError("not_found")
+    if kind != "image" and runtime.storage.av_probe is None:
+        raise MediaError("storage_unavailable")
+    if size_bytes > runtime.max_object_bytes:
         raise MediaError("storage_quota")
     # Serialize admission quota, not network or file transfer.
     await session.execute(select(func.pg_advisory_xact_lock(712026, 1)))
@@ -135,8 +142,8 @@ async def start_in(session, runtime, *, subject, request_key, size_bytes, sha256
     return await _view(session, row)
 
 
-async def status_in(session, *, subject, upload_id):
-    row, _ = await _upload(session, subject, upload_id)
+async def status_in(session, *, subject, upload_id, allowed_kinds=("image",)):
+    row, _ = await _upload(session, subject, upload_id, allowed_kinds)
     return await _view(session, row)
 
 
@@ -148,13 +155,13 @@ def _expected_chunk(row, index, length):
         raise MediaError("media_integrity_failed")
 
 
-async def check_chunk_in(session, *, subject, upload_id, index, length):
-    row, _ = await _upload(session, subject, upload_id)
+async def check_chunk_in(session, *, subject, upload_id, index, length, allowed_kinds=("image",)):
+    row, _ = await _upload(session, subject, upload_id, allowed_kinds)
     _expected_chunk(row, index, length)
 
 
-async def attach_chunk_in(session, *, subject, upload_id, index, staged):
-    row, _ = await _upload(session, subject, upload_id)
+async def attach_chunk_in(session, *, subject, upload_id, index, staged, allowed_kinds=("image",)):
+    row, _ = await _upload(session, subject, upload_id, allowed_kinds)
     _expected_chunk(row, index, staged.size_bytes)
     existing = await session.get(CanonicalMediaChunk, (row.id, index))
     if existing and (existing.sha256 != staged.sha256 or existing.size_bytes != staged.size_bytes):
@@ -169,8 +176,8 @@ async def attach_chunk_in(session, *, subject, upload_id, index, staged):
     return {"index": index, "sha256": staged.sha256}
 
 
-async def commit_in(session, runtime, *, subject, upload_id):
-    row, owner_id = await _upload(session, subject, upload_id)
+async def commit_in(session, runtime, *, subject, upload_id, allowed_kinds=("image",)):
+    row, owner_id = await _upload(session, subject, upload_id, allowed_kinds)
     chunks = await _chunks(session, row)
     if row.state == "complete":
         view = await _view(session, row)
@@ -186,18 +193,18 @@ async def commit_in(session, runtime, *, subject, upload_id):
         if index != pos or length != min(row.chunk_bytes, row.size_bytes-pos*row.chunk_bytes):
             raise MediaError("media_integrity_failed")
     info = await asyncio.to_thread(runtime.storage.commit, upload_id=row.id, owner_id=owner_id,
-                                   size_bytes=row.size_bytes, sha256=row.sha256, mime=row.mime, chunks=chunks)
+                                   size_bytes=row.size_bytes, sha256=row.sha256, mime=row.mime, chunks=chunks, kind=row.kind)
     # Account row locked above; owner+digest unique constraint fences races.
     obj = await session.scalar(select(CanonicalMediaObject).where(
         CanonicalMediaObject.user_id == owner_id, CanonicalMediaObject.sha256 == row.sha256,
     ).with_for_update())
     if obj:
-        if (obj.size_bytes, obj.kind, obj.mime, obj.width, obj.height) != (row.size_bytes, row.kind, info.mime, info.width, info.height):
+        if (obj.size_bytes, obj.kind, obj.mime, obj.width, obj.height, obj.duration_ms, obj.metadata_version) != (row.size_bytes, row.kind, info.mime, info.width, info.height, info.duration_ms, info.metadata_version):
             raise MediaError("media_integrity_failed")
     else:
         obj = CanonicalMediaObject(id=str(uuid4()), user_id=owner_id, sha256=row.sha256,
                                    size_bytes=row.size_bytes, kind=row.kind, mime=info.mime,
-                                   width=info.width, height=info.height)
+                                   width=info.width, height=info.height, duration_ms=info.duration_ms, metadata_version=info.metadata_version)
         session.add(obj)
         await session.flush()
     row.state = "complete"
@@ -206,24 +213,24 @@ async def commit_in(session, runtime, *, subject, upload_id):
     return await _view(session, row), chunks
 
 
-async def get_owned_in(session, *, subject, media_id):
+async def get_owned_in(session, *, subject, media_id, allowed_kinds=("image",)):
     _, user = await _owner(session, subject)
     row = await session.scalar(select(CanonicalMediaObject).where(
         CanonicalMediaObject.id == media_id, CanonicalMediaObject.user_id == user.id,
     ))
-    if not row:
+    if not row or row.kind not in allowed_kinds:
         raise MediaError("not_found")
     return row
 
 
-async def resolve_owned_refs_in(session, *, subject, media_ids, max_items):
+async def resolve_owned_refs_in(session, *, subject, media_ids, max_items, allowed_kinds=("image",)):
     """Future reviewed provider variants only; preserves duplicate slots/order."""
     if (not isinstance(media_ids, list) or not 0 <= len(media_ids) <= max_items
             or any(not isinstance(item, str) or not re.fullmatch(r"[0-9a-f-]{36}", item) for item in media_ids)):
         raise MediaError("invalid_body")
     _, user = await _owner(session, subject)
     rows = (await session.scalars(select(CanonicalMediaObject).where(
-        CanonicalMediaObject.id.in_(set(media_ids)), CanonicalMediaObject.user_id == user.id,
+        CanonicalMediaObject.id.in_(set(media_ids)), CanonicalMediaObject.user_id == user.id, CanonicalMediaObject.kind.in_(allowed_kinds),
     ).with_for_update(read=True))).all() if media_ids else []
     by_id = {row.id: row for row in rows}
     if any(item not in by_id for item in media_ids):
