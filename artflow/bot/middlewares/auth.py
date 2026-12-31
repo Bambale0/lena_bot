@@ -168,6 +168,13 @@ class AuthMiddleware(BaseMiddleware):
         db_user = await repo.get_user_by_tg_id(session, tg_user.id)
         was_existing_user = db_user is not None
         update: Update | None = event if isinstance(event, Update) else data.get("event_update")
+        # Linking is existing-account-only: never provision a user or log a code.
+        if update:
+            command = ((update.message.text or "").split(maxsplit=1) or [""])[0] if update.message else ""
+            callback = (update.callback_query.data or "") if update.callback_query else ""
+            if command.split("@", 1)[0].lower() == "/link" or callback.startswith("apix_link:"):
+                data["db_user"] = db_user
+                return await handler(event, data)
         raw_payload = _extract_start_payload(update)
         start_payload = parse_start_payload(raw_payload)
         ref_code = start_payload.ref_code

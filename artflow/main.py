@@ -48,6 +48,8 @@ from api.happywan_fixed_media_routes import HideSupplierFetchAccessLog
 from api.happywan_fixed_media_routes import router as happywan_fixed_media_router
 from api.happywan_trend_admin import router as happywan_trend_admin_router
 from api.happywan_trend_public import router as happywan_trend_router
+from api.internal_identity import HideInternalIdentityAccessLog
+from api.internal_identity import router as internal_identity_router
 from api.kie_webhook import (
     extract_error,
     extract_result_urls,
@@ -946,8 +948,9 @@ async def lifespan(app: FastAPI):
     dp.message.middleware(ThrottlingMiddleware(redis_client))
 
     # Routers
-    from bot.handlers import channel_share
+    from bot.handlers import channel_share, platform_link
 
+    dp.include_router(platform_link.router)
     dp.include_router(start.router)
     dp.include_router(channel_share.router)
     dp.include_router(assistant.router)
@@ -1096,6 +1099,9 @@ class UploadStaticFiles(StaticFiles):
 async def miniapp_no_cache(request, call_next):
     response = await call_next(request)
     path = request.url.path
+    if path.startswith("/internal/v1/"):
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
     if path.startswith("/app/assets/") and response.status_code < 400:
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         if "Pragma" in response.headers:
@@ -1119,6 +1125,8 @@ async def miniapp_no_cache(request, call_next):
 
 UPLOAD_ROOT.mkdir(parents=True, exist_ok=True)
 app.mount(settings.STATIC_UPLOAD_URL_PATH, UploadStaticFiles(directory=str(UPLOAD_ROOT)), name="static_upload")
+logging.getLogger("uvicorn.access").addFilter(HideInternalIdentityAccessLog())
+app.include_router(internal_identity_router)
 app.include_router(miniapp_router)
 app.include_router(trends_api_router)
 app.include_router(happywan_trend_admin_router)
