@@ -53,7 +53,7 @@ async def _owned(session, subject, receipt_id):
 
 class QuoteInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: Literal["nano-banana-2", "nano-banana-2.1"]
+    model: Literal["nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro"]
     prompt: str
     quality: Literal["1K"]
     aspect_ratio: Literal["1:1"]
