@@ -172,7 +172,7 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_GENERATION_WORKER_ENABLED", "APIX_CANONICAL_CATALOG_ENABLED",
         "APIX_CANONICAL_WORKS_ENABLED", "APIX_CANONICAL_REPEAT_ENABLED", "APIX_CANONICAL_MEDIA_ENABLED",
         "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED",
-        "APIX_CANONICAL_REGISTRATION_ENABLED",
+        "APIX_CANONICAL_REGISTRATION_ENABLED", "APIX_CANONICAL_ACCOUNT_MODE_ENABLED",
         "APIX_CANONICAL_MEDIA_VIDEO_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED",
     }
     for name in flags | {"APIX_INTERNAL_LINK_ENABLED"}:
@@ -181,12 +181,24 @@ def test_integrated_defaults_and_route_inventory():
         "APIX_CANONICAL_PAYMENT_MAX_SUBJECTS", "APIX_CANONICAL_GENERATION_MAX_SUBJECTS",
         "APIX_CANONICAL_GENERATION_MODEL_KEYS", "APIX_CANONICAL_CATALOG_MAX_SUBJECTS",
         "APIX_CANONICAL_WORKS_MAX_SUBJECTS", "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS",
-        "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS",
+        "APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS", "APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS",
     }:
         assert fields[name].default == [] and example[name] == "[]"
     assert fields["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"].default == {}
     assert example["APIX_CANONICAL_GENERATION_MODEL_SUBJECTS"] == "{}"
     assert fields["APIX_INTERNAL_MAX_KEYS"].default == {} and example["APIX_INTERNAL_MAX_KEYS"] == "{}"
+    assert fields["APIX_CANONICAL_GPT_CANDIDATE_DIR"].default == ""
+    assert example["APIX_CANONICAL_GPT_CANDIDATE_DIR"] == ""
+    from core.canonical_gpt_storage import available as storage_available
+    from db.canonical_photo_registry import CONTRACTS
+
+    assert set(CONTRACTS) == {
+        "nano-banana-2", "nano-banana-2.1", "nano-banana-3", "nano-banana-pro", "muse-image-2",
+        "seedream/5-pro-text-to-image", "gpt-image-2-text-to-image", "gpt-image-2.5-sunburst",
+        "happywan", "bytedance/seedance-2-5",
+    }
+    assert all(c.item()["variants"][0]["mode"] == "text" for c in CONTRACTS.values())
+    assert not storage_available()
     assert get_payment_runtime() is None
     assert get_media_runtime() is None
     assert get_edit_runtime() is None
@@ -198,3 +210,27 @@ def test_integrated_defaults_and_route_inventory():
     # gated routers must not be registered on the default startup.
     assert ("GET", "/internal/v1/me") in native_routes
     assert not (expected - {("GET", "/internal/v1/me"), ("GET", "/internal/v1/feed")}) & set(native_routes)
+
+
+def test_actual_startup_mounts_account_mode_without_enabling_creation():
+    """Fresh actual app import, no lifespan, no DB/provider calls."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = """
+from core.config import settings
+settings.APIX_INTERNAL_LINK_ENABLED = True
+settings.APIX_CANONICAL_REGISTRATION_ENABLED = False
+settings.APIX_CANONICAL_REGISTRATION_MAX_SUBJECTS = [101]
+settings.APIX_CANONICAL_ACCOUNT_MODE_ENABLED = True
+settings.APIX_CANONICAL_ACCOUNT_MODE_MAX_SUBJECTS = [101]
+from main import app
+from api.internal_identity import registration_scope_allowed
+assert any(r.path == '/internal/v1/accounts/registration/account' and 'GET' in getattr(r, 'methods', []) for r in app.routes)
+assert registration_scope_allowed(101, mode_read=True)
+assert not registration_scope_allowed(101)
+assert not registration_scope_allowed(102, mode_read=True)
+"""
+    result = subprocess.run([sys.executable, "-B", "-c", code], cwd=Path(__file__).resolve().parents[1], capture_output=True, timeout=60)
+    assert result.returncode == 0, "Actual startup account-mode-only route regression"
