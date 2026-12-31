@@ -149,6 +149,7 @@ def mock_runtime(config):
     return real(config, transport=httpx.MockTransport(fail_http))
 internal_payment.build_demo_runtime = mock_runtime
 from main import app
+assert "payments.canonical_tbank_synthetic_worker" not in sys.modules
 paths = {r.path for r in app.routes}
 enabled = sys.argv[2] == "valid"
 assert ("/webhook/canonical-tbank" in paths) == enabled
