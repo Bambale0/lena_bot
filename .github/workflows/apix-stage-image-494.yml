@@ -1,0 +1,84 @@
+name: Build isolated TG staging image (494)
+on:
+  pull_request:
+    branches:
+      - fix/canonical-final-operational-union-20261231
+    paths:
+      - '.github/workflows/apix-stage-image-494.yml'
+permissions:
+  contents: read
+concurrency:
+  group: apix-stage-image-494
+  cancel-in-progress: false
+jobs:
+  build-only:
+    if: github.event.pull_request.head.ref == 'build/canonical-stage-tg-494' && github.event.pull_request.base.sha == 'b9e7dfb873b73150b4e062ba290e12964aac36d4' && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE_COMMIT: b9e7dfb873b73150b4e062ba290e12964aac36d4
+      SOURCE_TREE: fbf3464600f83affe6869fe99ad49c9aadf782d7
+      IMAGE_TAG: apix-canonical-stage-tg:b9e7dfb8
+    steps:
+      - name: Checkout exact tested application source
+        uses: actions/checkout@v4
+        with:
+          ref: b9e7dfb873b73150b4e062ba290e12964aac36d4
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify source identity and clean tree
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$SOURCE_TREE"
+          test -z "$(git status --porcelain)"
+          test ! -e artflow/.env
+          test ! -e artflow/data
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build locked Mini App assets
+        working-directory: artflow/webapp
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run build
+          test -d dist
+          git diff --exit-code
+      - name: Build application image without external push
+        run: |
+          set -euo pipefail
+          docker build --label "org.opencontainers.image.revision=$SOURCE_COMMIT" \
+            --label "org.opencontainers.image.source=https://github.com/Bambale0/lena_bot" \
+            --label "io.apix.source.tree=$SOURCE_TREE" \
+            -t "$IMAGE_TAG" -f artflow/Dockerfile artflow
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_TAG")" = "$SOURCE_COMMIT"
+          test "$(docker image inspect --format '{{index .Config.Labels "io.apix.source.tree"}}' "$IMAGE_TAG")" = "$SOURCE_TREE"
+      - name: Export compressed image and provenance
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/apix-stage-tg"
+          mkdir -p "$out"
+          docker save "$IMAGE_TAG" | gzip -n -1 > "$out/tg-b9e7dfb8.tar.gz"
+          image_id="$(docker image inspect --format '{{.Id}}' "$IMAGE_TAG")"
+          image_size="$(docker image inspect --format '{{.Size}}' "$IMAGE_TAG")"
+          dockerfile_sha="$(sha256sum artflow/Dockerfile | cut -d' ' -f1)"
+          export image_id image_size dockerfile_sha out
+          (cd "$out" && sha256sum tg-b9e7dfb8.tar.gz > SHA256SUMS)
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          root = pathlib.Path(os.environ["out"])
+          image = root / "tg-b9e7dfb8.tar.gz"
+          digest = hashlib.file_digest(image.open("rb"), "sha256").hexdigest()
+          proof = {"source_commit": os.environ["SOURCE_COMMIT"], "source_tree": os.environ["SOURCE_TREE"], "dockerfile_sha256": os.environ["dockerfile_sha"], "image_id": os.environ["image_id"], "image_size_bytes": int(os.environ["image_size"]), "image_tag": os.environ["IMAGE_TAG"], "archive_sha256": digest, "archive_size_bytes": image.stat().st_size, "workflow_run_id": os.environ["GITHUB_RUN_ID"], "workflow_run_attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+          (root / "provenance.json").write_text(json.dumps(proof, indent=2) + "\n")
+          print(json.dumps(proof))
+          PY
+      - name: Retain verified staging archive only
+        uses: actions/upload-artifact@v4
+        with:
+          name: apix-stage-tg-b9e7dfb8
+          path: ${{ runner.temp }}/apix-stage-tg/
+          if-no-files-found: error
+          retention-days: 2
+          compression-level: 0
