@@ -18,7 +18,8 @@ def test_trend_runtime_model_repair_precedes_the_single_migration_head() -> None
     config = Config()
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["067_canonical_feed"]
+    assert scripts.get_heads() == ["068_canonical_payments"]
+    assert scripts.get_revision("068_canonical_payments").down_revision == "067_canonical_feed"
     assert scripts.get_revision("067_canonical_feed").down_revision == "066_canonical_generation"
     assert scripts.get_revision("066_canonical_generation").down_revision == "065_platform_identity"
     assert scripts.get_revision("065_platform_identity").down_revision == "064_winter_theme"
