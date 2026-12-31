@@ -1149,6 +1149,10 @@ if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_FEED_WRITE_EN
     from api.internal_feed_write import router as canonical_feed_router
 
     app.include_router(canonical_feed_router)
+if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_VIDEO_REF_ENABLED:
+    from api.internal_video_ref import router as canonical_video_ref_router
+
+    app.include_router(canonical_video_ref_router)
 if settings.APIX_INTERNAL_LINK_ENABLED and settings.APIX_CANONICAL_PHOTO_EDIT_ENABLED:
     from api.internal_photo_edit import router as canonical_photo_edit_router
 

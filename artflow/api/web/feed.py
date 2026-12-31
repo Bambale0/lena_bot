@@ -216,6 +216,9 @@ async def publish_own_generation_to_feed(
     if generation is None or getattr(generation, "user_id", None) != getattr(user, "id", None):
         return error_response(404, "Generation not found")
 
+    from core.canonical_private_edit import generation_has_private_refs
+    if generation_has_private_refs(generation) and _generation_value(getattr(generation, "gen_type", "")) == "video":
+        return error_response(403, "Cannot publish a private reference generation")
     gen_type = _generation_value(getattr(generation, "gen_type", ""))
     if gen_type not in {"image", "video"}:
         return error_response(422, "Only image and video works can be published")
