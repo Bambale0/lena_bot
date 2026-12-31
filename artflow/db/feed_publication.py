@@ -1,5 +1,5 @@
 """Native HappyWan feed revocation shared by legacy and canonical writers."""
-from sqlalchemy import select, update
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from db.models import Generation
@@ -39,7 +39,8 @@ async def mark_legacy_feed_published(
     """
     result = await session.execute(
         update(Generation)
-        .where(Generation.id == gen_id, Generation.user_id == owner_id)
+        .where(Generation.id == gen_id, Generation.user_id == owner_id,
+               or_(Generation.input_params.is_(None), ~Generation.input_params.contains('"canonical_private_video_ref": true')))
         .values(is_public_feed=True)
         .execution_options(synchronize_session=False)
     )

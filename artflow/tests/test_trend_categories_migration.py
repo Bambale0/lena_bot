@@ -27,7 +27,8 @@ def test_trend_category_migration_is_the_single_expand_only_head() -> None:
     config = Config()
     config.set_main_option("script_location", "db/migrations")
     scripts = ScriptDirectory.from_config(config)
-    assert scripts.get_heads() == ["073_canonical_private_av"]
+    assert scripts.get_heads() == ["074_canonical_video_ref"]
+    assert scripts.get_revision("074_canonical_video_ref").down_revision == "073_canonical_private_av"
     assert scripts.get_revision("073_canonical_private_av").down_revision == "072_max_only_registration"
     assert scripts.get_revision("072_max_only_registration").down_revision == "071_canonical_private_media"
     assert scripts.get_revision("071_canonical_private_media").down_revision == "070_canonical_video_precision"

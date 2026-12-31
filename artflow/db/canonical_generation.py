@@ -264,6 +264,7 @@ async def admit_in(
     enabled: bool = False,
     repeat_source_id: int | None = None,
     edit_storage=None,
+    video_ref_runtime=None,
 ):
     _gate(session, enabled)
     identity, user = await _linked_owner(session, subject)
@@ -281,6 +282,12 @@ async def admit_in(
         .with_for_update()
     )
     if quote is None or quote.payload_hash != _hash(quote.payload):
+        raise AdmissionError("Quote unavailable")
+    from db.canonical_video_ref import MARKER
+    from db.canonical_video_ref import REVISION as VIDEO_REF_REVISION
+
+    private_video_ref = MARKER in quote.payload
+    if private_video_ref != (video_ref_runtime is not None) or (private_video_ref and (edit_storage is not None or repeat_source_id is not None or "repeat" in quote.payload)):
         raise AdmissionError("Quote unavailable")
     private_edit = "private_edit" in quote.payload
     if private_edit != (edit_storage is not None) or (
@@ -324,13 +331,13 @@ async def admit_in(
         raise AdmissionError("Model not allowed")
     from core.canonical_private_edit import EDIT_REVISION, PRIVATE_REFS_MARKER
 
-    expected_revision = EDIT_REVISION if private_edit else contract.revision
+    expected_revision = VIDEO_REF_REVISION if private_video_ref else EDIT_REVISION if private_edit else contract.revision
     if (
         quote.expires_at <= datetime.now(timezone.utc)
         or quote.payload.get("revision") != expected_revision
     ):
         raise AdmissionError("Quote expired")
-    if (
+    if not private_video_ref and (
         quote.payload["payload"] != contract.payload(quote.payload["payload"]["prompt"])
         or (not private_edit and quote.payload.get("refs") != [])
     ):
@@ -339,6 +346,13 @@ async def admit_in(
         from db.canonical_photo_edit import validate_edit_quote
 
         await validate_edit_quote(session, edit_storage, quote, subject=subject, user_id=user.id)
+    if private_video_ref:
+        if contract.kind != "video":
+            raise AdmissionError("Quote unavailable")
+        from db.canonical_video_ref import validate_ref_quote
+
+        preparation, _ = await validate_ref_quote(session, video_ref_runtime, quote, subject=subject, user_id=user.id)
+        preparation.used_quote_id = quote.id
     if repeat is not None:
         from db.canonical_repeat import validate_repeat_quote
 
@@ -381,8 +395,9 @@ async def admit_in(
         input_params=json.dumps({
             "canonical_surface": "max", "revision": expected_revision,
             **({PRIVATE_REFS_MARKER: [{"media_id": ref["media_id"], "sha256": ref["sha256"]}
-                                      for ref in quote.payload["refs"]]} if private_edit else {}),
-            **({"happywan_billing": quote.payload["billing"], "happywan_recipe": {"model": model, "scenario": "text", "prompt": prompt, "resolution": "480p", "duration": 4, "aspect_ratio": "9:16", "generate_audio": False, "n": 1}} if model == "happywan" else {}),
+                                      for ref in quote.payload["refs"]]} if private_edit or private_video_ref else {}),
+            **({"hidden_prompt": True, "canonical_private_video_ref": True} if private_video_ref else {}),
+            **({"happywan_billing": quote.payload["billing"], "happywan_recipe": {"model": model, "scenario": "reference" if private_video_ref else "text", "prompt": prompt, "resolution": "480p", "duration": 4, "aspect_ratio": "9:16", "generate_audio": False, "n": 1}} if model == "happywan" else {}),
             **({"canonical_seedance_billing": quote.payload["billing"], "seedance_recipe": quote.payload["payload"]} if model == SEEDANCE_MODEL else {}),
             **({"hidden_prompt": True, "canonical_repeat": True} if repeat is not None else {}),
         }),
