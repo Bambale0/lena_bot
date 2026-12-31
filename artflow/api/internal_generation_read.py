@@ -17,6 +17,7 @@ from db.canonical_generation_models import (
     CanonicalQuote,
     CanonicalSubmissionOutbox,
 )
+from db.canonical_photo_registry import allowed_models
 from db.models import Generation, GenerationStatus, GenerationType, User
 from db.session import get_session
 
@@ -52,7 +53,7 @@ async def _owned(session, subject, receipt_id):
 
 class QuoteInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    model: Literal["nano-banana-2"]
+    model: Literal["nano-banana-2", "nano-banana-2.1"]
     prompt: str
     quality: Literal["1K"]
     aspect_ratio: Literal["1:1"]
@@ -88,7 +89,6 @@ def _write_gate():
         settings.APIX_INTERNAL_LINK_ENABLED
         and settings.APIX_CANONICAL_GENERATION_ENABLED
         and settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
-        and "nano-banana-2" in settings.APIX_CANONICAL_GENERATION_MODEL_KEYS
     ):
         raise _error(503, "canonical_admission_unavailable")
 
@@ -121,12 +121,16 @@ async def quote(
 ):
     _write_gate()
     body = _parse(request, QuoteInput)
+    if body.model not in allowed_models(principal[0]):
+        raise _error(503, "canonical_admission_unavailable")
     try:
         async with session.begin():
-            row = await quote_in(session, subject=principal[0], prompt=body.prompt, enabled=True)
+            row = await quote_in(
+                session, subject=principal[0], prompt=body.prompt, model=body.model, enabled=True
+            )
             result = {
                 "quote_id": row.id,
-                "model": "nano-banana-2",
+                "model": body.model,
                 "credits": str(row.credits),
                 "expires_at": row.expires_at.isoformat(),
             }
@@ -152,6 +156,7 @@ async def admit(
                 subject=principal[0],
                 quote_id=body.quote_id,
                 request_key=body.request_key,
+                permitted_models=allowed_models(principal[0]),
                 enabled=True,
             )
             receipt_id = row.id
