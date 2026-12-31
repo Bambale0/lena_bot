@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -86,6 +87,7 @@ class Order:
     merchant: Merchant
     price_minor: int
     external_id: str | None
+    receipt_email: str | None = None
 
     @property
     def order_id(self):
@@ -104,14 +106,44 @@ class BankRead:
     status: str
 
 
+@dataclass(frozen=True)
+class InitResult:
+    proof: BankRead
+    checkout_url: str
+
+
+def safe_checkout(url: object, hosts: frozenset[str]) -> str | None:
+    if not isinstance(url, str) or not 1 <= len(url) <= 2048 or any(ord(c) < 33 or ord(c) > 126 for c in url):
+        return None
+    try:
+        split = urlsplit(url)
+        if (split.scheme != "https" or split.hostname not in hosts or split.username or split.password
+                or split.port not in (None, 443) or split.fragment or not split.path or "\\" in url):
+            return None
+    except ValueError:
+        return None
+    return url
+
+
+def validate_email(value: object) -> str:
+    # T-Bank receipt contract: bounded ASCII address, no display name/control or injection.
+    if not isinstance(value, str) or len(value) > 64 or not re.fullmatch(
+        r"[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", value
+    ) or ".." in value or value.split("@")[0].startswith(".") or value.split("@")[0].endswith("."):
+        raise PaymentConflict("Invalid receipt email")
+    if any(part.startswith("-") or part.endswith("-") for part in value.split("@")[1].split(".")):
+        raise PaymentConflict("Invalid receipt email")
+    return value
+
+
 class DemoAdapter(Protocol):
     merchant: Merchant
-    async def init(self, order: Order) -> BankRead | None: ...
+    async def init(self, order: Order) -> InitResult | BankRead | None: ...
     async def read(self, order: Order) -> BankRead | None: ...
 
 
 def _order(row: CanonicalPayment) -> Order:
-    return Order(row.id, Merchant(row.merchant, row.terminal_hash), row.price_minor, row.external_id)
+    return Order(row.id, Merchant(row.merchant, row.terminal_hash), row.price_minor, row.external_id, row.receipt_email)
 
 
 async def _locked(session: AsyncSession, invoice_id: str) -> CanonicalPayment:
@@ -123,11 +155,13 @@ async def _locked(session: AsyncSession, invoice_id: str) -> CanonicalPayment:
 
 
 async def admit(session: AsyncSession, *, actor: int, merchant: Merchant, plan_key: str,
-                request_key: str, expected_price_minor: int, expected_credits: Decimal) -> CanonicalPayment:
+                request_key: str, expected_price_minor: int, expected_credits: Decimal,
+                receipt_email: str | None = None) -> CanonicalPayment:
     """Server-only admission primitive; no referral-bearing accounts until atomic policy exists."""
     if type(actor) is not int or actor <= 0 or not re.fullmatch(r"[a-zA-Z0-9_-]{1,128}", request_key):
         raise PaymentConflict("Invalid actor or key")
     expected = _decimal(expected_credits)
+    email = validate_email(receipt_email) if receipt_email is not None else None
     price = _amount(expected_price_minor, positive=True)
     identity = await session.scalar(select(PlatformIdentity).where(
         PlatformIdentity.platform == "max", PlatformIdentity.subject == actor))
@@ -136,7 +170,7 @@ async def admit(session: AsyncSession, *, actor: int, merchant: Merchant, plan_k
     user = await session.scalar(select(User).where(User.id == identity.user_id).with_for_update())
     if user is None or user.is_banned or not user.tg_id or user.tg_id <= 0:
         raise PaymentConflict("Unavailable")
-    fingerprint = _digest(json.dumps([merchant.alias, merchant.terminal_hash, plan_key, price, str(expected)], separators=(",", ":")))
+    fingerprint = _digest(json.dumps([merchant.alias, merchant.terminal_hash, plan_key, price, str(expected), _digest(email) if email else None], separators=(",", ":")))
     existing = await session.scalar(select(CanonicalPayment).where(
         CanonicalPayment.user_id == user.id, CanonicalPayment.request_key == request_key))
     if existing:
@@ -161,7 +195,7 @@ async def admit(session: AsyncSession, *, actor: int, merchant: Merchant, plan_k
                            provider="tbank", merchant=merchant.alias, terminal_hash=merchant.terminal_hash,
                            request_key=request_key, request_hash=fingerprint, plan_key=plan_key,
                            price_minor=price, credits=expected, state="pending", refunded_minor=0,
-                           refunded_credits=Decimal(0))
+                           refunded_credits=Decimal(0), receipt_email=email)
     session.add(row)
     await session.flush()
     return row
@@ -175,12 +209,16 @@ async def claim_init(session: AsyncSession, invoice_id: str, merchant: Merchant)
     identity = await session.get(PlatformIdentity, row.identity_id)
     if user is None or user.is_banned or not identity or identity.user_id != user.id:
         row.state = "failed"
+        row.receipt_email = None
         return None
     if any((user.referrer_id, user.referrer_l2_id, user.referrer_l3_id)):
         row.state = "failed"
+        row.receipt_email = None
         return None
     row.state = "creating"
-    return _order(row)
+    order = _order(row)
+    row.receipt_email = None
+    return order
 
 
 def _verify(row: CanonicalPayment, proof: BankRead, *, allow_bind: bool) -> int:
@@ -200,7 +238,7 @@ def _verify(row: CanonicalPayment, proof: BankRead, *, allow_bind: bool) -> int:
     return amount
 
 
-async def record_init(session: AsyncSession, invoice_id: str, proof: BankRead | None) -> str:
+async def record_init(session: AsyncSession, invoice_id: str, proof: BankRead | None, checkout_url: str | None = None) -> str:
     row = await _locked(session, invoice_id)
     if row.state != "creating":
         return row.state
@@ -210,6 +248,7 @@ async def record_init(session: AsyncSession, invoice_id: str, proof: BankRead | 
         if proof.status not in PENDING:
             raise PaymentConflict("Unexpected Init status")
         row.external_id = proof.external_id
+    row.checkout_url = checkout_url if proof is not None else None
     row.state = "awaiting" if proof else "unknown"
     row.reconcile_at = datetime.now(timezone.utc)
     await session.flush()
@@ -265,6 +304,7 @@ async def reconcile(session: AsyncSession, invoice_id: str, proof: BankRead) -> 
                 row.state = "refunded"
             else:
                 row.state = "review"
+            row.checkout_url = None
             return row.state
         tx = await session.scalar(select(Transaction).where(Transaction.id == row.transaction_id).with_for_update())
         if not tx or tx.external_id != "canonical:" + row.id:
@@ -283,22 +323,27 @@ async def reconcile(session: AsyncSession, invoice_id: str, proof: BankRead) -> 
         row.state = "failed"
     elif proof.status in PENDING and row.transaction_id is None:
         row.state = "awaiting"
+    if row.state not in ("pending", "creating", "awaiting"):
+        row.checkout_url = None
     await session.flush()
     return row.state
 
 
-async def run_init_once(factory, invoice_id: str, adapter: DemoAdapter) -> str:
+async def run_init_once(factory, invoice_id: str, adapter: DemoAdapter, *, checkout_hosts: frozenset[str] = frozenset()) -> str:
     """Disabled/unmounted test runner. Never repeat an uncertain Init."""
     async with factory.begin() as s:
         order = await claim_init(s, invoice_id, adapter.merchant)
     if order is None:
         return "not_claimed"
     try:
-        proof = await adapter.init(order)
+        result = await adapter.init(order)
+        proof = result.proof if isinstance(result, InitResult) else result
+        checkout_url = safe_checkout(result.checkout_url, checkout_hosts) if isinstance(result, InitResult) else None
     except Exception:
+        checkout_url = None
         proof = None
     async with factory.begin() as s:
-        return await record_init(s, invoice_id, proof)
+        return await record_init(s, invoice_id, proof, checkout_url)
 
 
 async def run_read_once(factory, invoice_id: str, adapter: DemoAdapter) -> str:
@@ -345,9 +390,12 @@ async def receive_notice(session: AsyncSession, *, body: bytes, merchant: Mercha
         external = data["PaymentId"]
         if type(external) is int:
             external = str(external)
+        amount = data["Amount"]
+        if isinstance(amount, str) and re.fullmatch(r"0|[1-9][0-9]{0,12}", amount):
+            amount = int(amount)
         proof = BankRead(merchant.alias, merchant.terminal_hash, order_id, _external(external),
                          "RUB" if data.get("Currency", "RUB") in ("RUB", "643", 643) else "",
-                         data["Amount"], data["Status"])
+                         amount, data["Status"])
         row = await _locked(session, str(UUID(hex=order_id)))
         if row.state == "pending":
             raise PaymentConflict("Unsubmitted invoice")
