@@ -235,6 +235,7 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
         raise _error(404, "not_found")
     if edit_scope and (
         not settings.APIX_CANONICAL_PHOTO_EDIT_ENABLED
+        or not settings.APIX_CANONICAL_PHOTO_EDIT_LIVE_RECEIPT_ENABLED
         or not settings.APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED
         or not settings.APIX_CANONICAL_GENERATION_WORKER_ENABLED
         or not settings.APIX_CANONICAL_MEDIA_ENABLED

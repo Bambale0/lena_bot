@@ -151,7 +151,7 @@ async def test_max_only_signed_and_legacy_conflict_readiness_fixture(monkeypatch
         private_root.mkdir(mode=0o700)
         monkeypatch.setattr(internal_media, "UPLOAD_ROOT", tmp_path)
         monkeypatch.setattr(internal_photo_edit, "UPLOAD_ROOT", tmp_path)
-        for flag in ("APIX_CANONICAL_MEDIA_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED"):
+        for flag in ("APIX_CANONICAL_MEDIA_ENABLED", "APIX_CANONICAL_MEDIA_AUDIO_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_WORKER_ENABLED", "APIX_CANONICAL_PHOTO_EDIT_LIVE_RECEIPT_ENABLED"):
             monkeypatch.setattr(settings, flag, True)
         monkeypatch.setattr(settings, "APIX_CANONICAL_MEDIA_MAX_SUBJECTS", [1011,1012])
         monkeypatch.setattr(settings, "APIX_CANONICAL_PHOTO_EDIT_MAX_SUBJECTS", [1011,1012])
