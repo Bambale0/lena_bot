@@ -452,6 +452,7 @@ async def test_signed_quote_admit_replay_cross_actor_balance_and_gates(pg, monke
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_ENABLED", False)
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MAX_SUBJECTS", [101, 102])
     monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_WORKER_ENABLED", False)
+    monkeypatch.setattr(settings, "APIX_CANONICAL_GENERATION_MODEL_KEYS", ["nano-banana-2"])
     app = FastAPI()
     app.include_router(internal_generation_read.router)
 

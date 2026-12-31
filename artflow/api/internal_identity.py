@@ -41,7 +41,8 @@ SCOPES = {"link": ("/internal/v1/links/challenges",),
           "me:read": ("/internal/v1/me",),
           "feed:read": ("/internal/v1/feed",),
           "generation:read": ("/internal/v1/generations",),
-          "works:read": ("/internal/v1/works",)}
+          "works:read": ("/internal/v1/works",),
+          "catalog:read": ("/internal/v1/catalog",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -170,6 +171,11 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     if raw.startswith("/internal/v1/generations/") and (
         not settings.APIX_CANONICAL_GENERATION_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if raw == "/internal/v1/catalog" and (
+        not settings.APIX_CANONICAL_CATALOG_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_CATALOG_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
     if (raw == "/internal/v1/works" or raw.startswith("/internal/v1/works/")) and (
