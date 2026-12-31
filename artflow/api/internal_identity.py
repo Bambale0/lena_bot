@@ -40,7 +40,8 @@ router = APIRouter(prefix="/internal/v1", include_in_schema=False)
 SCOPES = {"link": ("/internal/v1/links/challenges",),
           "me:read": ("/internal/v1/me",),
           "feed:read": ("/internal/v1/feed",),
-          "generation:read": ("/internal/v1/generations",)}
+          "generation:read": ("/internal/v1/generations",),
+          "works:read": ("/internal/v1/works",)}
 ACTIVE = ("pending_tg", "pending_max")
 
 
@@ -169,6 +170,11 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     if raw.startswith("/internal/v1/generations/") and (
         not settings.APIX_CANONICAL_GENERATION_ENABLED
         or int(actor) not in settings.APIX_CANONICAL_GENERATION_MAX_SUBJECTS
+    ):
+        raise _error(404, "not_found")
+    if (raw == "/internal/v1/works" or raw.startswith("/internal/v1/works/")) and (
+        not settings.APIX_CANONICAL_WORKS_ENABLED
+        or int(actor) not in settings.APIX_CANONICAL_WORKS_MAX_SUBJECTS
     ):
         raise _error(404, "not_found")
     if feed_write and not settings.APIX_CANONICAL_FEED_WRITE_ENABLED:
