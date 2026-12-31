@@ -121,7 +121,9 @@ async def test_cancel_expired_and_conflict(isolated):
     client, maker = isolated
     path = "/internal/v1/links/challenges"
     a = (await client.post(path, headers=headers("POST", path))).json()
-    assert (await client.post(path, headers=headers("POST", path))).status_code == 409
+    duplicate = await client.post(path, headers=headers("POST", path))
+    assert duplicate.status_code == 200 and duplicate.json()["challenge_id"] == a["challenge_id"]
+    assert set(duplicate.json()) == {"challenge_id", "state", "expires_at"}
     p = path + "/" + a["challenge_id"] + "/cancel"
     assert (await client.post(p, headers=headers("POST", p))).json()["state"] == "cancelled"
     async with maker() as s:

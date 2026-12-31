@@ -21,7 +21,7 @@ No trailing newline. Raw target ASCII exactly as received, method uppercase, raw
 
 ## Endpoints
 
-- `POST /internal/v1/links/challenges` -> 201 `{"challenge_id":"<uuid>","code":"<128-bit base64url>","expires_at":"<ISO UTC>","state":"pending_tg"}`. One active challenge per MAX actor; creation never returns an existing code. 10 minutes validity; persist digest only.
+- `POST /internal/v1/links/challenges` -> 201 `{"challenge_id":"<uuid>","code":"<128-bit base64url>","expires_at":"<ISO UTC>","state":"pending_tg"}`. One active challenge per MAX actor; repeated same-actor creation returns 200 with existing status DTO and no code (if original code lost, explicitly cancel then create afresh). 10 minutes validity; persist digest only.
 - Private Telegram `/link <code>` with existing authenticated Telegram account; then explicit confirmation button on same private dialog, then final MAX confirmation. Do not share the code. No auto-registration, user role or referral binding changes.
 - `GET /internal/v1/links/challenges/{id}` -> `{challenge_id,state,expires_at}`, owner-only. States: pending_tg, pending_max, linked, expired, cancelled. No Telegram ID/username or other identity data.
 - `POST /internal/v1/links/challenges/{id}/confirm`: owner-only after Telegram confirmation. Atomically create unique existing-user binding; repeat confirmed request returns linked, conflicting account gets generic 409. No link by phone, username or email. No unlink/rebind API.

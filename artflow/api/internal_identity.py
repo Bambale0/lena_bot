@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy import and_, delete, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -181,13 +181,20 @@ async def _owned_challenge(session, actor, challenge_id):
 
 
 @router.post("/links/challenges", status_code=201)
-async def create_challenge(principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
+async def create_challenge(response: Response, principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
     actor, _ = principal
     if await _identity(session, actor):
         raise _error(409, "link_conflict")
     await session.execute(update(IdentityLinkChallenge).where(
         IdentityLinkChallenge.max_subject == actor, IdentityLinkChallenge.state.in_(ACTIVE),
         IdentityLinkChallenge.expires_at <= _now()).values(state="expired"))
+    active_stmt = select(IdentityLinkChallenge).where(
+        IdentityLinkChallenge.max_subject == actor, IdentityLinkChallenge.state.in_(ACTIVE),
+        IdentityLinkChallenge.expires_at > _now()).with_for_update()
+    active = await session.scalar(active_stmt)
+    if active:
+        response.status_code = 200
+        return _dto(active)
     code = secrets.token_urlsafe(16)
     row = IdentityLinkChallenge(id=str(uuid4()), digest=hashlib.sha256(code.encode()).hexdigest(),
                                 max_subject=actor, state="pending_tg", expires_at=_now()+timedelta(minutes=10))
@@ -196,6 +203,11 @@ async def create_challenge(principal=Depends(authenticated_actor), session: Asyn
         await session.commit()
     except IntegrityError:
         await session.rollback()
+        # A concurrent same-actor creation may have committed; never recover the code.
+        active = await session.scalar(active_stmt)
+        if active:
+            response.status_code = 200
+            return _dto(active)
         raise _error(409, "link_conflict") from None
     return {**_dto(row), "code": code}
 
