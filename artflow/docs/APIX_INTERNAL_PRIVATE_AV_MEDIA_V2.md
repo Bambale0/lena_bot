@@ -15,3 +15,16 @@ Already-open verified regular file descriptor only, seekable ffprobe `fd:` with 
 ## Migration and rollback
 
 073 adds nullable duration_ms, version default1 and replaces image-only constraints with strict per-kind metadata constraints. Old image rows retain dimensions/version1 and no duration. Audio requires null dimensions; video requires positive dimensions and v2 duration. Guarded downgrade refuses if any AV object or upload exists, preserving evidence and bytes; disable flags rather than delete. Existing 071 owner/digest, ticket, chunks and receipt semantics retained. No paid calls, no real data, no production changes in synthetic tests.
+
+## Explicit staging runtime configuration (default unavailable)
+
+The runtime constructor now accepts an independently provisioned **existing** persistent private volume. It never creates or mounts the root. The operator must supply an absolute no-symlink root, owned by the application effective UID, exact mode0700 and writable/searchable, outside all public upload, webapp, landing, prompt-asset and GPT candidate roots (neither containing nor contained by them). Use an explicit persistent mount, not ephemeral container storage; the constructor validates filesystem security, not deployment durability. Each storage operation verifies root device/inode/UID/mode and no-follow child directories.
+
+Defaults remain blank and all feature flags OFF. Staging-only example (values are operational quotas to review against actual disk, not defaults or a rollout command):
+
+```dotenv
+APIX_CANONICAL_MEDIA_PRIVATE_ROOT=/path/to/preprovisioned/private-volume
+APIX_CANONICAL_MEDIA_LIMITS={"max_pixels":16777216,"min_free_bytes":1073741824,"chunk_bytes":2097152,"max_object_bytes":134217728,"max_active_owner":3,"max_active_global":20,"max_reserved_bytes":1073741824,"max_owner_bytes":536870912,"ttl_seconds":900,"chunk_timeout_seconds":30,"av_max_pixels":16777216,"av_max_duration_ms":600000,"av_timeout_seconds":5}
+```
+
+Explicit existing `APIX_INTERNAL_LINK_ENABLED`, `APIX_CANONICAL_MEDIA_ENABLED`, signed keys and permitted MAX subject list are also required; video/audio flags separately required. Missing/malformed JSON (duplicate/unknown fields, non-integer or out-of-range values) or unsafe/missing root yields runtime unavailable (503 on otherwise authorized routes), not an application startup crash. Photo-only configuration may omit all three AV limits when AV flags are OFF. If one AV flag is ON, all three AV limits and fixed ffprobe/prlimit fd + reviewed demuxer capability checks are required; unsupported capability fails closed. No activation or provider call is part of this draft. Private NB2 edit runtime remains unavailable until independently proven upstream durable multipart result retrieval.
