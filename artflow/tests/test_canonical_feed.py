@@ -22,7 +22,9 @@ from db.canonical_feed import (
     record_feed_share,
     require_public_revision,
     set_feed_like,
-    set_publication,
+)
+from db.canonical_feed import (
+    set_publication as set_publication_with_media,
 )
 from db.feed_engagement import FeedEngagement
 from db.models import (
@@ -39,6 +41,10 @@ from db.models import (
     User,
     UserPrompt,
 )
+
+
+async def set_publication(session, **kwargs):
+    return await set_publication_with_media(session, approved_media=lambda generation: True, **kwargs)
 
 
 @pytest_asyncio.fixture
@@ -229,7 +235,7 @@ async def test_missing_trigger_fails_closed_instead_of_accepting_untracked_publi
 
 
 @pytest.mark.asyncio
-async def test_signed_feed_write_api(sessions, monkeypatch):
+async def test_signed_feed_write_api(sessions, monkeypatch, tmp_path):
     import hashlib
     import hmac
     import json
@@ -279,6 +285,27 @@ async def test_signed_feed_write_api(sessions, monkeypatch):
                     b'{"published":true,"published":false,"expected_revision":0}',
                     b'{"published":1,"expected_revision":0}'):
             assert (await send("PUT", prefix+"/publication", bad)).status_code == 422
+        # Owner is valid, but the original provider URL is not approved local media.
+        assert (await send("PUT", prefix+"/publication", publish)).status_code == 403
+        assert (await send("GET", prefix+"/publication")).json() == {"id": 10, "published": False, "revision": 0}
+        origin = "https://fixture.example"
+        monkeypatch.setattr("api.public_files.UPLOAD_ROOT", tmp_path)
+        monkeypatch.setattr("api.internal_identity.UPLOAD_ROOT", tmp_path)
+        monkeypatch.setattr(settings, "WEB_PUBLIC_URL", origin)
+        monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_BASE_URL", origin)
+        monkeypatch.setattr(settings, "STATIC_UPLOAD_URL_PATH", "/static/upload")
+        monkeypatch.setattr(settings, "STATIC_UPLOAD_PUBLIC_URL_PATH", "/static/upload")
+        async with sessions.begin() as s:
+            await s.execute(update(Generation).where(Generation.id == 10).values(
+                result_url=origin+"/static/upload/own.png"))
+        assert (await send("PUT", prefix+"/publication", publish)).status_code == 403
+        # A local path that is not decodable as its existing media kind is denied.
+        local = tmp_path / "own.png"
+        local.write_bytes(b"not an image")
+        assert (await send("PUT", prefix+"/publication", publish)).status_code == 403
+        import base64
+
+        local.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII="))
         nonce = uuid4().hex
         result = await send("PUT", prefix+"/publication", publish, nonce=nonce)
         assert result.status_code == 200 and result.json() == {"id": 10, "published": True, "revision": 1}
@@ -302,12 +329,18 @@ async def test_signed_feed_write_api(sessions, monkeypatch):
             for _ in range(2)
         ])
         assert all(r.status_code == 200 and r.json()["likes_count"] == 7 for r in concurrent)
+        # Media may disappear after publication; owner must still withdraw.
+        local.unlink()
+        assert (await send("PUT", prefix+"/publication", publish)).status_code == 403
         withdraw = json.dumps({"published": False, "expected_revision": 1}).encode()
         response = await send("PUT", prefix+"/publication", withdraw)
         assert response.json() == {"id": 10, "published": False, "revision": 2}
         assert (await send("GET", prefix+"/revision", actor=10002)).status_code == 404
         assert (await send("GET", prefix+"/like", actor=10002)).status_code == 404
         assert (await send("POST", prefix+"/share", actor=10002)).status_code == 404
+        assert (await send("PUT", prefix+"/publication", publish)).status_code == 403
+        # Restore valid media to distinguish stale opposite revision from media denial.
+        local.write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0yQAAAAASUVORK5CYII="))
         assert (await send("PUT", prefix+"/publication", publish)).status_code == 409
 
 

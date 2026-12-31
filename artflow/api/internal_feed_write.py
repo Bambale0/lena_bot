@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from api.internal_identity import _error, authenticated_actor
+from api.internal_identity import _error, _public_media, authenticated_actor
 from core.config import settings
 from db.canonical_feed import (
     FeedConflict,
@@ -75,7 +75,10 @@ async def _perform(session, principal, operation, generation_id, **kwargs):
 async def publication(request: Request, generation_id: int = Path(gt=0, le=2**31 - 1),
                       principal=Depends(authenticated_actor), session: AsyncSession = Depends(get_session)):
     body = _parse(request, PublicationInput)
-    return asdict(await _perform(session, principal, set_publication, generation_id, **body.model_dump()))
+    return asdict(await _perform(
+        session, principal, set_publication, generation_id,
+        approved_media=lambda generation: bool(_public_media(generation)), **body.model_dump(),
+    ))
 
 
 @router.get("/{generation_id}/publication")
