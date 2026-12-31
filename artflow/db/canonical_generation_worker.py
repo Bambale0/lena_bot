@@ -17,9 +17,12 @@ from api import neironych_nano2 as nb2
 from api import neironych_nano3 as nb3
 from api import neironych_nano_pro_runtime as pro
 from api.public_files import local_upload_path_from_url
+from core import canonical_gpt_storage as gpt_storage
+from core.canonical_gpt_storage import valid_candidate as valid_gpt_candidate
 from core.config import settings
 from core.happywan_billing import HappyWanReserve, settle_reserve
 from core.neironych_nano3_contract import MULTI_IMAGE_MODELS, MUSE_MODEL
+from db import canonical_gpt_adapter as gpt
 from db import canonical_seedream5_adapter as seedream5
 from db.canonical_generation import AdmissionError, _hash, adjust_balance_in, settle_feed_payout_in
 from db.canonical_generation_models import CanonicalAdmission, CanonicalSubmissionOutbox
@@ -65,6 +68,8 @@ class NeironychPhotos:
             return VIDEO_ADAPTERS[model]().prepare(payload, request_id)
         if model == seedream5.MODEL:
             return seedream5.prepare(payload, request_id)
+        if model in gpt.MODELS:
+            return gpt.prepare(payload, request_id)
         contract = CONTRACTS.get(model)
         if contract is None or payload != contract.payload(payload.get("prompt")):
             raise AdmissionError("Unknown or changed canonical photo payload")
@@ -117,6 +122,8 @@ class NeironychPhotos:
     async def submit(self, claim):
         if claim.payload.get("model") in VIDEO_ADAPTERS:
             return await VIDEO_ADAPTERS[claim.payload["model"]]().submit(claim)
+        if claim.payload.get("model") in gpt.MODELS:
+            return await gpt.submit(claim)
         if claim.payload.get("model") == seedream5.MODEL:
             try:
                 return Outcome("done", self._durable(await seedream5.submit(claim)))
@@ -182,6 +189,8 @@ class NeironychPhotos:
     async def observe(self, claim):
         if claim.payload.get("model") in VIDEO_ADAPTERS:
             return await VIDEO_ADAPTERS[claim.payload["model"]]().observe(claim)
+        if claim.payload.get("model") in gpt.MODELS:
+            return await gpt.observe(claim)
         if claim.payload.get("model") == seedream5.MODEL:
             state, url = await seedream5.observe(claim)
             return Outcome(state, self._durable(url) if url else None)
@@ -280,6 +289,40 @@ async def _settle(factory, claim, outcome):
                     out.state = "unknown"
                     return out.state
                 out.provider_snapshot = {**out.provider_snapshot, "provider_id": observed_id}
+        if gen.model in gpt.MODELS:
+            snapshot = dict(out.provider_snapshot)
+            observed_id = getattr(outcome, "provider_id", None)
+            if observed_id:
+                if snapshot.get("provider_id") and snapshot["provider_id"] != observed_id:
+                    out.state = "unknown"
+                    return out.state
+                snapshot["provider_id"] = observed_id
+            candidate = getattr(outcome, "candidate", None)
+            if candidate:
+                if snapshot.get("candidate") and snapshot["candidate"] != candidate:
+                    out.state = "unknown"
+                    return out.state
+                snapshot["candidate"] = candidate
+            out.provider_snapshot = snapshot
+            if outcome.status == "failed" and snapshot.get("candidate"):
+                out.state = "unknown"
+                return out.state
+            if outcome.status == "done":
+                proof = getattr(outcome, "charge_receipt", None)
+                if not gpt.valid_proof(proof) or not valid_gpt_candidate(candidate) or not observed_id:
+                    out.state = "unknown"
+                    return out.state
+                # Provider I/O is over. Only this locked terminal owner may
+                # atomically promote the private verified original. A local
+                # storage failure holds the job with its immutable candidate.
+                try:
+                    result_url = gpt_storage.promote(snapshot["candidate_slot"], candidate)
+                except (ValueError, OSError):
+                    out.state = "unknown"
+                    return out.state
+                snapshot["charge_receipt"] = proof
+                out.provider_snapshot = dict(snapshot)
+                outcome = Outcome("done", result_url)
         if outcome.status == "done" and outcome.durable_url:
             gen.status = GenerationStatus.done
             gen.result_url = outcome.durable_url

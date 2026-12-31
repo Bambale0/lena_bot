@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     APIX_INTERNAL_LINK_ENABLED: bool = False
     APIX_CANONICAL_FEED_WRITE_ENABLED: bool = False
     APIX_CANONICAL_REPEAT_ENABLED: bool = False
+    APIX_CANONICAL_GPT_CANDIDATE_DIR: str = ""  # explicit durable private mode-0700 volume required
     APIX_CANONICAL_MEDIA_ENABLED: bool = False
     APIX_CANONICAL_MEDIA_MAX_SUBJECTS: list[int] = []
     APIX_CANONICAL_TRENDS_READ_ENABLED: bool = False
