@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     ENV: str = "development"
     APIX_WEB_DEV_AUTH: bool = False
     APIX_INTERNAL_LINK_ENABLED: bool = False
+    APIX_INTERNAL_LINK_ALL_MAX_ENABLED: bool = False
     APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(
         default_factory=list, max_length=16
     )

@@ -51,6 +51,7 @@ async def isolated(monkeypatch):
         await s.commit()
     monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_ENABLED", True)
     monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [101, 102])
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_ALL_MAX_ENABLED", False)
     monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_MAX_KEYS", {"sandbox": SecretStr(SECRET.decode())})
     app = FastAPI()
     app.include_router(bridge.router)
@@ -285,3 +286,23 @@ async def test_real_feed_pilot_requires_explicit_actor_and_rechecks_revocation(i
         assert not (await s.scalars(select(PlatformIdentity))).all()
     confirm = path + "/" + created["challenge_id"] + "/confirm"
     assert (await client.post(confirm, headers=headers("POST", confirm))).status_code == 403
+
+
+
+@pytest.mark.asyncio
+async def test_explicit_general_max_read_still_requires_signed_actor(isolated, monkeypatch):
+    client, maker = isolated
+    p = "/internal/v1/me"
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [])
+    assert (await client.get(p, headers=headers("GET", p, actor=103))).status_code == 403
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_ALL_MAX_ENABLED", True)
+    assert (await client.get(p, headers=headers("GET", p, actor=103))).json() == {"linked": False}
+    bad = headers("GET", p, actor=104)
+    bad["X-APIX-Actor"] = "105"
+    assert (await client.get(p, headers=bad)).status_code == 401
+    assert (await client.post("/internal/v1/payments/quote", headers=headers("POST", "/internal/v1/payments/quote", actor=103))).status_code == 404
+    async with maker() as s:
+        assert not (await s.scalars(select(PlatformIdentity))).all()
+        assert len((await s.scalars(select(User))).all()) == 3
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_ALL_MAX_ENABLED", False)
+    assert (await client.get(p, headers=headers("GET", p, actor=103))).status_code == 403

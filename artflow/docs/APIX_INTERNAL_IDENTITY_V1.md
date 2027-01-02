@@ -4,7 +4,7 @@ Disabled by default via `APIX_INTERNAL_LINK_ENABLED=false`. Enable only after mi
 
 ## Pilot access boundary
 
-The bridge requires a nonempty explicit `APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS` JSON list (at most 16 positive integer MAX subjects), after verified HMAC and before any replay/business records. Empty denies all actors even with a valid key. A removed subject cannot read feed, media, balance or finalize an existing link; Telegram claim/confirm also recheck the subject. Configure only approved operator test accounts. No wildcard, broad default, or automatic account creation. This is a read/link-only slice; paid routes, royalties, publication writes and local balance transfer are absent. Disable the feature to stop the pilot; retain additive evidence and existing data.
+The bridge requires a nonempty explicit `APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS` JSON list (at most 16 positive integer MAX subjects), after verified HMAC and before any replay/business records. Empty denies all actors even with a valid key. A removed subject cannot read feed, media, balance or finalize an existing link; Telegram claim/confirm also recheck the subject. Configure only approved operator test accounts. No wildcard or automatic account creation. The separate default-off `APIX_INTERNAL_LINK_ALL_MAX_ENABLED=true` explicitly opens the read/link routes to every authenticated MAX actor asserted by the trusted HMAC service, without broadening the route scope. When false the explicit list is still required. Both settings remain under operator control. This is a read/link-only slice; paid routes, royalties, publication writes and local balance transfer are absent. Disable the feature to stop the pilot; retain additive evidence and existing data.
 
 ## Authentication
 
