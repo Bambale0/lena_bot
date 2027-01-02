@@ -50,6 +50,7 @@ async def isolated(monkeypatch):
                    User(id=13, tg_id=-13, referral_code="r13", credits=2)])
         await s.commit()
     monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_ENABLED", True)
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [101, 102])
     monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_MAX_KEYS", {"sandbox": SecretStr(SECRET.decode())})
     app = FastAPI()
     app.include_router(bridge.router)
@@ -255,3 +256,32 @@ def test_additive_migration_keeps_legacy_user():
         assert {"account_platform_identities", "identity_link_challenges", "internal_request_nonces",
                 "internal_rate_buckets"}.issubset(inspect(conn).get_table_names())
     engine.dispose()
+
+
+
+@pytest.mark.asyncio
+async def test_real_feed_pilot_requires_explicit_actor_and_rechecks_revocation(isolated, monkeypatch):
+    client, maker = isolated
+    me = "/internal/v1/me"
+    feed = "/internal/v1/feed?limit=1"
+    path = "/internal/v1/links/challenges"
+    media = "/internal/v1/feed/4/media/0"
+    for method, target in [("GET", me), ("GET", feed), ("GET", media), ("POST", path)]:
+        assert (await client.request(method, target, headers=headers(method, target, actor=103))).status_code == 403
+    async with maker() as s:
+        assert not (await s.scalars(select(InternalRequestNonce))).all()
+        assert not (await s.scalars(select(InternalRateBucket))).all()
+        assert not (await s.scalars(select(IdentityLinkChallenge))).all()
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [])
+    assert (await client.get(me, headers=headers("GET", me))).status_code == 403
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [101])
+    created = (await client.post(path, headers=headers("POST", path))).json()
+    async with maker() as s:
+        assert await bridge.claim_by_tg(s, 11, created["code"])
+    monkeypatch.setattr(bridge.settings, "APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS", [])
+    async with maker() as s:
+        assert not await bridge.claim_by_tg(s, 11, created["code"])
+        assert not await bridge.confirm_by_tg(s, 11, created["challenge_id"])
+        assert not (await s.scalars(select(PlatformIdentity))).all()
+    confirm = path + "/" + created["challenge_id"] + "/confirm"
+    assert (await client.post(confirm, headers=headers("POST", confirm))).status_code == 403

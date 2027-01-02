@@ -159,6 +159,8 @@ async def authenticated_actor(request: Request, session: AsyncSession = Depends(
     expected = hmac.new(secret, signing_bytes(request.method, target, key_id, actor, ts, nonce, body), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(sig, expected):
         raise _error(401, "unauthorized")
+    if int(actor) not in settings.APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS:
+        raise _error(403, "unavailable")
     if body not in (b"", b"{}"):
         raise _error(422, "invalid_body")
     if request.method == "GET" and body:
@@ -236,7 +238,8 @@ async def claim_by_tg(session, user_id, code):
         return None
     row = await session.scalar(select(IdentityLinkChallenge).where(
         IdentityLinkChallenge.digest == hashlib.sha256(code.encode()).hexdigest()).with_for_update())
-    if not row or _dto(row)["state"] != "pending_tg" or row.tg_user_id not in (None, user_id):
+    if (not row or row.max_subject not in settings.APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS
+            or _dto(row)["state"] != "pending_tg" or row.tg_user_id not in (None, user_id)):
         return None
     user = await session.get(User, user_id)
     if not user or user.is_banned or user.tg_id <= 0:
@@ -254,7 +257,8 @@ async def confirm_by_tg(session, user_id, challenge_id):
     row = await session.scalar(select(IdentityLinkChallenge).where(
         IdentityLinkChallenge.id == challenge_id,
         IdentityLinkChallenge.tg_user_id == user_id).with_for_update())
-    if not row or _dto(row)["state"] not in ("pending_tg", "pending_max"):
+    if (not row or row.max_subject not in settings.APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS
+            or _dto(row)["state"] not in ("pending_tg", "pending_max")):
         return False
     user = await session.get(User, user_id)
     if not user or user.is_banned or user.tg_id <= 0:

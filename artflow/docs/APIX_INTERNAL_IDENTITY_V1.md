@@ -2,6 +2,10 @@
 
 Disabled by default via `APIX_INTERNAL_LINK_ENABLED=false`. Enable only after migration, independent MAX client agreement, verified production ingress and secret provisioning. No browser/client calls, no shared DB, no transfer or account creation. TG serves one canonical view; no linked MAX actor may spend or receive credits in its old local wallet. Site/Mini App remain unchanged; Telegram private link command is the proof. MAX-only identity provisioning and central generation, purchase, royalty and publication writes are later slices.
 
+## Pilot access boundary
+
+The bridge requires a nonempty explicit `APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS` JSON list (at most 16 positive integer MAX subjects), after verified HMAC and before any replay/business records. Empty denies all actors even with a valid key. A removed subject cannot read feed, media, balance or finalize an existing link; Telegram claim/confirm also recheck the subject. Configure only approved operator test accounts. No wildcard, broad default, or automatic account creation. This is a read/link-only slice; paid routes, royalties, publication writes and local balance transfer are absent. Disable the feature to stop the pilot; retain additive evidence and existing data.
+
 ## Authentication
 
 HTTPS only at ingress, dedicated MAX server key IDs (`APIX_INTERNAL_MAX_KEYS` JSON mapping up to four IDs to >=32-byte secrets, rotate by provision/revoke; do not share Telegram/MAX bot tokens). Key permits only these link/read routes. MAX must derive actor from verified platform event/launch, never accept a browser-supplied actor. No client direct access. Server verifies exactly one header each: `X-APIX-Key-Id`, `X-APIX-Actor` (positive int64 decimal, no leading zero), `X-APIX-Timestamp` (unix seconds ±60), `X-APIX-Nonce` (32 lower hex CSPRNG), `X-APIX-Signature` (64 lower hex MAC). HMAC-SHA256 UTF-8 bytes:
