@@ -1,8 +1,8 @@
 # core/config.py
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Telegram Stars checkout is retired. Historical Stars settlements remain supported.
@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
     ENV: str = "development"
     APIX_WEB_DEV_AUTH: bool = False
+    APIX_INTERNAL_LINK_ENABLED: bool = False
+    APIX_INTERNAL_BRIDGE_CONFIG_FILE: str = ""  # optional isolated read/link configuration
+    APIX_INTERNAL_LINK_ALL_MAX_ENABLED: bool = False
+    APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(
+        default_factory=list, max_length=16
+    )
+    APIX_INTERNAL_MAX_KEYS: dict[str, SecretStr] = {}  # dedicated server HMAC credentials, never bot tokens
     WEB_PUBLIC_URL: str = "https://apixbotai.com"
 
     # DB
@@ -233,6 +240,20 @@ class Settings(BaseSettings):
     # Polling
     POLLING_INTERVAL: float = 3.0
     POLLING_TIMEOUT: int = 600
+
+    @model_validator(mode="after")
+    def load_isolated_bridge_configuration(self) -> "Settings":
+        if self.APIX_INTERNAL_BRIDGE_CONFIG_FILE:
+            from core.bridge_config import load_bridge_config
+
+            value = load_bridge_config(self.APIX_INTERNAL_BRIDGE_CONFIG_FILE)
+            # This dedicated file controls only the internal read/link surface.
+            # Missing/invalid config must not affect ordinary Telegram startup.
+            self.APIX_INTERNAL_LINK_ENABLED = bool(value and value.enabled)
+            self.APIX_INTERNAL_LINK_ALL_MAX_ENABLED = bool(value and value.all_max)
+            self.APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS = list(value.subjects) if value else []
+            self.APIX_INTERNAL_MAX_KEYS = value.keys if value else {}
+        return self
 
     @model_validator(mode="after")
     def require_provider_webhook_security(self) -> "Settings":
