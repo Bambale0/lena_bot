@@ -1,10 +1,10 @@
 """Load only dedicated APIX internal read/link configuration; fail closed."""
-from dataclasses import dataclass
 import json
 import logging
 import os
 import re
 import stat
+from dataclasses import dataclass
 
 from pydantic import SecretStr
 
