@@ -1268,3 +1268,52 @@ class HappyWanFeedRevision(Base):
     recipe: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     grants: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PlatformIdentity(Base):
+    """Existing Telegram account mapping only; no account or wallet creation."""
+    __tablename__ = "account_platform_identities"
+    __table_args__ = (
+        UniqueConstraint("platform", "subject", name="uq_platform_identity_subject"),
+        UniqueConstraint("user_id", "platform", name="uq_platform_identity_user"),
+        CheckConstraint("platform = 'max'", name="ck_platform_identity_max"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    platform: Mapped[str] = mapped_column(String(16), nullable=False)
+    subject: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class IdentityLinkChallenge(Base):
+    __tablename__ = "identity_link_challenges"
+    __table_args__ = (
+        CheckConstraint("state IN ('pending_tg','pending_max','linked','expired','cancelled')", name="ck_identity_link_state"),
+        Index("ix_identity_link_actor_expiry", "max_subject", "expires_at"),
+        Index("uq_identity_link_active_actor", "max_subject", unique=True,
+              postgresql_where=text("state IN ('pending_tg','pending_max')"),
+              sqlite_where=text("state IN ('pending_tg','pending_max')")),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    max_subject: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    tg_user_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id"), nullable=True)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class InternalRequestNonce(Base):
+    __tablename__ = "internal_request_nonces"
+    key_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    nonce: Mapped[str] = mapped_column(String(32), primary_key=True)
+    actor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+
+
+class InternalRateBucket(Base):
+    __tablename__ = "internal_rate_buckets"
+    key_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    actor: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    window: Mapped[int] = mapped_column(BigInteger, primary_key=True, index=True)
+    count: Mapped[int] = mapped_column(Integer, nullable=False)

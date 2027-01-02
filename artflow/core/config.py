@@ -1,8 +1,8 @@
 # core/config.py
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Telegram Stars checkout is retired. Historical Stars settlements remain supported.
@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     API_PORT: int = 8000
     ENV: str = "development"
     APIX_WEB_DEV_AUTH: bool = False
+    APIX_INTERNAL_LINK_ENABLED: bool = False
+    APIX_INTERNAL_LINK_PILOT_MAX_SUBJECTS: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(
+        default_factory=list, max_length=16
+    )
+    APIX_INTERNAL_MAX_KEYS: dict[str, SecretStr] = {}  # dedicated server HMAC credentials, never bot tokens
     WEB_PUBLIC_URL: str = "https://apixbotai.com"
 
     # DB
